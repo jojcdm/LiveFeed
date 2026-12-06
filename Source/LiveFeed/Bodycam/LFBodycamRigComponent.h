@@ -64,6 +64,8 @@ private:
 	void ApplyPostProcess();
 	void UpdateRig(float DeltaTime);
 	void FireFootstep(float Speed2D, float SpeedRatio, bool bCrouched);
+	void PickMocapStride(float Speed2D, bool bCrouched);
+	void SampleMocap(float StepPhase, FVector& OutPos, FVector& OutRot) const;
 
 	FLFAngularSpring LookSpring;
 	FLFAngularSpring RecoilSpring;
@@ -81,6 +83,15 @@ private:
 	float DistAccum = 0.f;
 	float NextStepDist = 72.f;
 	float FootSide = 1.f;
+
+	// Recorded chest motion (CMU mocap): one stride = left strike -> right strike -> next left strike.
+	int32 MocapStride = INDEX_NONE;
+	int32 MocapHalf = 1;          // 0 = first step of the stride, 1 = second
+	bool bMocapMirror = false;    // stride started on the right foot
+	float MocapSpeedScale = 1.f;
+	float MocapWeight = 0.f;      // fades in while walking, out when stopping
+	FVector MocapPos = FVector::ZeroVector;   // X fwd, Y right, Z up (cm)
+	FVector MocapRot = FVector::ZeroVector;   // X pitch, Y yaw, Z roll (deg)
 
 	// Body inertia
 	FVector LastVelocity = FVector::ZeroVector;

@@ -98,6 +98,23 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="5"))
 	float StepPitchDegrees = 0.3f;
 
+	/** Play real recorded chest motion (CMU mocap, Content/LiveFeed/Data/ChestStrides.json) between footfalls.
+	 *  The Step Dip/Sway/Roll/Pitch sliders above scale it (1x at their default values). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps")
+	bool bUseMocapSteps = true;
+
+	/** Overall strength of the recorded chest motion (1 = as recorded on a real walker's chest). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="2"))
+	float MocapAmplitude = 0.5f;
+
+	/** How much of the recorded torso twist turns the camera (real chest cams swing a lot). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="1"))
+	float MocapYawScale = 0.4f;
+
+	/** Strength of the procedural per-step spring kicks while recorded motion plays (adds variation). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="1"))
+	float ProceduralStepWeight = 0.25f;
+
 	/** Footfall strength multiplier at full sprint. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="1", ClampMax="4"))
 	float SprintStepScale = 2.0f;

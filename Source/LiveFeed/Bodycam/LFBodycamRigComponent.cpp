@@ -7,6 +7,91 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Engine/Texture2D.h"
+#include "Dom/JsonObject.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
+
+// ---- Recorded chest motion library (CMU Graphics Lab mocap, see MocapData/README.md) ----
+// Built by Scripts/extract_cmu_chest_strides.py. Each stride: left strike at 0, right strike at Split,
+// next left strike at 1; channels are offsets from the smoothed walking path in Unreal conventions.
+namespace LFMocap
+{
+	enum class EGait : uint8 { Walk, Run, Creep };
+
+	struct FStride
+	{
+		EGait Gait = EGait::Walk;
+		float Speed = 130.f;
+		float Split = 0.5f;
+		TArray<float> Ch[6]; // up, right, fwd (cm), pitch, yaw, roll (deg)
+	};
+
+	static TArray<FStride> GStrides;
+	static bool bTriedLoad = false;
+
+	static const TArray<FStride>& Get()
+	{
+		if (bTriedLoad)
+		{
+			return GStrides;
+		}
+		bTriedLoad = true;
+
+		const FString Path = FPaths::ProjectContentDir() / TEXT("LiveFeed/Data/ChestStrides.json");
+		FString Text;
+		TSharedPtr<FJsonObject> Root;
+		if (!FFileHelper::LoadFileToString(Text, *Path)
+			|| !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Root) || !Root.IsValid())
+		{
+			UE_LOG(LogTemp, Warning, TEXT("LFMocap: could not load %s, using procedural steps only"), *Path);
+			return GStrides;
+		}
+
+		static const TCHAR* Names[6] = { TEXT("up"), TEXT("right"), TEXT("fwd"), TEXT("pitch"), TEXT("yaw"), TEXT("roll") };
+		for (const TSharedPtr<FJsonValue>& V : Root->GetArrayField(TEXT("strides")))
+		{
+			const TSharedPtr<FJsonObject> O = V->AsObject();
+			if (!O.IsValid())
+			{
+				continue;
+			}
+			FStride St;
+			const FString Gait = O->GetStringField(TEXT("gait"));
+			St.Gait = Gait == TEXT("run") ? EGait::Run : (Gait == TEXT("creep") ? EGait::Creep : EGait::Walk);
+			St.Speed = FMath::Max(10.f, (float)O->GetNumberField(TEXT("speed")));
+			St.Split = FMath::Clamp((float)O->GetNumberField(TEXT("split")), 0.3f, 0.7f);
+			bool bOk = true;
+			for (int32 c = 0; c < 6; ++c)
+			{
+				const TArray<TSharedPtr<FJsonValue>>* Arr = nullptr;
+				if (!O->TryGetArrayField(Names[c], Arr) || Arr->Num() < 2)
+				{
+					bOk = false;
+					break;
+				}
+				for (const TSharedPtr<FJsonValue>& X : *Arr)
+				{
+					St.Ch[c].Add((float)X->AsNumber());
+				}
+			}
+			if (bOk)
+			{
+				GStrides.Add(MoveTemp(St));
+			}
+		}
+		UE_LOG(LogTemp, Log, TEXT("LFMocap: loaded %d recorded strides"), GStrides.Num());
+		return GStrides;
+	}
+
+	static float Sample(const TArray<float>& C, float U)
+	{
+		const float F = FMath::Clamp(U, 0.f, 1.f) * (C.Num() - 1);
+		const int32 I = FMath::Min(FMath::FloorToInt(F), C.Num() - 2);
+		return FMath::Lerp(C[I], C[I + 1], F - I);
+	}
+}
 
 void FLFAngularSpring::Step(float DeltaTime, float Stiffness, float Damping, float MaxOffset)
 {
@@ -189,9 +274,17 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 		{
 			DistAccum = StrideLen * 0.5f;   // first step lands half a stride after starting to move
 			NextStepDist = StrideLen;
+			MocapStride = INDEX_NONE;       // pick a fresh recorded stride when we set off again
 		}
 		else
 		{
+			if (MocapStride == INDEX_NONE && S->bUseMocapSteps && LFMocap::Get().Num() > 0)
+			{
+				// Setting off: play the second half of a stride until the first footfall.
+				PickMocapStride(Speed2D, bCrouched);
+				MocapHalf = 1;
+				bMocapMirror = FootSide < 0.f;
+			}
 			DistAccum += Speed2D * DeltaTime;
 			if (DistAccum >= NextStepDist)
 			{
@@ -204,9 +297,29 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 	StepPosSpring.Step(DeltaTime, S->StepSpringStiffness, S->StepSpringDamping, 10.f);
 	StepRotSpring.Step(DeltaTime, S->StepSpringStiffness, S->StepSpringDamping, 10.f);
 
-	// Rifle follows the step springs at 40% with ~0.05 s lag, so it bobs a little out of sync with the camera.
-	WeaponStepPos = FMath::Vector2DInterpTo(WeaponStepPos, StepPosSpring.Offset * 0.4f, DeltaTime, 20.f);
-	WeaponStepRot = FMath::Vector2DInterpTo(WeaponStepRot, StepRotSpring.Offset * 0.4f, DeltaTime, 20.f);
+	// ---- Recorded chest motion: phase comes from the footstep system, so it stays locked to the footfalls ----
+	{
+		const bool bMoving = bGrounded && Speed2D >= 10.f && MocapStride != INDEX_NONE && S->bUseMocapSteps;
+		const float Target = bMoving ? 1.f : 0.f;
+		MocapWeight = FMath::FInterpTo(MocapWeight, Target, DeltaTime, Target > MocapWeight ? 3.f : 5.f);
+		if (bMoving)
+		{
+			const float StepPhase = FMath::Clamp(DistAccum / FMath::Max(NextStepDist, 1.f), 0.f, 1.f);
+			FVector P, R;
+			SampleMocap(StepPhase, P, R);
+			const float A = S->MocapAmplitude * MocapSpeedScale * (bCrouched ? S->CrouchStepScale : 1.f);
+			// The Step sliders act as multipliers (1x at their defaults).
+			MocapPos = FVector(P.X, P.Y * S->StepSwayCm / 0.5f, P.Z * S->StepDipCm / 0.8f) * A;
+			MocapRot = FVector(R.X * S->StepPitchDegrees / 0.3f, R.Y * S->MocapYawScale, R.Z * S->StepRollDegrees / 0.5f) * A;
+		}
+		// When stopping, the last pose is held and faded out by MocapWeight.
+	}
+	const FVector MPos = MocapPos * MocapWeight;
+	const FVector MRot = MocapRot * MocapWeight;
+
+	// Rifle follows the step motion at 40% with ~0.05 s lag, so it bobs a little out of sync with the camera.
+	WeaponStepPos = FMath::Vector2DInterpTo(WeaponStepPos, (StepPosSpring.Offset + FVector2D(MPos.Z, MPos.Y)) * 0.4f, DeltaTime, 20.f);
+	WeaponStepRot = FMath::Vector2DInterpTo(WeaponStepRot, (StepRotSpring.Offset + FVector2D(MRot.X, MRot.Z)) * 0.4f, DeltaTime, 20.f);
 
 	// ---- Organic wander while moving (no two steps identical) ----
 	const float MoveNoiseAmt = S->WalkNoiseDegrees * FMath::Clamp(SpeedRatio, 0.f, 1.5f);
@@ -234,17 +347,18 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 	CrouchOffsetZ = FMath::FInterpTo(CrouchOffsetZ, 0.f, DeltaTime, S->CrouchBlendSpeed);
 
 	FVector Loc = S->MountOffset;
-	Loc.Y += CurrentLean * S->LeanDistanceCm + StepPosSpring.Offset.Y;
-	Loc.Z += StepPosSpring.Offset.X + CrouchOffsetZ - FMath::Abs(CurrentLean) * 4.f;
+	Loc.X += MPos.X;
+	Loc.Y += CurrentLean * S->LeanDistanceCm + StepPosSpring.Offset.Y + MPos.Y;
+	Loc.Z += StepPosSpring.Offset.X + MPos.Z + CrouchOffsetZ - FMath::Abs(CurrentLean) * 4.f;
 
 	const float BodyPitch = AimPitch * S->PitchFollow;
 	Loc = FRotator(BodyPitch * 0.35f, 0.f, 0.f).RotateVector(Loc);
 
 	FRotator Rot;
 	Rot.Pitch = BodyPitch + S->MountPitchBias + LookSpring.Offset.X + RecoilSpring.Offset.X
-		+ StepRotSpring.Offset.X + BreathPitch + WalkNoisePitch + InertiaPitch;
-	Rot.Yaw = LookSpring.Offset.Y + RecoilSpring.Offset.Y + BreathYaw + WalkNoiseYaw;
-	Rot.Roll = CurrentLean * S->LeanRollDegrees + StepRotSpring.Offset.Y + TurnRoll + InertiaRoll;
+		+ StepRotSpring.Offset.X + MRot.X + BreathPitch + WalkNoisePitch + InertiaPitch;
+	Rot.Yaw = LookSpring.Offset.Y + RecoilSpring.Offset.Y + MRot.Y + BreathYaw + WalkNoiseYaw;
+	Rot.Roll = CurrentLean * S->LeanRollDegrees + StepRotSpring.Offset.Y + MRot.Z + TurnRoll + InertiaRoll;
 
 	SetRelativeLocationAndRotation(Loc, Rot);
 
@@ -279,17 +393,81 @@ void ULFBodycamRigComponent::FireFootstep(float Speed2D, float SpeedRatio, bool 
 	Intensity *= FMath::Lerp(1.f, S->SprintStepScale, SprintBlend);
 	Intensity *= bCrouched ? S->CrouchStepScale : 1.f;
 
+	// Recorded chest motion: a new stride starts on every second footfall.
+	float Kick = Intensity;
+	if (S->bUseMocapSteps && LFMocap::Get().Num() > 0)
+	{
+		if (MocapStride == INDEX_NONE || MocapHalf == 1)
+		{
+			PickMocapStride(Speed2D, bCrouched);
+			MocapHalf = 0;
+			bMocapMirror = FootSide > 0.f;   // strides are stored left-foot-first
+		}
+		else
+		{
+			MocapHalf = 1;
+		}
+		Kick *= S->ProceduralStepWeight;    // springs only add a little variation on top
+	}
+
 	auto R = [S]() { return FMath::FRandRange(1.f - S->StepRandomness, 1.f + S->StepRandomness); };
 	const float W = FMath::Sqrt(S->StepSpringStiffness);
 
-	StepPosSpring.Velocity.X -= S->StepDipCm * W * 1.3f * Intensity * R();
-	StepPosSpring.Velocity.Y += FootSide * S->StepSwayCm * W * Intensity * R();
-	StepRotSpring.Velocity.X += S->StepPitchDegrees * W * Intensity * R() * (FMath::RandBool() ? 1.f : -0.4f);
-	StepRotSpring.Velocity.Y += FootSide * S->StepRollDegrees * W * Intensity * R();
-	LookSpring.Velocity.Y += FMath::FRandRange(-1.f, 1.f) * S->StepRollDegrees * 0.3f * Intensity * W;
+	StepPosSpring.Velocity.X -= S->StepDipCm * W * 1.3f * Kick * R();
+	StepPosSpring.Velocity.Y += FootSide * S->StepSwayCm * W * Kick * R();
+	StepRotSpring.Velocity.X += S->StepPitchDegrees * W * Kick * R() * (FMath::RandBool() ? 1.f : -0.4f);
+	StepRotSpring.Velocity.Y += FootSide * S->StepRollDegrees * W * Kick * R();
+	LookSpring.Velocity.Y += FMath::FRandRange(-1.f, 1.f) * S->StepRollDegrees * 0.3f * Kick * W;
 
 	OnFootstep.Broadcast(FootSide, Intensity);
+}
 
+void ULFBodycamRigComponent::PickMocapStride(float Speed2D, bool bCrouched)
+{
+	const TArray<LFMocap::FStride>& Lib = LFMocap::Get();
+	if (Lib.Num() == 0)
+	{
+		MocapStride = INDEX_NONE;
+		return;
+	}
+	const LFMocap::EGait Want = bCrouched ? LFMocap::EGait::Creep
+		: (SprintBlend > 0.5f ? LFMocap::EGait::Run : LFMocap::EGait::Walk);
+	const float Speed = FMath::Max(Speed2D, 20.f);
+
+	// Score each stride by gait match and how close its recorded speed is; pick randomly among the best.
+	TArray<float, TInlineAllocator<128>> Score;
+	Score.SetNumUninitialized(Lib.Num());
+	float Best = TNumericLimits<float>::Max();
+	for (int32 i = 0; i < Lib.Num(); ++i)
+	{
+		Score[i] = FMath::Abs(FMath::Loge(Speed / Lib[i].Speed)) + (Lib[i].Gait == Want ? 0.f : 3.f);
+		Best = FMath::Min(Best, Score[i]);
+	}
+	TArray<int32, TInlineAllocator<64>> Pool;
+	for (int32 i = 0; i < Lib.Num(); ++i)
+	{
+		if (Score[i] <= Best + 0.25f && (i != MocapStride || Lib.Num() == 1))
+		{
+			Pool.Add(i);
+		}
+	}
+	MocapStride = Pool.Num() > 0 ? Pool[FMath::RandHelper(Pool.Num())] : 0;
+	MocapSpeedScale = FMath::Clamp(FMath::Sqrt(Speed / Lib[MocapStride].Speed), 0.6f, 1.3f);
+}
+
+void ULFBodycamRigComponent::SampleMocap(float StepPhase, FVector& OutPos, FVector& OutRot) const
+{
+	const TArray<LFMocap::FStride>& Lib = LFMocap::Get();
+	if (!Lib.IsValidIndex(MocapStride))
+	{
+		OutPos = OutRot = FVector::ZeroVector;
+		return;
+	}
+	const LFMocap::FStride& St = Lib[MocapStride];
+	const float U = MocapHalf == 0 ? StepPhase * St.Split : St.Split + StepPhase * (1.f - St.Split);
+	const float M = bMocapMirror ? -1.f : 1.f;
+	OutPos = FVector(LFMocap::Sample(St.Ch[2], U), M * LFMocap::Sample(St.Ch[1], U), LFMocap::Sample(St.Ch[0], U));
+	OutRot = FVector(LFMocap::Sample(St.Ch[3], U), M * LFMocap::Sample(St.Ch[4], U), M * LFMocap::Sample(St.Ch[5], U));
 }
 
 void ULFBodycamRigComponent::ApplyPostProcess()
