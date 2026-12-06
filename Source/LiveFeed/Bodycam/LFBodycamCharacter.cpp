@@ -1,0 +1,385 @@
+#include "Bodycam/LFBodycamCharacter.h"
+
+#include "Bodycam/LFBodycamRigComponent.h"
+#include "Bodycam/LFBodycamSettings.h"
+#include "Camera/CameraComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "DrawDebugHelpers.h"
+#include "EnhancedInputComponent.h"
+#include "EnhancedInputSubsystems.h"
+#include "Engine/LocalPlayer.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "InputAction.h"
+#include "InputActionValue.h"
+#include "InputMappingContext.h"
+#include "InputModifiers.h"
+#include "Kismet/GameplayStatics.h"
+#include "Net/UnrealNetwork.h"
+
+ALFBodycamCharacter::ALFBodycamCharacter()
+{
+	PrimaryActorTick.bCanEverTick = true;
+
+	GetCapsuleComponent()->InitCapsuleSize(38.f, 92.f);
+
+	bUseControllerRotationYaw = true;
+	bUseControllerRotationPitch = false;
+	bUseControllerRotationRoll = false;
+
+	UCharacterMovementComponent* Move = GetCharacterMovement();
+	Move->GetNavAgentPropertiesRef().bCanCrouch = true;
+	Move->bCanWalkOffLedgesWhenCrouching = true;
+	Move->MaxWalkSpeed = 260.f;
+	Move->MaxWalkSpeedCrouched = 150.f;
+	Move->SetCrouchedHalfHeight(60.f);
+	Move->BrakingDecelerationWalking = 1400.f;
+	Move->GroundFriction = 7.f;
+	Move->MaxAcceleration = 1500.f;
+	Move->JumpZVelocity = 380.f;
+	Move->AirControl = 0.15f;
+	Move->bOrientRotationToMovement = false;
+
+	GetMesh()->SetRelativeLocationAndRotation(FVector(0.f, 0.f, -92.f), FRotator(0.f, -90.f, 0.f));
+	GetMesh()->SetOwnerNoSee(false);
+	GetMesh()->bCastHiddenShadow = true;
+	GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+
+	BodycamRig = CreateDefaultSubobject<ULFBodycamRigComponent>(TEXT("BodycamRig"));
+	BodycamRig->SetupAttachment(GetCapsuleComponent());
+
+	BodycamCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("BodycamCamera"));
+	BodycamCamera->SetupAttachment(BodycamRig);
+	BodycamCamera->bUsePawnControlRotation = false;
+	BodycamCamera->SetConstraintAspectRatio(false);
+	BodycamCamera->SetFieldOfView(104.f);
+	BodycamRig->SetCamera(BodycamCamera);
+
+	WeaponMount = CreateDefaultSubobject<USceneComponent>(TEXT("WeaponMount"));
+	WeaponMount->SetupAttachment(GetCapsuleComponent());
+
+	RifleMesh = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("RifleMesh"));
+	RifleMesh->SetupAttachment(WeaponMount);
+	RifleMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	RifleMesh->CastShadow = true;
+
+	SettingsAsset = TSoftObjectPtr<ULFBodycamSettings>(FSoftObjectPath(TEXT("/Game/LiveFeed/Bodycam/DA_Bodycam.DA_Bodycam")));
+}
+
+const ULFBodycamSettings* ALFBodycamCharacter::GetBodycamSettings() const
+{
+	return LoadedSettings ? LoadedSettings.Get() : GetDefault<ULFBodycamSettings>();
+}
+
+void ALFBodycamCharacter::BeginPlay()
+{
+	LoadedSettings = SettingsAsset.LoadSynchronous();
+	if (!LoadedSettings)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("LIVE FEED: DA_Bodycam not found, using built-in defaults. Run Scripts/create_bodycam_assets.py."));
+	}
+	BodycamRig->SetSettings(LoadedSettings);
+
+	const ULFBodycamSettings* S = GetBodycamSettings();
+	if (USkeletalMesh* Body = S->BodyMesh.LoadSynchronous())
+	{
+		GetMesh()->SetSkeletalMesh(Body);
+	}
+	if (UClass* AnimClass = S->BodyAnimClass.LoadSynchronous())
+	{
+		GetMesh()->SetAnimInstanceClass(AnimClass);
+	}
+	if (USkeletalMesh* Rifle = S->RifleMesh.LoadSynchronous())
+	{
+		RifleMesh->SetSkeletalMesh(Rifle);
+	}
+	RifleMesh->SetRelativeTransform(S->RifleOffset);
+
+	Super::BeginPlay();
+	UpdateMovementSpeed();
+}
+
+void ALFBodycamCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME_CONDITION(ALFBodycamCharacter, bIsSprinting, COND_SkipOwner);
+	DOREPLIFETIME_CONDITION(ALFBodycamCharacter, LeanAxis, COND_SkipOwner);
+}
+
+void ALFBodycamCharacter::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	if (IsLocallyControlled())
+	{
+		const bool bCanSprint = bWantsSprint && LastMoveInput.Y > 0.3f && !bIsCrouched
+			&& GetCharacterMovement()->IsMovingOnGround();
+		if (bCanSprint != bIsSprinting)
+		{
+			SetSprinting(bCanSprint);
+		}
+
+		const float NewLean = bIsSprinting ? 0.f : (LeanRightHeld - LeanLeftHeld);
+		if (!FMath::IsNearlyEqual(NewLean, LeanAxis))
+		{
+			SetLean(NewLean);
+		}
+
+		if (bFireHeld)
+		{
+			FireOnce();
+		}
+	}
+
+#if WITH_EDITOR
+	UpdateMovementSpeed();
+	RifleMesh->SetRelativeTransform(GetBodycamSettings()->RifleOffset);
+#endif
+}
+
+void ALFBodycamCharacter::UpdateMovementSpeed()
+{
+	const ULFBodycamSettings* S = GetBodycamSettings();
+	UCharacterMovementComponent* Move = GetCharacterMovement();
+	Move->MaxWalkSpeed = bIsSprinting ? S->SprintSpeed : S->WalkSpeed;
+	Move->MaxWalkSpeedCrouched = S->CrouchSpeed;
+}
+
+void ALFBodycamCharacter::SetSprinting(bool bNew)
+{
+	bIsSprinting = bNew;
+	UpdateMovementSpeed();
+	if (!HasAuthority())
+	{
+		ServerSetSprinting(bNew);
+	}
+}
+
+void ALFBodycamCharacter::ServerSetSprinting_Implementation(bool bNewSprinting)
+{
+	bIsSprinting = bNewSprinting && !bIsCrouched;
+	UpdateMovementSpeed();
+}
+
+void ALFBodycamCharacter::OnRep_IsSprinting()
+{
+	UpdateMovementSpeed();
+}
+
+void ALFBodycamCharacter::SetLean(float NewLean)
+{
+	LeanAxis = FMath::Clamp(NewLean, -1.f, 1.f);
+	if (!HasAuthority())
+	{
+		ServerSetLean(LeanAxis);
+	}
+}
+
+void ALFBodycamCharacter::ServerSetLean_Implementation(float NewLean)
+{
+	LeanAxis = FMath::Clamp(NewLean, -1.f, 1.f);
+}
+
+void ALFBodycamCharacter::Landed(const FHitResult& Hit)
+{
+	Super::Landed(Hit);
+	BodycamRig->AddLandingImpact(FMath::Abs(GetCharacterMovement()->Velocity.Z));
+}
+
+void ALFBodycamCharacter::OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)
+{
+	Super::OnStartCrouch(HalfHeightAdjust, ScaledHalfHeightAdjust);
+	BodycamRig->AddCrouchOffset(ScaledHalfHeightAdjust);
+}
+
+void ALFBodycamCharacter::OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)
+{
+	Super::OnEndCrouch(HalfHeightAdjust, ScaledHalfHeightAdjust);
+	BodycamRig->AddCrouchOffset(-ScaledHalfHeightAdjust);
+}
+
+void ALFBodycamCharacter::FireOnce()
+{
+	const UWorld* World = GetWorld();
+	const ULFBodycamSettings* S = GetBodycamSettings();
+	if (!World || World->GetTimeSeconds() < NextFireTime)
+	{
+		return;
+	}
+	NextFireTime = World->GetTimeSeconds() + 1.f / FMath::Max(S->FireRate, 1.f);
+
+	BodycamRig->AddRecoil();
+	ServerFire(BodycamRig->GetAimLocation(), BodycamRig->GetAimDirection());
+}
+
+void ALFBodycamCharacter::ServerFire_Implementation(FVector_NetQuantize Origin, FVector_NetQuantizeNormal Direction)
+{
+	if (FVector::DistSquared(Origin, GetActorLocation()) > FMath::Square(250.f))
+	{
+		return;
+	}
+
+	FHitResult Hit;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(LFFire), true, this);
+	const FVector End = Origin + Direction.GetSafeNormal() * 20000.f;
+	if (GetWorld()->LineTraceSingleByChannel(Hit, Origin, End, ECC_Visibility, Params))
+	{
+		UGameplayStatics::ApplyPointDamage(Hit.GetActor(), 35.f, Direction, Hit, GetController(), this, nullptr);
+		if (UPrimitiveComponent* Comp = Hit.GetComponent())
+		{
+			if (Comp->IsSimulatingPhysics())
+			{
+				Comp->AddImpulseAtLocation(Direction * 15000.f, Hit.ImpactPoint);
+			}
+		}
+		MulticastFireFX(Hit.ImpactPoint);
+	}
+}
+
+void ALFBodycamCharacter::MulticastFireFX_Implementation(FVector_NetQuantize Impact)
+{
+#if ENABLE_DRAW_DEBUG
+	DrawDebugPoint(GetWorld(), Impact, 6.f, FColor(255, 200, 120), false, 2.f);
+#endif
+}
+
+static UInputAction* MakeAction(UObject* Outer, const TCHAR* Name, EInputActionValueType Type)
+{
+	UInputAction* Action = NewObject<UInputAction>(Outer, Name);
+	Action->ValueType = Type;
+	return Action;
+}
+
+void ALFBodycamCharacter::BuildInput()
+{
+	if (MappingContext)
+	{
+		return;
+	}
+
+	MappingContext = NewObject<UInputMappingContext>(this, TEXT("IMC_Bodycam"));
+	MoveAction = MakeAction(this, TEXT("IA_Move"), EInputActionValueType::Axis2D);
+	LookAction = MakeAction(this, TEXT("IA_Look"), EInputActionValueType::Axis2D);
+	JumpAction = MakeAction(this, TEXT("IA_Jump"), EInputActionValueType::Boolean);
+	SprintAction = MakeAction(this, TEXT("IA_Sprint"), EInputActionValueType::Boolean);
+	CrouchAction = MakeAction(this, TEXT("IA_Crouch"), EInputActionValueType::Boolean);
+	LeanLeftAction = MakeAction(this, TEXT("IA_LeanLeft"), EInputActionValueType::Boolean);
+	LeanRightAction = MakeAction(this, TEXT("IA_LeanRight"), EInputActionValueType::Boolean);
+	FireAction = MakeAction(this, TEXT("IA_Fire"), EInputActionValueType::Boolean);
+
+	auto Swizzle = [this]() { return NewObject<UInputModifierSwizzleAxis>(MappingContext); };
+	auto Negate = [this](bool bX, bool bY)
+	{
+		UInputModifierNegate* N = NewObject<UInputModifierNegate>(MappingContext);
+		N->bX = bX; N->bY = bY; N->bZ = false;
+		return N;
+	};
+
+	MappingContext->MapKey(MoveAction, EKeys::W).Modifiers.Add(Swizzle());
+	{
+		FEnhancedActionKeyMapping& S = MappingContext->MapKey(MoveAction, EKeys::S);
+		S.Modifiers.Add(Swizzle());
+		S.Modifiers.Add(Negate(true, true));
+	}
+	MappingContext->MapKey(MoveAction, EKeys::A).Modifiers.Add(Negate(true, true));
+	MappingContext->MapKey(MoveAction, EKeys::D);
+	MappingContext->MapKey(MoveAction, EKeys::Gamepad_Left2D);
+
+	MappingContext->MapKey(LookAction, EKeys::Mouse2D).Modifiers.Add(Negate(false, true));
+	MappingContext->MapKey(LookAction, EKeys::Gamepad_Right2D).Modifiers.Add(Negate(false, true));
+
+	MappingContext->MapKey(JumpAction, EKeys::SpaceBar);
+	MappingContext->MapKey(JumpAction, EKeys::Gamepad_FaceButton_Bottom);
+	MappingContext->MapKey(SprintAction, EKeys::LeftShift);
+	MappingContext->MapKey(SprintAction, EKeys::Gamepad_LeftThumbstick);
+	MappingContext->MapKey(CrouchAction, EKeys::C);
+	MappingContext->MapKey(CrouchAction, EKeys::LeftControl);
+	MappingContext->MapKey(CrouchAction, EKeys::Gamepad_FaceButton_Right);
+	MappingContext->MapKey(LeanLeftAction, EKeys::Q);
+	MappingContext->MapKey(LeanRightAction, EKeys::E);
+	MappingContext->MapKey(FireAction, EKeys::LeftMouseButton);
+	MappingContext->MapKey(FireAction, EKeys::Gamepad_RightTrigger);
+}
+
+void ALFBodycamCharacter::PawnClientRestart()
+{
+	Super::PawnClientRestart();
+	BuildInput();
+
+	if (const APlayerController* PC = Cast<APlayerController>(GetController()))
+	{
+		if (ULocalPlayer* LP = PC->GetLocalPlayer())
+		{
+			if (UEnhancedInputLocalPlayerSubsystem* Sub = LP->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>())
+			{
+				Sub->RemoveMappingContext(MappingContext);
+				Sub->AddMappingContext(MappingContext, 1);
+			}
+		}
+	}
+}
+
+void ALFBodycamCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
+{
+	Super::SetupPlayerInputComponent(PlayerInputComponent);
+	BuildInput();
+
+	UEnhancedInputComponent* EIC = Cast<UEnhancedInputComponent>(PlayerInputComponent);
+	if (!EIC)
+	{
+		UE_LOG(LogTemp, Error, TEXT("LIVE FEED: input component is not Enhanced Input."));
+		return;
+	}
+
+	EIC->BindAction(MoveAction, ETriggerEvent::Triggered, this, &ALFBodycamCharacter::Input_Move);
+	EIC->BindAction(MoveAction, ETriggerEvent::Completed, this, &ALFBodycamCharacter::Input_Move);
+	EIC->BindAction(LookAction, ETriggerEvent::Triggered, this, &ALFBodycamCharacter::Input_Look);
+	EIC->BindAction(JumpAction, ETriggerEvent::Started, this, &ALFBodycamCharacter::Input_JumpStart);
+	EIC->BindAction(JumpAction, ETriggerEvent::Completed, this, &ALFBodycamCharacter::Input_JumpStop);
+	EIC->BindAction(SprintAction, ETriggerEvent::Started, this, &ALFBodycamCharacter::Input_SprintStart);
+	EIC->BindAction(SprintAction, ETriggerEvent::Completed, this, &ALFBodycamCharacter::Input_SprintStop);
+	EIC->BindAction(CrouchAction, ETriggerEvent::Started, this, &ALFBodycamCharacter::Input_Crouch);
+	EIC->BindAction(LeanLeftAction, ETriggerEvent::Started, this, &ALFBodycamCharacter::Input_LeanLeft);
+	EIC->BindAction(LeanLeftAction, ETriggerEvent::Completed, this, &ALFBodycamCharacter::Input_LeanLeft);
+	EIC->BindAction(LeanRightAction, ETriggerEvent::Started, this, &ALFBodycamCharacter::Input_LeanRight);
+	EIC->BindAction(LeanRightAction, ETriggerEvent::Completed, this, &ALFBodycamCharacter::Input_LeanRight);
+	EIC->BindAction(FireAction, ETriggerEvent::Started, this, &ALFBodycamCharacter::Input_FireStart);
+	EIC->BindAction(FireAction, ETriggerEvent::Completed, this, &ALFBodycamCharacter::Input_FireStop);
+}
+
+void ALFBodycamCharacter::Input_Move(const FInputActionValue& Value)
+{
+	LastMoveInput = Value.Get<FVector2D>();
+	if (!Controller)
+	{
+		return;
+	}
+	const FRotator YawRot(0.f, Controller->GetControlRotation().Yaw, 0.f);
+	const FVector Forward = FRotationMatrix(YawRot).GetUnitAxis(EAxis::X);
+	const FVector Right = FRotationMatrix(YawRot).GetUnitAxis(EAxis::Y);
+	AddMovementInput(Forward, LastMoveInput.Y);
+	AddMovementInput(Right, LastMoveInput.X);
+}
+
+void ALFBodycamCharacter::Input_Look(const FInputActionValue& Value)
+{
+	const FVector2D Look = Value.Get<FVector2D>() * GetBodycamSettings()->LookSensitivity;
+	AddControllerYawInput(Look.X);
+	AddControllerPitchInput(Look.Y);
+}
+
+void ALFBodycamCharacter::Input_JumpStart() { Jump(); }
+void ALFBodycamCharacter::Input_JumpStop() { StopJumping(); }
+void ALFBodycamCharacter::Input_SprintStart() { bWantsSprint = true; if (bIsCrouched) { UnCrouch(); } }
+void ALFBodycamCharacter::Input_SprintStop() { bWantsSprint = false; }
+
+void ALFBodycamCharacter::Input_Crouch()
+{
+	if (bIsCrouched) { UnCrouch(); } else { Crouch(); }
+}
+
+void ALFBodycamCharacter::Input_LeanLeft(const FInputActionValue& Value) { LeanLeftHeld = Value.Get<bool>() ? 1.f : 0.f; }
+void ALFBodycamCharacter::Input_LeanRight(const FInputActionValue& Value) { LeanRightHeld = Value.Get<bool>() ? 1.f : 0.f; }
+void ALFBodycamCharacter::Input_FireStart() { bFireHeld = true; }
+void ALFBodycamCharacter::Input_FireStop() { bFireHeld = false; }
