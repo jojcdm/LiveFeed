@@ -172,15 +172,21 @@ KERNEL_NAME = "T_BodycamStreakKernel"
 KERNEL_SIZE = 512
 
 
-def _write_png16_rgb(filename, size, pixel_fn):
-    """Writes a 16-bit RGB PNG with only the standard library (UE's Python has no PIL)."""
+# How the kernel is stored: the centre pixel is the sharp image (value 1.0) and the streaks/glare
+# around it add up to SCATTER_SUM. UE scales that scatter by BloomConvolutionScatterDispersion
+# (DA_Bodycam "Streak Scatter"), so the texture can hold the streaks at good 16-bit precision.
+KERNEL_SCATTER_SUM = 1.0
+
+
+def _write_png16_rgb(filename, size, values):
+    """Writes a 16-bit RGB PNG with only the standard library (UE's Python has no PIL); values is row-major."""
     import struct
     import zlib
     rows = bytearray()
     for y in range(size):
         rows.append(0)  # filter: none
         for x in range(size):
-            v = max(0, min(65535, int(pixel_fn(x, y) * 65535.0 + 0.5)))
+            v = max(0, min(65535, int(values[y * size + x] * 65535.0 + 0.5)))
             rows += struct.pack(">HHH", v, v, v)
 
     def chunk(tag, data):
@@ -195,30 +201,39 @@ def _write_png16_rgb(filename, size, pixel_fn):
 
 
 def build_streak_kernel():
-    """Dirty-lens bloom kernel: hot core, ~45 degree oil-smear streaks, faint milky veil that lifts blacks."""
+    """Dirty-lens bloom kernel: sharp centre, ~45 degree oil-smear streaks, a little milky glare."""
     import math
     import os
-    c = (KERNEL_SIZE - 1) / 2.0
+    n = KERNEL_SIZE
+    c = n // 2
     inv_sqrt2 = 1.0 / math.sqrt(2.0)
 
-    def streak(along, across, length, width, amp):
-        return amp * math.exp(-abs(along) / length) * math.exp(-(across * across) / (2.0 * width * width))
+    def streak(along, across, length, width):
+        return math.exp(-abs(along) / length) * math.exp(-(across * across) / (2.0 * width * width))
 
-    def px(x, y):
-        dx, dy = x - c, y - c
-        r2 = dx * dx + dy * dy
-        core = math.exp(-r2 / (2.0 * 1.2 * 1.2))
-        # Main smear on one diagonal, weaker one on the other (real lens grime is uneven).
-        d1_along, d1_across = (dx + dy) * inv_sqrt2, (dx - dy) * inv_sqrt2
-        s = streak(d1_along, d1_across, 70.0, 1.6, 0.060) + streak(d1_along, d1_across, 22.0, 4.0, 0.030)
-        s += streak(d1_across, d1_along, 40.0, 1.4, 0.022)
-        veil = 0.0022 * math.exp(-r2 / (2.0 * 120.0 * 120.0)) + 0.010 * math.exp(-r2 / (2.0 * 14.0 * 14.0))
-        return min(1.0, core + s + veil)
+    # Each part is normalised to sum 1, then weighted by its share of the scatter energy.
+    parts = [
+        (0.42, lambda dx, dy: streak((dx + dy) * inv_sqrt2, (dx - dy) * inv_sqrt2, 90.0, 1.3)),   # main smear
+        (0.14, lambda dx, dy: streak((dx + dy) * inv_sqrt2, (dx - dy) * inv_sqrt2, 30.0, 4.0)),   # its soft body
+        (0.12, lambda dx, dy: streak((dx - dy) * inv_sqrt2, (dx + dy) * inv_sqrt2, 45.0, 1.2)),   # weaker cross smear
+        (0.22, lambda dx, dy: math.exp(-(dx * dx + dy * dy) / (2.0 * 8.0 * 8.0))),                 # glow round lights
+        (0.10, lambda dx, dy: math.exp(-(dx * dx + dy * dy) / (2.0 * 30.0 * 30.0))),               # milky veil
+    ]
+    values = [0.0] * (n * n)
+    for share, fn in parts:
+        g = [fn(x - c, y - c) for y in range(n) for x in range(n)]
+        g[c * n + c] = 0.0
+        k = share * KERNEL_SCATTER_SUM / sum(g)
+        for i, v in enumerate(g):
+            values[i] += v * k
+    values[c * n + c] = 1.0
 
     out_dir = os.path.join(unreal.Paths.project_saved_dir(), "LiveFeed")
     os.makedirs(out_dir, exist_ok=True)
     png = os.path.join(out_dir, KERNEL_NAME + ".png")
-    _write_png16_rgb(png, KERNEL_SIZE, px)
+    _write_png16_rgb(png, n, values)
+
+    kernel_path = f"{FOLDER}/{KERNEL_NAME}"
 
     task = unreal.AssetImportTask()
     task.set_editor_property("filename", png)
@@ -229,7 +244,8 @@ def build_streak_kernel():
     task.set_editor_property("save", False)
     tools.import_asset_tasks([task])
 
-    tex = EAL.load_asset(f"{FOLDER}/{KERNEL_NAME}")
+    imported = list(task.get_editor_property("imported_object_paths") or [])
+    tex = EAL.load_asset(kernel_path) if imported else None
     if not tex:
         unreal.log_error("LIVE FEED: streak kernel import failed")
         return None

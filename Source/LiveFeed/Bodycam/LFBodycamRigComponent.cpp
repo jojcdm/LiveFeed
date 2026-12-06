@@ -252,6 +252,8 @@ void ULFBodycamRigComponent::ApplyPostProcess()
 		PP.BloomConvolutionTexture = Kernel;
 		PP.bOverride_BloomConvolutionSize = true;
 		PP.BloomConvolutionSize = S->StreakSize;
+		PP.bOverride_BloomConvolutionScatterDispersion = true;
+		PP.BloomConvolutionScatterDispersion = S->StreakScatter;
 	}
 
 	PP.bOverride_VignetteIntensity = true;

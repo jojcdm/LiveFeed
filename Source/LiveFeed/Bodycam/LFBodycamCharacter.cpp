@@ -12,6 +12,7 @@
 #include "Engine/LocalPlayer.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "Camera/PlayerCameraManager.h"
 #include "InputAction.h"
 #include "InputActionValue.h"
 #include "InputMappingContext.h"
@@ -334,8 +335,9 @@ void ALFBodycamCharacter::BuildInput()
 	MappingContext->MapKey(MoveAction, EKeys::D);
 	MappingContext->MapKey(MoveAction, EKeys::Gamepad_Left2D);
 
-	MappingContext->MapKey(LookAction, EKeys::Mouse2D).Modifiers.Add(Negate(false, true));
-	MappingContext->MapKey(LookAction, EKeys::Gamepad_Right2D).Modifiers.Add(Negate(false, true));
+	// Raw axes: X+ = right, Y+ = up. Input_Look applies them directly (no legacy input scales).
+	MappingContext->MapKey(LookAction, EKeys::Mouse2D);
+	MappingContext->MapKey(LookAction, EKeys::Gamepad_Right2D);
 
 	MappingContext->MapKey(JumpAction, EKeys::SpaceBar);
 	MappingContext->MapKey(JumpAction, EKeys::Gamepad_FaceButton_Bottom);
@@ -357,8 +359,17 @@ void ALFBodycamCharacter::PawnClientRestart()
 	Super::PawnClientRestart();
 	BuildInput();
 
-	if (const APlayerController* PC = Cast<APlayerController>(GetController()))
+	if (APlayerController* PC = Cast<APlayerController>(GetController()))
 	{
+		// Start level with the horizon, and keep the camera manager's pitch limits in step with ours.
+		const float MaxPitch = GetBodycamSettings()->MaxLookPitch;
+		PC->SetControlRotation(FRotator(0.f, PC->GetControlRotation().Yaw, 0.f));
+		if (PC->PlayerCameraManager)
+		{
+			PC->PlayerCameraManager->ViewPitchMin = -MaxPitch;
+			PC->PlayerCameraManager->ViewPitchMax = MaxPitch;
+		}
+
 		if (ULocalPlayer* LP = PC->GetLocalPlayer())
 		{
 			if (UEnhancedInputLocalPlayerSubsystem* Sub = LP->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>())
@@ -415,9 +426,19 @@ void ALFBodycamCharacter::Input_Move(const FInputActionValue& Value)
 
 void ALFBodycamCharacter::Input_Look(const FInputActionValue& Value)
 {
-	const FVector2D Look = Value.Get<FVector2D>() * GetBodycamSettings()->LookSensitivity;
-	AddControllerYawInput(Look.X);
-	AddControllerPitchInput(Look.Y);
+	// Applied straight to the control rotation so the sign and speed don't depend on
+	// bEnableLegacyInputScales / InputPitchScale in DefaultInput.ini. Mouse up = look up.
+	if (!Controller)
+	{
+		return;
+	}
+	const ULFBodycamSettings* S = GetBodycamSettings();
+	const FVector2D Look = Value.Get<FVector2D>() * S->LookSensitivity;
+	FRotator Rot = Controller->GetControlRotation();
+	Rot.Yaw = FRotator::NormalizeAxis(Rot.Yaw + Look.X);
+	Rot.Pitch = FMath::Clamp(FRotator::NormalizeAxis(Rot.Pitch) + (S->bInvertLookY ? -Look.Y : Look.Y), -S->MaxLookPitch, S->MaxLookPitch);
+	Rot.Roll = 0.f;
+	Controller->SetControlRotation(Rot);
 }
 
 void ALFBodycamCharacter::Input_JumpStart() { Jump(); }

@@ -33,8 +33,15 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount", meta=(UIMin="-10", UIMax="10"))
 	float MountPitchBias = 6.f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount", meta=(ClampMin="0.05", ClampMax="5"))
-	float LookSensitivity = 0.6f;
+	/** Degrees of turn per unit of look input (mouse input already includes the engine's 0.07 mouse scale). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount", meta=(ClampMin="0.05", ClampMax="10"))
+	float LookSensitivity = 1.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount")
+	bool bInvertLookY = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount", meta=(ClampMin="10", ClampMax="89"))
+	float MaxLookPitch = 80.f;
 
 	// ---------- Sway (spring driven) ----------
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="2 Sway", meta=(ClampMin="5", ClampMax="600"))
@@ -144,6 +151,10 @@ public:
 	/** Fraction of the screen the streak kernel covers. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0.05", ClampMax="1"))
 	float StreakSize = 0.6f;
+
+	/** How much light leaks into the streaks/glare (convolution Scatter Dispersion). Higher = smearier image. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="1"))
+	float StreakScatter = 0.16f;
 
 	// ---------- Exposure ----------
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="0.1", ClampMax="20"))
