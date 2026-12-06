@@ -119,7 +119,8 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UInputAction> FireAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> FlashlightAction;
 
-	FVector2D LastMoveInput = FVector2D::ZeroVector;
+	FVector2D LastMoveInput = FVector2D::ZeroVector;   // raw key/stick input
+	FVector2D SmoothedMove = FVector2D::ZeroVector;    // ramped input actually applied
 	bool bWantsSprint = false;
 	float LeanLeftHeld = 0.f;
 	float LeanRightHeld = 0.f;

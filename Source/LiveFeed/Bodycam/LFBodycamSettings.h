@@ -40,6 +40,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount")
 	bool bInvertLookY = false;
 
+	/** Show the player's own body. Off until it has proper weapon animations; its shadow still renders. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount")
+	bool bShowBody = false;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount", meta=(ClampMin="10", ClampMax="89"))
 	float MaxLookPitch = 80.f;
 
@@ -98,13 +102,17 @@ public:
 
 	// ---------- Movement ----------
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="4 Movement", meta=(ClampMin="50", ClampMax="800"))
-	float WalkSpeed = 260.f;
+	float WalkSpeed = 240.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="4 Movement", meta=(ClampMin="50", ClampMax="1200"))
-	float SprintSpeed = 520.f;
+	float SprintSpeed = 480.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="4 Movement", meta=(ClampMin="30", ClampMax="600"))
 	float CrouchSpeed = 150.f;
+
+	/** How quickly key input ramps up/down (higher = snappier). Gives the body some weight. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="4 Movement", meta=(ClampMin="1", ClampMax="40"))
+	float MoveInputRamp = 9.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="4 Movement", meta=(ClampMin="0", ClampMax="80"))
 	float LeanDistanceCm = 32.f;
@@ -126,13 +134,13 @@ public:
 	float BarrelK2 = 0.06f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="3"))
-	float ChromaticAberration = 0.75f;
+	float ChromaticAberration = 0.5f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="1.5"))
 	float Vignette = 0.4f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="1"))
-	float EdgeSoftness = 0.35f;
+	float EdgeSoftness = 0.12f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="2"))
 	float LensFlare = 0.3f;
@@ -154,7 +162,7 @@ public:
 
 	/** How much light leaks into the streaks/glare (convolution Scatter Dispersion). Higher = smearier image. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="1"))
-	float StreakScatter = 0.16f;
+	float StreakScatter = 0.06f;
 
 	// ---------- Exposure ----------
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="0.1", ClampMax="20"))
@@ -174,13 +182,13 @@ public:
 
 	// ---------- Sensor ----------
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="2"))
-	float SensorNoise = 0.5f;
+	float SensorNoise = 0.3f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="2"))
-	float Sharpen = 0.4f;
+	float Sharpen = 0.3f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="1"))
-	float Compression = 0.25f;
+	float Compression = 0.08f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="1"))
 	float HighlightClip = 0.6f;
@@ -199,10 +207,10 @@ public:
 	float WhiteBalance = 6100.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="1"))
-	float MotionBlur = 0.65f;
+	float MotionBlur = 0.3f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="10"))
-	float MotionBlurMax = 6.f;
+	float MotionBlurMax = 3.f;
 
 	// ---------- Weapon feel ----------
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="10"))
@@ -214,8 +222,16 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="1", ClampMax="30"))
 	float FireRate = 11.f;
 
+	/** Rotation = mesh alignment only (turns the rifle mesh to face forward). Location = where it sits below the camera, in cm. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon")
-	FTransform RifleOffset = FTransform(FRotator(0.f, -90.f, 0.f), FVector(28.f, 9.f, -14.f));
+	FTransform RifleOffset = FTransform(FRotator(0.f, -90.f, 0.f), FVector(46.f, 13.f, -34.f));
+
+	/** Low-ready carry: muzzle tilted down (negative) and slightly across the body, applied after the mesh alignment. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(UIMin="-60", UIMax="10"))
+	float LowReadyPitch = -27.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(UIMin="-30", UIMax="30"))
+	float LowReadyYaw = -9.f;
 
 	// ---------- Weapon light (F toggles) ----------
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon")
@@ -238,7 +254,11 @@ public:
 
 	/** Light position on the weapon mount (under the barrel). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon")
-	FVector FlashlightOffset = FVector(62.f, 12.f, -18.f);
+	FVector FlashlightOffset = FVector(70.f, 9.f, -44.f);
+
+	/** Beam direction relative to the aim (the light hangs off the low-ready rifle, so it points a bit down). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(UIMin="-45", UIMax="10"))
+	float FlashlightPitch = -12.f;
 
 	// ---------- Overlay (burned-in text) ----------
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="9 Overlay")

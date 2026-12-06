@@ -33,12 +33,12 @@ ALFBodycamCharacter::ALFBodycamCharacter()
 	UCharacterMovementComponent* Move = GetCharacterMovement();
 	Move->GetNavAgentPropertiesRef().bCanCrouch = true;
 	Move->bCanWalkOffLedgesWhenCrouching = true;
-	Move->MaxWalkSpeed = 260.f;
+	Move->MaxWalkSpeed = 240.f;
 	Move->MaxWalkSpeedCrouched = 150.f;
 	Move->SetCrouchedHalfHeight(60.f);
-	Move->BrakingDecelerationWalking = 1400.f;
-	Move->GroundFriction = 7.f;
-	Move->MaxAcceleration = 1500.f;
+	Move->BrakingDecelerationWalking = 900.f;
+	Move->GroundFriction = 6.f;
+	Move->MaxAcceleration = 1100.f;
 	Move->JumpZVelocity = 380.f;
 	Move->AirControl = 0.15f;
 	Move->bOrientRotationToMovement = false;
@@ -102,7 +102,6 @@ void ALFBodycamCharacter::BeginPlay()
 	{
 		RifleMesh->SetSkeletalMesh(Rifle);
 	}
-	RifleMesh->SetRelativeTransform(S->RifleOffset);
 	if (HasAuthority())
 	{
 		bFlashlightOn = S->bFlashlightStartsOn;
@@ -127,7 +126,17 @@ void ALFBodycamCharacter::Tick(float DeltaSeconds)
 
 	if (IsLocallyControlled())
 	{
-		const bool bCanSprint = bWantsSprint && LastMoveInput.Y > 0.3f && !bIsCrouched
+		// Ramp key input for a weightier start/stop, then move relative to where we're aiming.
+		SmoothedMove = FMath::Vector2DInterpTo(SmoothedMove, LastMoveInput, DeltaSeconds, GetBodycamSettings()->MoveInputRamp);
+		if (Controller && !SmoothedMove.IsNearlyZero(0.01f))
+		{
+			const FRotator YawRot(0.f, Controller->GetControlRotation().Yaw, 0.f);
+			AddMovementInput(FRotationMatrix(YawRot).GetUnitAxis(EAxis::X), SmoothedMove.Y);
+			AddMovementInput(FRotationMatrix(YawRot).GetUnitAxis(EAxis::Y), SmoothedMove.X);
+		}
+
+		// Sprint only when mostly moving forward.
+		const bool bCanSprint = bWantsSprint && LastMoveInput.Y > 0.5f && LastMoveInput.Y >= FMath::Abs(LastMoveInput.X) && !bIsCrouched
 			&& GetCharacterMovement()->IsMovingOnGround();
 		if (bCanSprint != bIsSprinting)
 		{
@@ -148,7 +157,6 @@ void ALFBodycamCharacter::Tick(float DeltaSeconds)
 
 #if WITH_EDITOR
 	UpdateMovementSpeed();
-	RifleMesh->SetRelativeTransform(GetBodycamSettings()->RifleOffset);
 	ApplyFlashlightSettings();
 #endif
 }
@@ -199,7 +207,16 @@ void ALFBodycamCharacter::ServerSetLean_Implementation(float NewLean)
 void ALFBodycamCharacter::ApplyFlashlightSettings()
 {
 	const ULFBodycamSettings* S = GetBodycamSettings();
-	Flashlight->SetRelativeLocation(S->FlashlightOffset);
+
+	// Rifle: mesh alignment first, then the low-ready tilt in camera/mount space, then position.
+	const FTransform Align(S->RifleOffset.GetRotation());
+	const FTransform LowReady(FRotator(S->LowReadyPitch, S->LowReadyYaw, 0.f), S->RifleOffset.GetLocation());
+	RifleMesh->SetRelativeTransform(Align * LowReady);
+
+	// Own body: hidden (shadow kept) until it has weapon animations.
+	GetMesh()->SetVisibility(S->bShowBody);
+
+	Flashlight->SetRelativeLocationAndRotation(S->FlashlightOffset, FRotator(S->FlashlightPitch, S->LowReadyYaw * 0.5f, 0.f));
 	Flashlight->SetIntensity(S->FlashlightLumens);
 	Flashlight->SetTemperature(S->FlashlightTemperature);
 	Flashlight->SetInnerConeAngle(S->FlashlightInnerCone);
@@ -412,16 +429,8 @@ void ALFBodycamCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 
 void ALFBodycamCharacter::Input_Move(const FInputActionValue& Value)
 {
+	// X = right, Y = forward. Applied (ramped) in Tick.
 	LastMoveInput = Value.Get<FVector2D>();
-	if (!Controller)
-	{
-		return;
-	}
-	const FRotator YawRot(0.f, Controller->GetControlRotation().Yaw, 0.f);
-	const FVector Forward = FRotationMatrix(YawRot).GetUnitAxis(EAxis::X);
-	const FVector Right = FRotationMatrix(YawRot).GetUnitAxis(EAxis::Y);
-	AddMovementInput(Forward, LastMoveInput.Y);
-	AddMovementInput(Right, LastMoveInput.X);
 }
 
 void ALFBodycamCharacter::Input_Look(const FInputActionValue& Value)

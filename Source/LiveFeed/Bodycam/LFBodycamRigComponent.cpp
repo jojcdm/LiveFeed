@@ -126,7 +126,20 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 	const ALFBodycamCharacter* Char = Cast<ALFBodycamCharacter>(GetOwner());
 	TimeAccum += DeltaTime;
 
-	const FRotator Aim = Char ? Char->GetBaseAimRotation() : FRotator::ZeroRotator;
+	// Aim must come from the control rotation. APawn::GetBaseAimRotation() returns the camera POV for a
+	// controlled pawn, and that POV is this rig's own camera (bias + springs) -> pitch would feed back and run away.
+	FRotator Aim = FRotator::ZeroRotator;
+	if (Char)
+	{
+		if (const AController* C = Char->GetController())
+		{
+			Aim = C->GetControlRotation();      // owner / server: raw aim, no camera feedback
+		}
+		else
+		{
+			Aim = Char->GetBaseAimRotation();   // simulated proxies: replicated RemoteViewPitch
+		}
+	}
 	const float AimPitch = FRotator::NormalizeAxis(Aim.Pitch);
 
 	if (!bHaveLastAimYaw)
@@ -262,6 +275,9 @@ void ULFBodycamRigComponent::ApplyPostProcess()
 	PP.SceneFringeIntensity = 0.f;
 	PP.bOverride_FilmGrainIntensity = true;
 	PP.FilmGrainIntensity = 0.f;
+	// Fixed-focus bodycam lens: no depth of field (0 focal distance disables DOF).
+	PP.bOverride_DepthOfFieldFocalDistance = true;
+	PP.DepthOfFieldFocalDistance = 0.f;
 
 	PP.bOverride_MotionBlurAmount = true;
 	PP.MotionBlurAmount = S->MotionBlur;

@@ -56,8 +56,8 @@ return saturate(col);
 """
 
 PARAMS = {
-    "K1": 0.25, "K2": 0.06, "Chroma": 0.75, "Vignette": 0.4, "EdgeSoft": 0.35,
-    "Noise": 0.5, "Sharpen": 0.4, "Compression": 0.25, "HighlightClip": 0.6,
+    "K1": 0.25, "K2": 0.06, "Chroma": 0.5, "Vignette": 0.4, "EdgeSoft": 0.12,
+    "Noise": 0.3, "Sharpen": 0.3, "Compression": 0.08, "HighlightClip": 0.6,
 }
 
 
