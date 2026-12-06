@@ -69,35 +69,69 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="2 Sway", meta=(ClampMin="0.01", ClampMax="2"))
 	float IdleBreathSpeed = 0.28f;
 
-	// ---------- Footstep bob ----------
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Bob", meta=(ClampMin="0.5", ClampMax="4"))
-	float StepRate = 1.9f;
+	// ---------- Footsteps (distance-driven, spring impulses) ----------
+	/** Distance between footfalls when walking. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="30", ClampMax="150"))
+	float WalkStrideCm = 72.f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Bob", meta=(ClampMin="0", ClampMax="8"))
-	float BobVerticalCm = 1.6f;
+	/** Distance between footfalls when sprinting. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="50", ClampMax="220"))
+	float SprintStrideCm = 115.f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Bob", meta=(ClampMin="0", ClampMax="8"))
-	float BobLateralCm = 1.1f;
+	/** Stride multiplier while crouched. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0.3", ClampMax="1"))
+	float CrouchStrideScale = 0.7f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Bob", meta=(ClampMin="0", ClampMax="6"))
-	float BobRollDegrees = 0.9f;
+	/** Vertical dip kick per footfall. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="5"))
+	float StepDipCm = 0.8f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Bob", meta=(ClampMin="0", ClampMax="6"))
-	float BobPitchDegrees = 0.6f;
+	/** Sideways shift towards the planted foot. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="5"))
+	float StepSwayCm = 0.5f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Bob", meta=(ClampMin="1", ClampMax="4"))
-	float SprintBobScale = 1.9f;
+	/** Roll towards the planted foot. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="5"))
+	float StepRollDegrees = 0.5f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Bob", meta=(ClampMin="1", ClampMax="5"))
-	float SprintStepRate = 3.0f;
+	/** Pitch jolt per footfall (random direction bias). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="5"))
+	float StepPitchDegrees = 0.3f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Bob", meta=(ClampMin="0", ClampMax="20"))
-	float SprintRollDegrees = 10.f;
+	/** Footfall strength multiplier at full sprint. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="1", ClampMax="4"))
+	float SprintStepScale = 2.0f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Bob", meta=(ClampMin="0", ClampMax="12"))
-	float SprintPitchDegrees = 5.f;
+	/** Footfall strength multiplier while crouched. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="1"))
+	float CrouchStepScale = 0.6f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Bob", meta=(ClampMin="0", ClampMax="5"))
+	/** Per-step, per-axis random variation of strength (+/- fraction). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="1"))
+	float StepRandomness = 0.25f;
+
+	/** Random variation of stride length (+/- fraction). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="0.3"))
+	float StepTimingJitter = 0.07f;
+
+	/** Spring stiffness of the step response (higher = quicker, tighter). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="10", ClampMax="400"))
+	float StepSpringStiffness = 95.f;
+
+	/** Spring damping (below 2*sqrt(stiffness) = soft overshoot). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="1", ClampMax="60"))
+	float StepSpringDamping = 12.f;
+
+	/** Slow organic wander of pitch/yaw while moving. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="2"))
+	float WalkNoiseDegrees = 0.2f;
+
+	/** Body inertia: dip forward when starting, rock back when stopping (per 1000 cm/s^2). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="5"))
+	float AccelTiltDegrees = 1.2f;
+
+	/** Camera kick when landing from a fall. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="5"))
 	float LandingKick = 0.9f;
 
 	// ---------- Movement ----------

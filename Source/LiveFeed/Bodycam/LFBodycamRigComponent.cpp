@@ -164,26 +164,67 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 	float Speed2D = 0.f;
 	bool bGrounded = true;
 	bool bSprinting = false;
+	bool bCrouched = false;
 	float LeanTarget = 0.f;
+	FVector Velocity = FVector::ZeroVector;
 	if (Char)
 	{
-		Speed2D = Char->GetVelocity().Size2D();
+		Velocity = Char->GetVelocity();
+		Speed2D = Velocity.Size2D();
 		bGrounded = Char->GetCharacterMovement() && Char->GetCharacterMovement()->IsMovingOnGround();
 		bSprinting = Char->IsSprinting();
+		bCrouched = Char->bIsCrouched;
 		LeanTarget = Char->GetLeanAxis();
 	}
 	const float SpeedRatio = Speed2D / FMath::Max(S->WalkSpeed, 1.f);
-	const float TargetBobWeight = bGrounded ? FMath::Clamp(SpeedRatio, 0.f, 2.f) * (bSprinting ? S->SprintBobScale / 2.f + 0.5f : 1.f) : 0.f;
-	BobWeight = FMath::FInterpTo(BobWeight, TargetBobWeight, DeltaTime, 8.f);
 	SprintBlend = FMath::FInterpTo(SprintBlend, (bSprinting && bGrounded) ? FMath::Clamp((Speed2D - S->WalkSpeed) / FMath::Max(S->SprintSpeed - S->WalkSpeed, 1.f), 0.f, 1.f) : 0.f, DeltaTime, 6.f);
-	const float StepRateNow = FMath::Lerp(S->StepRate * FMath::Clamp(SpeedRatio, 0.6f, 1.2f), S->SprintStepRate, SprintBlend);
-	StepPhase += DeltaTime * StepRateNow * PI;
-	StepPhase = FMath::Fmod(StepPhase, 2.f * PI * 64.f);
 
-	const float BobZ = -FMath::Abs(FMath::Sin(StepPhase)) * S->BobVerticalCm * BobWeight;
-	const float BobY = FMath::Sin(StepPhase * 0.5f) * S->BobLateralCm * BobWeight;
-	const float BobRoll = FMath::Sin(StepPhase * 0.5f) * FMath::Lerp(S->BobRollDegrees * BobWeight, S->SprintRollDegrees, SprintBlend);
-	const float BobPitch = FMath::Cos(StepPhase) * FMath::Lerp(S->BobPitchDegrees * BobWeight, S->SprintPitchDegrees, SprintBlend);
+	// ---- Footsteps: driven by distance travelled, each one an impulse into springs ----
+	if (bGrounded)
+	{
+		float StrideLen = FMath::Lerp(S->WalkStrideCm, S->SprintStrideCm, SprintBlend);
+		StrideLen *= bCrouched ? S->CrouchStrideScale : 1.f;
+		StrideLen *= FMath::Clamp(0.7f + 0.3f * SpeedRatio, 0.7f, 1.1f);
+		if (Speed2D < 10.f)
+		{
+			DistAccum = StrideLen * 0.5f;   // first step lands half a stride after starting to move
+			NextStepDist = StrideLen;
+		}
+		else
+		{
+			DistAccum += Speed2D * DeltaTime;
+			if (DistAccum >= NextStepDist)
+			{
+				DistAccum = 0.f;
+				NextStepDist = StrideLen * FMath::FRandRange(1.f - S->StepTimingJitter, 1.f + S->StepTimingJitter);
+				FireFootstep(Speed2D, SpeedRatio, bCrouched);
+			}
+		}
+	}
+	StepPosSpring.Step(DeltaTime, S->StepSpringStiffness, S->StepSpringDamping, 10.f);
+	StepRotSpring.Step(DeltaTime, S->StepSpringStiffness, S->StepSpringDamping, 10.f);
+
+	// Rifle follows the step springs at 40% with ~0.05 s lag, so it bobs a little out of sync with the camera.
+	WeaponStepPos = FMath::Vector2DInterpTo(WeaponStepPos, StepPosSpring.Offset * 0.4f, DeltaTime, 20.f);
+	WeaponStepRot = FMath::Vector2DInterpTo(WeaponStepRot, StepRotSpring.Offset * 0.4f, DeltaTime, 20.f);
+
+	// ---- Organic wander while moving (no two steps identical) ----
+	const float MoveNoiseAmt = S->WalkNoiseDegrees * FMath::Clamp(SpeedRatio, 0.f, 1.5f);
+	const float NoiseT = TimeAccum * 0.6f;
+	const float WalkNoisePitch = FMath::PerlinNoise1D(NoiseT + 113.f) * MoveNoiseAmt;
+	const float WalkNoiseYaw = FMath::PerlinNoise1D(NoiseT * 0.83f + 271.f) * MoveNoiseAmt;
+
+	// ---- Body inertia: dip forward when starting, rock back when stopping ----
+	{
+		const FVector RawAccel = (Velocity - LastVelocity) / DeltaTime;
+		LastVelocity = Velocity;
+		SmoothedAccel = FMath::VInterpTo(SmoothedAccel, FVector(RawAccel.X, RawAccel.Y, 0.f), DeltaTime, 10.f);
+		const FVector LocalAccel = Char ? Char->GetActorRotation().UnrotateVector(SmoothedAccel) : FVector::ZeroVector;
+		const float TargetPitch = FMath::Clamp(-LocalAccel.X / 1000.f * S->AccelTiltDegrees, -3.f, 3.f);
+		const float TargetRollI = FMath::Clamp(LocalAccel.Y / 1000.f * S->AccelTiltDegrees * 0.6f, -3.f, 3.f);
+		InertiaPitch = FMath::Clamp(FMath::FInterpTo(InertiaPitch, TargetPitch, DeltaTime, 5.f), -3.f, 3.f);
+		InertiaRoll = FMath::Clamp(FMath::FInterpTo(InertiaRoll, TargetRollI, DeltaTime, 5.f), -3.f, 3.f);
+	}
 
 	const float T = TimeAccum * S->IdleBreathSpeed;
 	const float BreathPitch = FMath::PerlinNoise1D(T * 1.7f) * S->IdleBreathDegrees + FMath::Sin(T * 2.f * PI) * S->IdleBreathDegrees * 0.5f;
@@ -193,16 +234,17 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 	CrouchOffsetZ = FMath::FInterpTo(CrouchOffsetZ, 0.f, DeltaTime, S->CrouchBlendSpeed);
 
 	FVector Loc = S->MountOffset;
-	Loc.Y += CurrentLean * S->LeanDistanceCm + BobY;
-	Loc.Z += BobZ + CrouchOffsetZ - FMath::Abs(CurrentLean) * 4.f;
+	Loc.Y += CurrentLean * S->LeanDistanceCm + StepPosSpring.Offset.Y;
+	Loc.Z += StepPosSpring.Offset.X + CrouchOffsetZ - FMath::Abs(CurrentLean) * 4.f;
 
 	const float BodyPitch = AimPitch * S->PitchFollow;
 	Loc = FRotator(BodyPitch * 0.35f, 0.f, 0.f).RotateVector(Loc);
 
 	FRotator Rot;
-	Rot.Pitch = BodyPitch + S->MountPitchBias + LookSpring.Offset.X + RecoilSpring.Offset.X + BobPitch + BreathPitch;
-	Rot.Yaw = LookSpring.Offset.Y + RecoilSpring.Offset.Y + BreathYaw;
-	Rot.Roll = CurrentLean * S->LeanRollDegrees + BobRoll + TurnRoll;
+	Rot.Pitch = BodyPitch + S->MountPitchBias + LookSpring.Offset.X + RecoilSpring.Offset.X
+		+ StepRotSpring.Offset.X + BreathPitch + WalkNoisePitch + InertiaPitch;
+	Rot.Yaw = LookSpring.Offset.Y + RecoilSpring.Offset.Y + BreathYaw + WalkNoiseYaw;
+	Rot.Roll = CurrentLean * S->LeanRollDegrees + StepRotSpring.Offset.Y + TurnRoll + InertiaRoll;
 
 	SetRelativeLocationAndRotation(Loc, Rot);
 
@@ -217,13 +259,37 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 		if (USceneComponent* WeaponMount = Char->GetWeaponMount())
 		{
 			FVector WLoc = S->MountOffset;
-			WLoc.Y += CurrentLean * S->LeanDistanceCm;
-			WLoc.Z += CrouchOffsetZ;
+			WLoc.Y += CurrentLean * S->LeanDistanceCm + WeaponStepPos.Y;
+			WLoc.Z += CrouchOffsetZ + WeaponStepPos.X;
 			WLoc = FRotator(BodyPitch * 0.35f, 0.f, 0.f).RotateVector(WLoc);
-			const FRotator WRot(AimPitch + RecoilSpring.Offset.X * 1.4f, RecoilSpring.Offset.Y, CurrentLean * S->LeanRollDegrees * 0.6f);
+			const FRotator WRot(AimPitch + RecoilSpring.Offset.X * 1.4f + WeaponStepRot.X + InertiaPitch * 0.5f,
+				RecoilSpring.Offset.Y,
+				CurrentLean * S->LeanRollDegrees * 0.6f + WeaponStepRot.Y);
 			WeaponMount->SetRelativeLocationAndRotation(WLoc, WRot);
 		}
 	}
+}
+
+void ULFBodycamRigComponent::FireFootstep(float Speed2D, float SpeedRatio, bool bCrouched)
+{
+	const ULFBodycamSettings* S = GetSettings();
+	FootSide = -FootSide;
+
+	float Intensity = FMath::Clamp(SpeedRatio, 0.f, 1.3f);
+	Intensity *= FMath::Lerp(1.f, S->SprintStepScale, SprintBlend);
+	Intensity *= bCrouched ? S->CrouchStepScale : 1.f;
+
+	auto R = [S]() { return FMath::FRandRange(1.f - S->StepRandomness, 1.f + S->StepRandomness); };
+	const float W = FMath::Sqrt(S->StepSpringStiffness);
+
+	StepPosSpring.Velocity.X -= S->StepDipCm * W * 1.3f * Intensity * R();
+	StepPosSpring.Velocity.Y += FootSide * S->StepSwayCm * W * Intensity * R();
+	StepRotSpring.Velocity.X += S->StepPitchDegrees * W * Intensity * R() * (FMath::RandBool() ? 1.f : -0.4f);
+	StepRotSpring.Velocity.Y += FootSide * S->StepRollDegrees * W * Intensity * R();
+	LookSpring.Velocity.Y += FMath::FRandRange(-1.f, 1.f) * S->StepRollDegrees * 0.3f * Intensity * W;
+
+	OnFootstep.Broadcast(FootSide, Intensity);
+
 }
 
 void ULFBodycamRigComponent::ApplyPostProcess()

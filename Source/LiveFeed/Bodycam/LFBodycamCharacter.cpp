@@ -153,6 +153,7 @@ void ALFBodycamCharacter::Tick(float DeltaSeconds)
 		{
 			FireOnce();
 		}
+
 	}
 
 #if WITH_EDITOR

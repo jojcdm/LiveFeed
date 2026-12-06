@@ -8,6 +8,9 @@ class UCameraComponent;
 class ULFBodycamSettings;
 class UMaterialInstanceDynamic;
 
+/** Fired on each footfall: FootSide (-1 left, +1 right) and Intensity (0..~2.6). For footstep audio later. */
+DECLARE_MULTICAST_DELEGATE_TwoParams(FLFOnFootstep, float /*FootSide*/, float /*Intensity*/);
+
 USTRUCT()
 struct FLFAngularSpring
 {
@@ -45,6 +48,8 @@ public:
 	FVector GetAimLocation() const;
 	FVector GetAimDirection() const;
 
+	FLFOnFootstep OnFootstep;
+
 protected:
 	UPROPERTY(Transient)
 	TObjectPtr<UCameraComponent> Camera;
@@ -58,6 +63,7 @@ protected:
 private:
 	void ApplyPostProcess();
 	void UpdateRig(float DeltaTime);
+	void FireFootstep(float Speed2D, float SpeedRatio, bool bCrouched);
 
 	FLFAngularSpring LookSpring;
 	FLFAngularSpring RecoilSpring;
@@ -65,9 +71,22 @@ private:
 	float LastAimYaw = 0.f;
 	float LastAimPitch = 0.f;
 	bool bHaveLastAimYaw = false;
-	float StepPhase = 0.f;
-	float BobWeight = 0.f;
 	float SprintBlend = 0.f;
+
+	// Footsteps
+	FLFAngularSpring StepPosSpring;   // X = vertical cm, Y = lateral cm
+	FLFAngularSpring StepRotSpring;   // X = pitch deg, Y = roll deg
+	FVector2D WeaponStepPos = FVector2D::ZeroVector;   // lagged copy for the rifle
+	FVector2D WeaponStepRot = FVector2D::ZeroVector;
+	float DistAccum = 0.f;
+	float NextStepDist = 72.f;
+	float FootSide = 1.f;
+
+	// Body inertia
+	FVector LastVelocity = FVector::ZeroVector;
+	FVector SmoothedAccel = FVector::ZeroVector;
+	float InertiaPitch = 0.f;
+	float InertiaRoll = 0.f;
 	float CurrentLean = 0.f;
 	float CrouchOffsetZ = 0.f;
 	float TimeAccum = 0.f;
