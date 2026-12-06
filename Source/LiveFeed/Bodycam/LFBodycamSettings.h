@@ -194,7 +194,11 @@ public:
 	float EdgeSoftness = 0.12f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="2"))
-	float LensFlare = 0.3f;
+	float LensFlare = 0.f;  // ghosts of the weapon light read as a blob in the sky; raise for headlights etc.
+
+	/** Only very bright sources make lens-flare ghosts (stops a lit wall throwing a ghost blob into the sky). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="1", ClampMax="100"))
+	float LensFlareThreshold = 16.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="4"))
 	float Bloom = 1.1f;
@@ -288,28 +292,49 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon")
 	bool bFlashlightStartsOn = true;
 
+	/** Total light output. Split between the tight hotspot beam and the wide spill (see FlashlightSpillFraction). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="5000"))
-	float FlashlightLumens = 1000.f;
+	float FlashlightLumens = 600.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="1000", ClampMax="12000"))
 	float FlashlightTemperature = 5800.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="1", ClampMax="60"))
-	float FlashlightInnerCone = 7.f;
+	float FlashlightInnerCone = 5.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="1", ClampMax="80"))
-	float FlashlightOuterCone = 26.f;
+	float FlashlightOuterCone = 22.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="100", ClampMax="10000"))
-	float FlashlightRange = 3500.f;
+	float FlashlightRange = 2500.f;
 
-	/** Light position on the weapon mount (under the barrel). */
+	/** Wide, soft spill around the hotspot (second light, no shadows). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="10", ClampMax="89"))
+	float FlashlightSpillCone = 55.f;
+
+	/** Share of the lumens that goes into the spill (0.3 makes the spill ~7% as bright as the hotspot). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="0.9"))
+	float FlashlightSpillFraction = 0.3f;
+
+	/** Size of the emitter (cm): softens the beam edge and shadows. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="10"))
+	float FlashlightSourceRadius = 2.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="20"))
+	float FlashlightSoftSourceRadius = 3.f;
+
+	/** Visible beam shaft in the air. Keep 0 in clear air; raise for rain, fog or smoke. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="4"))
+	float FlashlightVolumetric = 0.f;
+
+	/** Light position relative to the rifle's Muzzle socket, along the beam: X ahead of the muzzle, Z below the barrel.
+	 *  Keep X > 0 so no rifle geometry sits in front of the light (that caused jagged self-shadowing). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon")
-	FVector FlashlightOffset = FVector(70.f, 9.f, -44.f);
+	FVector FlashlightMuzzleOffset = FVector(4.f, 0.f, -3.f);
 
 	/** Beam direction relative to the aim (the light hangs off the low-ready rifle, so it points a bit down). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(UIMin="-45", UIMax="10"))
-	float FlashlightPitch = -12.f;
+	float FlashlightPitch = -7.f;
 
 	// ---------- Overlay (burned-in text) ----------
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="9 Overlay")

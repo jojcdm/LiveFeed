@@ -68,9 +68,17 @@ ALFBodycamCharacter::ALFBodycamCharacter()
 
 	Flashlight = CreateDefaultSubobject<USpotLightComponent>(TEXT("Flashlight"));
 	Flashlight->SetupAttachment(WeaponMount);
-	Flashlight->SetIntensityUnits(ELightUnits::Lumens);
+	Flashlight->SetIntensityUnits(ELightUnits::Candelas);
 	Flashlight->SetCastShadows(true);
 	Flashlight->bUseTemperature = true;
+	Flashlight->bUseInverseSquaredFalloff = true;
+
+	FlashlightSpill = CreateDefaultSubobject<USpotLightComponent>(TEXT("FlashlightSpill"));
+	FlashlightSpill->SetupAttachment(WeaponMount);
+	FlashlightSpill->SetIntensityUnits(ELightUnits::Candelas);
+	FlashlightSpill->SetCastShadows(false);
+	FlashlightSpill->bUseTemperature = true;
+	FlashlightSpill->bUseInverseSquaredFalloff = true;
 
 	SettingsAsset = TSoftObjectPtr<ULFBodycamSettings>(FSoftObjectPath(TEXT("/Game/LiveFeed/Bodycam/DA_Bodycam.DA_Bodycam")));
 }
@@ -217,30 +225,63 @@ void ALFBodycamCharacter::ApplyFlashlightSettings()
 	// Own body: hidden (shadow kept) until it has weapon animations.
 	GetMesh()->SetVisibility(S->bShowBody);
 
-	Flashlight->SetRelativeLocationAndRotation(S->FlashlightOffset, FRotator(S->FlashlightPitch, S->LowReadyYaw * 0.5f, 0.f));
-	Flashlight->SetIntensity(S->FlashlightLumens);
-	Flashlight->SetTemperature(S->FlashlightTemperature);
+	// Weapon light: just in front of the muzzle (never behind rifle geometry), following the weapon mount,
+	// which already lags the camera a little, so the beam drifts in frame like a real bodycam.
+	const FRotator BeamRot(S->FlashlightPitch, S->LowReadyYaw * 0.5f, 0.f);
+	FVector MuzzleLoc = S->RifleOffset.GetLocation() + FVector(50.f, 0.f, -10.f);
+	if (RifleMesh->GetSkinnedAsset() && RifleMesh->DoesSocketExist(TEXT("Muzzle")))
+	{
+		const FTransform SocketInMesh = RifleMesh->GetSocketTransform(TEXT("Muzzle"), RTS_Component);
+		MuzzleLoc = RifleMesh->GetRelativeTransform().TransformPosition(SocketInMesh.GetLocation());
+	}
+	const FVector LightLoc = MuzzleLoc + BeamRot.RotateVector(S->FlashlightMuzzleOffset);
+
+	// Physical beam: lumens split between hotspot and spill, each spread over its cone's solid angle.
+	const float Outer = FMath::Max(S->FlashlightOuterCone, S->FlashlightInnerCone + 0.5f);
+	const float Spill = FMath::Max(S->FlashlightSpillCone, Outer + 1.f);
+	const auto SolidAngle = [](float HalfDeg) { return 2.f * PI * (1.f - FMath::Cos(FMath::DegreesToRadians(HalfDeg))); };
+	const float MainCd = S->FlashlightLumens * (1.f - S->FlashlightSpillFraction) / SolidAngle(Outer);
+	const float SpillCd = S->FlashlightLumens * S->FlashlightSpillFraction / SolidAngle(Spill);
+
+	for (USpotLightComponent* L : { Flashlight.Get(), FlashlightSpill.Get() })
+	{
+		L->SetRelativeLocationAndRotation(LightLoc, BeamRot);
+		L->SetTemperature(S->FlashlightTemperature);
+		L->SetAttenuationRadius(S->FlashlightRange);
+		L->SetSourceRadius(S->FlashlightSourceRadius);
+		L->SetSoftSourceRadius(S->FlashlightSoftSourceRadius);
+		L->SetVolumetricScatteringIntensity(S->FlashlightVolumetric);
+	}
+	Flashlight->SetIntensity(MainCd);
 	Flashlight->SetInnerConeAngle(S->FlashlightInnerCone);
-	Flashlight->SetOuterConeAngle(FMath::Max(S->FlashlightOuterCone, S->FlashlightInnerCone));
-	Flashlight->SetAttenuationRadius(S->FlashlightRange);
-	Flashlight->SetVisibility(bFlashlightOn);
+	Flashlight->SetOuterConeAngle(Outer);
+	FlashlightSpill->SetIntensity(SpillCd);
+	FlashlightSpill->SetInnerConeAngle(0.f);
+	FlashlightSpill->SetOuterConeAngle(Spill);
+	SetFlashlightVisible(bFlashlightOn);
+}
+
+void ALFBodycamCharacter::SetFlashlightVisible(bool bOn)
+{
+	Flashlight->SetVisibility(bOn);
+	FlashlightSpill->SetVisibility(bOn);
 }
 
 void ALFBodycamCharacter::OnRep_FlashlightOn()
 {
-	Flashlight->SetVisibility(bFlashlightOn);
+	SetFlashlightVisible(bFlashlightOn);
 }
 
 void ALFBodycamCharacter::ServerSetFlashlight_Implementation(bool bOn)
 {
 	bFlashlightOn = bOn;
-	Flashlight->SetVisibility(bFlashlightOn);
+	SetFlashlightVisible(bFlashlightOn);
 }
 
 void ALFBodycamCharacter::Input_Flashlight()
 {
 	bFlashlightOn = !bFlashlightOn;
-	Flashlight->SetVisibility(bFlashlightOn);
+	SetFlashlightVisible(bFlashlightOn);
 	if (!HasAuthority())
 	{
 		ServerSetFlashlight(bFlashlightOn);

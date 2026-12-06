@@ -497,6 +497,8 @@ void ULFBodycamRigComponent::ApplyPostProcess()
 	PP.BloomIntensity = S->Bloom;
 	PP.bOverride_LensFlareIntensity = true;
 	PP.LensFlareIntensity = S->LensFlare;
+	PP.bOverride_LensFlareThreshold = true;
+	PP.LensFlareThreshold = S->LensFlareThreshold;
 	PP.bOverride_BloomThreshold = true;
 	PP.BloomThreshold = S->BloomThreshold;
 

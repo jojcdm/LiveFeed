@@ -54,6 +54,10 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Weapon")
 	TObjectPtr<USpotLightComponent> Flashlight;
 
+	/** Wide dim spill around the flashlight hotspot. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Weapon")
+	TObjectPtr<USpotLightComponent> FlashlightSpill;
+
 	UPROPERTY(ReplicatedUsing=OnRep_FlashlightOn, BlueprintReadOnly, Category="Weapon")
 	bool bFlashlightOn = true;
 
@@ -94,6 +98,7 @@ private:
 	void SetLean(float NewLean);
 	void FireOnce();
 	void ApplyFlashlightSettings();
+	void SetFlashlightVisible(bool bOn);
 
 	void Input_Move(const FInputActionValue& Value);
 	void Input_Look(const FInputActionValue& Value);
