@@ -8,6 +8,7 @@ class ULFBodycamRigComponent;
 class ULFBodycamSettings;
 class UCameraComponent;
 class USkeletalMeshComponent;
+class USpotLightComponent;
 class UInputAction;
 class UInputMappingContext;
 struct FInputActionValue;
@@ -50,6 +51,18 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Weapon")
 	TObjectPtr<USkeletalMeshComponent> RifleMesh;
 
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Weapon")
+	TObjectPtr<USpotLightComponent> Flashlight;
+
+	UPROPERTY(ReplicatedUsing=OnRep_FlashlightOn, BlueprintReadOnly, Category="Weapon")
+	bool bFlashlightOn = true;
+
+	UFUNCTION()
+	void OnRep_FlashlightOn();
+
+	UFUNCTION(Server, Reliable)
+	void ServerSetFlashlight(bool bOn);
+
 	UPROPERTY(Transient)
 	TObjectPtr<ULFBodycamSettings> LoadedSettings;
 
@@ -80,6 +93,7 @@ private:
 	void SetSprinting(bool bNew);
 	void SetLean(float NewLean);
 	void FireOnce();
+	void ApplyFlashlightSettings();
 
 	void Input_Move(const FInputActionValue& Value);
 	void Input_Look(const FInputActionValue& Value);
@@ -92,6 +106,7 @@ private:
 	void Input_LeanRight(const FInputActionValue& Value);
 	void Input_FireStart();
 	void Input_FireStop();
+	void Input_Flashlight();
 
 	UPROPERTY(Transient) TObjectPtr<UInputMappingContext> MappingContext;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> MoveAction;
@@ -102,6 +117,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UInputAction> LeanLeftAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> LeanRightAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> FireAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> FlashlightAction;
 
 	FVector2D LastMoveInput = FVector2D::ZeroVector;
 	bool bWantsSprint = false;

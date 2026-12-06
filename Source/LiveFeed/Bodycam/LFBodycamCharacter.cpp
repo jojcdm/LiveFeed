@@ -5,6 +5,7 @@
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/SpotLightComponent.h"
 #include "DrawDebugHelpers.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
@@ -64,6 +65,12 @@ ALFBodycamCharacter::ALFBodycamCharacter()
 	RifleMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	RifleMesh->CastShadow = true;
 
+	Flashlight = CreateDefaultSubobject<USpotLightComponent>(TEXT("Flashlight"));
+	Flashlight->SetupAttachment(WeaponMount);
+	Flashlight->SetIntensityUnits(ELightUnits::Lumens);
+	Flashlight->SetCastShadows(true);
+	Flashlight->bUseTemperature = true;
+
 	SettingsAsset = TSoftObjectPtr<ULFBodycamSettings>(FSoftObjectPath(TEXT("/Game/LiveFeed/Bodycam/DA_Bodycam.DA_Bodycam")));
 }
 
@@ -95,6 +102,11 @@ void ALFBodycamCharacter::BeginPlay()
 		RifleMesh->SetSkeletalMesh(Rifle);
 	}
 	RifleMesh->SetRelativeTransform(S->RifleOffset);
+	if (HasAuthority())
+	{
+		bFlashlightOn = S->bFlashlightStartsOn;
+	}
+	ApplyFlashlightSettings();
 
 	Super::BeginPlay();
 	UpdateMovementSpeed();
@@ -105,6 +117,7 @@ void ALFBodycamCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME_CONDITION(ALFBodycamCharacter, bIsSprinting, COND_SkipOwner);
 	DOREPLIFETIME_CONDITION(ALFBodycamCharacter, LeanAxis, COND_SkipOwner);
+	DOREPLIFETIME_CONDITION(ALFBodycamCharacter, bFlashlightOn, COND_SkipOwner);
 }
 
 void ALFBodycamCharacter::Tick(float DeltaSeconds)
@@ -135,6 +148,7 @@ void ALFBodycamCharacter::Tick(float DeltaSeconds)
 #if WITH_EDITOR
 	UpdateMovementSpeed();
 	RifleMesh->SetRelativeTransform(GetBodycamSettings()->RifleOffset);
+	ApplyFlashlightSettings();
 #endif
 }
 
@@ -179,6 +193,39 @@ void ALFBodycamCharacter::SetLean(float NewLean)
 void ALFBodycamCharacter::ServerSetLean_Implementation(float NewLean)
 {
 	LeanAxis = FMath::Clamp(NewLean, -1.f, 1.f);
+}
+
+void ALFBodycamCharacter::ApplyFlashlightSettings()
+{
+	const ULFBodycamSettings* S = GetBodycamSettings();
+	Flashlight->SetRelativeLocation(S->FlashlightOffset);
+	Flashlight->SetIntensity(S->FlashlightLumens);
+	Flashlight->SetTemperature(S->FlashlightTemperature);
+	Flashlight->SetInnerConeAngle(S->FlashlightInnerCone);
+	Flashlight->SetOuterConeAngle(FMath::Max(S->FlashlightOuterCone, S->FlashlightInnerCone));
+	Flashlight->SetAttenuationRadius(S->FlashlightRange);
+	Flashlight->SetVisibility(bFlashlightOn);
+}
+
+void ALFBodycamCharacter::OnRep_FlashlightOn()
+{
+	Flashlight->SetVisibility(bFlashlightOn);
+}
+
+void ALFBodycamCharacter::ServerSetFlashlight_Implementation(bool bOn)
+{
+	bFlashlightOn = bOn;
+	Flashlight->SetVisibility(bFlashlightOn);
+}
+
+void ALFBodycamCharacter::Input_Flashlight()
+{
+	bFlashlightOn = !bFlashlightOn;
+	Flashlight->SetVisibility(bFlashlightOn);
+	if (!HasAuthority())
+	{
+		ServerSetFlashlight(bFlashlightOn);
+	}
 }
 
 void ALFBodycamCharacter::Landed(const FHitResult& Hit)
@@ -267,6 +314,7 @@ void ALFBodycamCharacter::BuildInput()
 	LeanLeftAction = MakeAction(this, TEXT("IA_LeanLeft"), EInputActionValueType::Boolean);
 	LeanRightAction = MakeAction(this, TEXT("IA_LeanRight"), EInputActionValueType::Boolean);
 	FireAction = MakeAction(this, TEXT("IA_Fire"), EInputActionValueType::Boolean);
+	FlashlightAction = MakeAction(this, TEXT("IA_Flashlight"), EInputActionValueType::Boolean);
 
 	auto Swizzle = [this]() { return NewObject<UInputModifierSwizzleAxis>(MappingContext); };
 	auto Negate = [this](bool bX, bool bY)
@@ -300,6 +348,8 @@ void ALFBodycamCharacter::BuildInput()
 	MappingContext->MapKey(LeanRightAction, EKeys::E);
 	MappingContext->MapKey(FireAction, EKeys::LeftMouseButton);
 	MappingContext->MapKey(FireAction, EKeys::Gamepad_RightTrigger);
+	MappingContext->MapKey(FlashlightAction, EKeys::F);
+	MappingContext->MapKey(FlashlightAction, EKeys::Gamepad_DPad_Up);
 }
 
 void ALFBodycamCharacter::PawnClientRestart()
@@ -346,6 +396,7 @@ void ALFBodycamCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 	EIC->BindAction(LeanRightAction, ETriggerEvent::Completed, this, &ALFBodycamCharacter::Input_LeanRight);
 	EIC->BindAction(FireAction, ETriggerEvent::Started, this, &ALFBodycamCharacter::Input_FireStart);
 	EIC->BindAction(FireAction, ETriggerEvent::Completed, this, &ALFBodycamCharacter::Input_FireStop);
+	EIC->BindAction(FlashlightAction, ETriggerEvent::Started, this, &ALFBodycamCharacter::Input_Flashlight);
 }
 
 void ALFBodycamCharacter::Input_Move(const FInputActionValue& Value)

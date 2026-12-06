@@ -10,6 +10,7 @@
 class UMaterialInterface;
 class USkeletalMesh;
 class UAnimInstance;
+class UTexture2D;
 
 UCLASS(BlueprintType)
 class LIVEFEED_API ULFBodycamSettings : public UPrimaryDataAsset
@@ -132,6 +133,18 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="4"))
 	float Bloom = 1.1f;
 
+	/** Only light brighter than this blooms (Gemini spec: 0.75). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="8"))
+	float BloomThreshold = 0.75f;
+
+	/** Dirty-lens convolution bloom: diagonal oil-smear streaks + milky glare on bright lights. Needs BloomKernel. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens")
+	bool bDirtyLensStreaks = true;
+
+	/** Fraction of the screen the streak kernel covers. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0.05", ClampMax="1"))
+	float StreakSize = 0.6f;
+
 	// ---------- Exposure ----------
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="0.1", ClampMax="20"))
 	float AdaptDarkSpeed = 0.9f;
@@ -167,6 +180,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0.5", ClampMax="2"))
 	float Contrast = 1.06f;
 
+	/** Tone curve toe: lower crushes the blacks harder (Gemini spec: 0.68). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="1"))
+	float FilmToe = 0.68f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="2000", ClampMax="12000"))
 	float WhiteBalance = 6100.f;
 
@@ -189,16 +206,64 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon")
 	FTransform RifleOffset = FTransform(FRotator(0.f, -90.f, 0.f), FVector(28.f, 9.f, -14.f));
 
+	// ---------- Weapon light (F toggles) ----------
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon")
+	bool bFlashlightStartsOn = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="5000"))
+	float FlashlightLumens = 1000.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="1000", ClampMax="12000"))
+	float FlashlightTemperature = 5800.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="1", ClampMax="60"))
+	float FlashlightInnerCone = 7.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="1", ClampMax="80"))
+	float FlashlightOuterCone = 26.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="100", ClampMax="10000"))
+	float FlashlightRange = 3500.f;
+
+	/** Light position on the weapon mount (under the barrel). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon")
+	FVector FlashlightOffset = FVector(62.f, 12.f, -18.f);
+
+	// ---------- Overlay (burned-in text) ----------
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="9 Overlay")
+	bool bShowOverlay = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="9 Overlay")
+	FString CameraId = TEXT("LF-CAM 04");
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="9 Overlay")
+	FString UnitId = TEXT("UNIT 4417");
+
+	/** In-game clock at the start of play; it then ticks in real time. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="9 Overlay")
+	FDateTime ClockStart = FDateTime(2026, 12, 5, 2, 14, 37);
+
+	/** Text line height as a fraction of screen height (spec: ~2.8%). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="9 Overlay", meta=(ClampMin="0.01", ClampMax="0.08"))
+	float OverlayTextHeight = 0.028f;
+
+	/** Margin from the screen edges as a fraction of screen height (spec: 3.5%). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="9 Overlay", meta=(ClampMin="0", ClampMax="0.2"))
+	float OverlayMargin = 0.035f;
+
 	// ---------- Assets (filled in by Scripts/create_bodycam_assets.py) ----------
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="9 Assets")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="10 Assets")
 	TSoftObjectPtr<UMaterialInterface> LensMaterial;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="9 Assets")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="10 Assets")
 	TSoftObjectPtr<USkeletalMesh> BodyMesh;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="9 Assets")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="10 Assets")
 	TSoftClassPtr<UAnimInstance> BodyAnimClass;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="9 Assets")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="10 Assets")
 	TSoftObjectPtr<USkeletalMesh> RifleMesh;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="10 Assets")
+	TSoftObjectPtr<UTexture2D> BloomKernel;
 };

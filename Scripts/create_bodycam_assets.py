@@ -160,8 +160,86 @@ def build_settings(mat):
             da.set_editor_property("rifle_mesh", rifle)
             unreal.log(f"LIVE FEED: rifle = {rifle.get_path_name()}")
 
+    kernel = build_streak_kernel()
+    if kernel:
+        da.set_editor_property("bloom_kernel", kernel)
+
     EAL.save_loaded_asset(da)
     unreal.log(f"LIVE FEED: saved {path}")
+
+
+KERNEL_NAME = "T_BodycamStreakKernel"
+KERNEL_SIZE = 512
+
+
+def _write_png16_rgb(filename, size, pixel_fn):
+    """Writes a 16-bit RGB PNG with only the standard library (UE's Python has no PIL)."""
+    import struct
+    import zlib
+    rows = bytearray()
+    for y in range(size):
+        rows.append(0)  # filter: none
+        for x in range(size):
+            v = max(0, min(65535, int(pixel_fn(x, y) * 65535.0 + 0.5)))
+            rows += struct.pack(">HHH", v, v, v)
+
+    def chunk(tag, data):
+        c = struct.pack(">I", len(data)) + tag + data
+        return c + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    with open(filename, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n")
+        f.write(chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 16, 2, 0, 0, 0)))
+        f.write(chunk(b"IDAT", zlib.compress(bytes(rows), 6)))
+        f.write(chunk(b"IEND", b""))
+
+
+def build_streak_kernel():
+    """Dirty-lens bloom kernel: hot core, ~45 degree oil-smear streaks, faint milky veil that lifts blacks."""
+    import math
+    import os
+    c = (KERNEL_SIZE - 1) / 2.0
+    inv_sqrt2 = 1.0 / math.sqrt(2.0)
+
+    def streak(along, across, length, width, amp):
+        return amp * math.exp(-abs(along) / length) * math.exp(-(across * across) / (2.0 * width * width))
+
+    def px(x, y):
+        dx, dy = x - c, y - c
+        r2 = dx * dx + dy * dy
+        core = math.exp(-r2 / (2.0 * 1.2 * 1.2))
+        # Main smear on one diagonal, weaker one on the other (real lens grime is uneven).
+        d1_along, d1_across = (dx + dy) * inv_sqrt2, (dx - dy) * inv_sqrt2
+        s = streak(d1_along, d1_across, 70.0, 1.6, 0.060) + streak(d1_along, d1_across, 22.0, 4.0, 0.030)
+        s += streak(d1_across, d1_along, 40.0, 1.4, 0.022)
+        veil = 0.0022 * math.exp(-r2 / (2.0 * 120.0 * 120.0)) + 0.010 * math.exp(-r2 / (2.0 * 14.0 * 14.0))
+        return min(1.0, core + s + veil)
+
+    out_dir = os.path.join(unreal.Paths.project_saved_dir(), "LiveFeed")
+    os.makedirs(out_dir, exist_ok=True)
+    png = os.path.join(out_dir, KERNEL_NAME + ".png")
+    _write_png16_rgb(png, KERNEL_SIZE, px)
+
+    task = unreal.AssetImportTask()
+    task.set_editor_property("filename", png)
+    task.set_editor_property("destination_path", FOLDER)
+    task.set_editor_property("destination_name", KERNEL_NAME)
+    task.set_editor_property("replace_existing", True)
+    task.set_editor_property("automated", True)
+    task.set_editor_property("save", False)
+    tools.import_asset_tasks([task])
+
+    tex = EAL.load_asset(f"{FOLDER}/{KERNEL_NAME}")
+    if not tex:
+        unreal.log_error("LIVE FEED: streak kernel import failed")
+        return None
+    tex.set_editor_property("srgb", False)
+    tex.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_HDR)
+    tex.set_editor_property("mip_gen_settings", unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS)
+    tex.set_editor_property("never_stream", True)
+    EAL.save_loaded_asset(tex)
+    unreal.log(f"LIVE FEED: built {FOLDER}/{KERNEL_NAME}")
+    return tex
 
 
 ensure_folder()

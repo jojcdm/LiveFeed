@@ -6,6 +6,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "Engine/Texture2D.h"
 
 void FLFAngularSpring::Step(float DeltaTime, float Stiffness, float Damping, float MaxOffset)
 {
@@ -239,6 +240,19 @@ void ULFBodycamRigComponent::ApplyPostProcess()
 	PP.BloomIntensity = S->Bloom;
 	PP.bOverride_LensFlareIntensity = true;
 	PP.LensFlareIntensity = S->LensFlare;
+	PP.bOverride_BloomThreshold = true;
+	PP.BloomThreshold = S->BloomThreshold;
+
+	UTexture2D* Kernel = S->bDirtyLensStreaks ? S->BloomKernel.LoadSynchronous() : nullptr;
+	PP.bOverride_BloomMethod = true;
+	PP.BloomMethod = Kernel ? EBloomMethod::BM_FFT : EBloomMethod::BM_SOG;
+	if (Kernel)
+	{
+		PP.bOverride_BloomConvolutionTexture = true;
+		PP.BloomConvolutionTexture = Kernel;
+		PP.bOverride_BloomConvolutionSize = true;
+		PP.BloomConvolutionSize = S->StreakSize;
+	}
 
 	PP.bOverride_VignetteIntensity = true;
 	PP.VignetteIntensity = 0.f;
@@ -258,6 +272,8 @@ void ULFBodycamRigComponent::ApplyPostProcess()
 	PP.ColorContrast = FVector4(1.f, 1.f, 1.f, S->Contrast);
 	PP.bOverride_WhiteTemp = true;
 	PP.WhiteTemp = S->WhiteBalance;
+	PP.bOverride_FilmToe = true;
+	PP.FilmToe = S->FilmToe;
 
 	if (!LensMID)
 	{
