@@ -16,3 +16,4 @@ Plugins/*/Intermediate/
 Content/Megascans/
 Content/Fab/
 Content/MSPresets/
+__pycache__/
