@@ -33,8 +33,8 @@ ALFBodycamCharacter::ALFBodycamCharacter()
 	UCharacterMovementComponent* Move = GetCharacterMovement();
 	Move->GetNavAgentPropertiesRef().bCanCrouch = true;
 	Move->bCanWalkOffLedgesWhenCrouching = true;
-	Move->MaxWalkSpeed = 240.f;
-	Move->MaxWalkSpeedCrouched = 150.f;
+	Move->MaxWalkSpeed = 150.f;
+	Move->MaxWalkSpeedCrouched = 100.f;
 	Move->SetCrouchedHalfHeight(60.f);
 	Move->BrakingDecelerationWalking = 900.f;
 	Move->GroundFriction = 6.f;

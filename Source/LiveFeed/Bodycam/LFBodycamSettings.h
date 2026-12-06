@@ -75,8 +75,8 @@ public:
 	float WalkStrideCm = 72.f;
 
 	/** Distance between footfalls when sprinting. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="50", ClampMax="220"))
-	float SprintStrideCm = 115.f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="50", ClampMax="250"))
+	float SprintStrideCm = 150.f;
 
 	/** Stride multiplier while crouched. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0.3", ClampMax="1"))
@@ -136,13 +136,13 @@ public:
 
 	// ---------- Movement ----------
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="4 Movement", meta=(ClampMin="50", ClampMax="800"))
-	float WalkSpeed = 240.f;
+	float WalkSpeed = 150.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="4 Movement", meta=(ClampMin="50", ClampMax="1200"))
-	float SprintSpeed = 480.f;
+	float SprintSpeed = 450.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="4 Movement", meta=(ClampMin="30", ClampMax="600"))
-	float CrouchSpeed = 150.f;
+	float CrouchSpeed = 100.f;
 
 	/** How quickly key input ramps up/down (higher = snappier). Gives the body some weight. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="4 Movement", meta=(ClampMin="1", ClampMax="40"))
