@@ -333,6 +333,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(UIMin="-30", UIMax="30"))
 	float LowReadyYaw = -9.f;
 
+	/** The arms (and so the gun) follow the aim pitch up to this many degrees up or down. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="89"))
+	float ArmAimPitchLimit = 70.f;
+
 	// ---------- Weapon light (F toggles) ----------
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon")
 	bool bFlashlightStartsOn = true;
@@ -433,9 +437,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="10 Assets")
 	FName RifleGripSocket = TEXT("HandGrip_R");
 
-	/** Vest mounting adjustment in cm to clear the shoulder and stock. */
+	/** Vest mounting adjustment in cm (X forward, Y right, Z up) while armed. Centre chest, on the sternum and
+	 *  clear of the vest: the rifle stance turns the chest, and the old (-4,-12,8) put the lens inside the left shoulder. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount")
-	FVector ArmedMountTrim = FVector(-4.f, -12.f, 8.f);
+	FVector ArmedMountTrim = FVector(0.f, 0.f, 1.f);
 
 	/** Component-space spine_04 transform measured in the mannequin's blended rifle idle. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount")

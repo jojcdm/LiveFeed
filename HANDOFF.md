@@ -87,6 +87,11 @@ Motion layers, all summed per frame:
   - No beam shaft by default (the `Flashlight Volumetric` slider, for rain or fog later).
   - Lens-flare ghosts are off: they showed as a blob in the sky.
 - The full body is hidden but casts a shadow (`Show Body` toggle).
+- **Armed chest view (fixed 2026-12-07):**
+  - The lens sits centre-chest (`ArmedMountTrim` 0,0,1). The old trim (-4,-12,8) put it inside the left shoulder, because the rifle stance turns the chest about 17°. That was the dark curved mass with thin lines in the view (the shoulder mesh cut by the near plane).
+  - The arms, and so the gun, now rotate about the shoulder line by the aim pitch, clamped to ±`ArmAimPitchLimit` (70°), on top of `LowReadyPitch` (`LFBodyMeshComponent.cpp`). It uses `GetBaseAimRotation` there, which is safe because it is the body mesh, not the camera. Measured muzzle pitch: −41° looking −35°, +15° looking +25°.
+  - `ABP_TP_Rifle` has an `AO_Rifle` aim offset fed from the control pitch, but it has no visible effect on the arms in this setup. If it is ever made to work, remove the procedural pitch so it isn't applied twice.
+  - There is no aim-down-sight yet. It waits for the coordinator's handgun spec.
 - **Another agent is currently working on hands-on-gun and the body mesh** (`LFBodyMeshComponent.*`, plus edits to the character, rig and settings). Coordinate before touching those files.
 
 ### Weapon handling: `Source/LiveFeed/Weapon/` (full details and sources in its `README.md`)

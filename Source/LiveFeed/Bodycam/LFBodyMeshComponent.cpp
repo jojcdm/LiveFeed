@@ -76,11 +76,16 @@ void ULFBodyMeshComponent::FinalizeBoneTransform()
 		{
 			// Both shoulder joints lie on this axis. Applying the same rotation to
 			// both arms preserves their lengths and the support hand's grip.
+			// The arms carry the low-ready tilt plus the aim pitch, so the gun follows the view up and down.
+			// GetBaseAimRotation is the controller's pitch locally and the replicated pitch on other machines.
 			const FVector Pivot = Pose[LeftShoulder].GetLocation();
 			const FVector Axis = (Pose[RightShoulder].GetLocation() - Pivot).GetSafeNormal();
 			if (!Axis.IsNearlyZero())
 			{
-				const FQuat Lower(Axis, FMath::DegreesToRadians(-Character->GetBodycamSettings()->LowReadyPitch));
+				const ULFBodycamSettings* S = Character->GetBodycamSettings();
+				const float AimPitch = FMath::Clamp(FRotator::NormalizeAxis(Character->GetBaseAimRotation().Pitch),
+					-S->ArmAimPitchLimit, S->ArmAimPitchLimit);
+				const FQuat Lower(Axis, FMath::DegreesToRadians(-(S->LowReadyPitch + AimPitch)));
 				for (int32 Index : ArmBones)
 				{
 					FTransform& Bone = Pose[Index];
