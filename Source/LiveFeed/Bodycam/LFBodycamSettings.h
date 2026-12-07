@@ -96,7 +96,7 @@ public:
 	// ---------- Footsteps (distance-driven, spring impulses) ----------
 	/** Distance between footfalls when walking. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="30", ClampMax="150"))
-	float WalkStrideCm = 72.f;
+	float WalkStrideCm = 74.f;   // 115 cm/s / 74 cm = 1.55 steps/s (real officers: median 1.5, BWC_REFERENCE.md)
 
 	/** Distance between footfalls when sprinting. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="50", ClampMax="250"))
@@ -113,6 +113,22 @@ public:
 	/** Sideways shift towards the planted foot. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="5"))
 	float StepSwayCm = 0.5f;
+
+	/** Chest-bone mode: side-to-side rock, one cycle per stride, sine amplitude (real footage: per-clip medians 2.8-4.7, calm 1.6). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="10"))
+	float StrideRollDegrees = 3.f;
+
+	/** Random change of each stride's rock amplitude (0.3 = +-30%). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="1"))
+	float StrideRollVariation = 0.3f;
+
+	/** Chest-bone mode: random roll offset per footfall, smoothed. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="5"))
+	float StepRollJitterDegrees = 0.6f;
+
+	/** Chest-bone mode: standing sway RMS in pitch and roll (breathing ~0.25 Hz + slow weight shift). Real: 0.2-0.6. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="2 Sway", meta=(ClampMin="0", ClampMax="3"))
+	float IdleSwayDegrees = 0.4f;
 
 	/** Roll towards the planted foot. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="5"))
@@ -182,13 +198,13 @@ public:
 
 	// ---------- Movement ----------
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="4 Movement", meta=(ClampMin="50", ClampMax="800"))
-	float WalkSpeed = 150.f;
+	float WalkSpeed = 115.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="4 Movement", meta=(ClampMin="50", ClampMax="1200"))
 	float SprintSpeed = 450.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="4 Movement", meta=(ClampMin="30", ClampMax="600"))
-	float CrouchSpeed = 100.f;
+	float CrouchSpeed = 77.f;   // scaled with walk (100 * 115/150)
 
 	/** How quickly key input ramps up/down (higher = snappier). Gives the body some weight. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="4 Movement", meta=(ClampMin="1", ClampMax="40"))
@@ -253,7 +269,7 @@ public:
 	float AdaptDarkSpeed = 0.9f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="0.1", ClampMax="20"))
-	float AdaptBrightSpeed = 1.7f;
+	float AdaptBrightSpeed = 8.f;   // real Axon: a weapon light on a near wall blows white ~3 frames, then recovers
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="-4", ClampMax="4"))
 	float ExposureBias = 0.4f;
@@ -291,7 +307,7 @@ public:
 	float WhiteBalance = 6100.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="1"))
-	float MotionBlur = 0.3f;
+	float MotionBlur = 1.f;   // full 1/30 s shutter at night: light trails as long as the frame-to-frame motion
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="10"))
 	float MotionBlurMax = 3.f;
@@ -374,10 +390,10 @@ public:
 	bool bShowOverlay = true;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="9 Overlay")
-	FString CameraId = TEXT("LF BODY 3");
+	FString CameraId = TEXT("LFC-2");
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="9 Overlay")
-	FString UnitId = TEXT("X60A4417");
+	FString UnitId = TEXT("SN 07-4417");
 
 	/** UTC offset printed after the time, as real bodycams burn in (e.g. "-0600"). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="9 Overlay")

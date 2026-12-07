@@ -114,6 +114,11 @@ private:
 	float MocapWeight = 0.f;      // fades in while walking, out when stopping
 	FVector MocapPos = FVector::ZeroVector;   // X fwd, Y right, Z up (cm)
 	FVector MocapRot = FVector::ZeroVector;   // X pitch, Y yaw, Z roll (deg)
+	float StrideWeight = 0.f;        // 1 while walking (fades), drives the stride rock
+	float StrideRollAmp = 0.f;       // this stride's rock amplitude (deg)
+	float StepJitterTarget = 0.f, StepJitter = 0.f;
+	float StrideRoll = 0.f;          // chest-bone mode extra roll (deg)
+	FVector2D IdleSway = FVector2D::ZeroVector;   // chest-bone mode standing sway (pitch, roll deg)
 	float MocapTwist = 0.f;                   // recorded chest yaw at 1x (deg), used in chest-bone mode
 
 	// Body inertia

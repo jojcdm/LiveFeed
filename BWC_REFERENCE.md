@@ -29,11 +29,24 @@ Source: `bwc_clips.zip` from Jack, 2026-12-07. These are six Chicago Police Depa
 - Overall camera angular speed (all footage): median 15–33°/s, 99th percentile 150–285°/s.
 - Assumption: 5.1 px per degree at 640 px wide, from an equidistant fisheye with about 146° diagonal field of view.
 
+### 1b. Gait, roll and idle sway (cloud-side analysis, 1,400+ walking windows; applied 2026-12-07)
+
+| Measure | Real footage | Game before | Game now (measured in a test run) |
+|---|---|---|---|
+| Walk cadence | median 1.5 steps/s (10th–90th percentile 1.25–2.0) | 150 cm/s ÷ 72 cm = 2.1 | 115 cm/s ÷ 74 cm = 1.55 by design (counted 1.4 in an 8 s test) |
+| Sprint cadence | 2.75–3.3 Hz | 450 ÷ 150 = 3.0 | unchanged |
+| Crouch speed | — | 100 cm/s | 77 cm/s (scaled with walk) |
+| Walk roll, once per stride | sine amplitude ±3° (per-clip medians 2.8–4.7, calm walk 1.6). My own rougher estimate: 1.9° | anim only | ±3°, varied ±30% per stride, plus 0.6° jitter per step. Measured 3.3° |
+| Walk pitch bob, per step | about 1.0° (range 0.6–1.35). My own estimate: 1.16° | already from the animation | measured 1.14° (unchanged) |
+| Standing sway | about 0.4° RMS in pitch and roll (0.2–0.6). My own estimate: 0.64 / 0.30 | about 0 in chest-bone mode | 0.4° setting, measured 0.48 / 0.44 (breathing at 0.25 Hz plus slow drift) |
+| Night motion blur | trails as long as the frame-to-frame motion, so a full 1/30 s shutter | Motion Blur 0.3 | 1.0. The overlay is drawn after post-processing, so it is not blurred |
+| Weapon light on a near wall | blows white for about 3 frames (about 100 ms), then recovers | brightening adapt speed 1.7 | 8 |
+
 ### 2. Burned-in overlay (used)
 
 - Real Axon Body 3 footage shows two right-aligned lines at the top right: `YYYY-MM-DD HH:MM:SS -0500`, then `AXON BODY 3 <serial>`, then the maker's logo.
 - **There is no REC dot and no battery icon.**
-- The game now uses the same layout with its own fictional names (`LF BODY 3 X60A4417`, offset `-0600`). There's no real brand or logo.
+- The game uses the same two-line layout. The second line is in an original format (`LFC-2  SN 07-4417`), so it doesn't copy the real maker's model or serial pattern. There's no brand or logo.
 - The art mockup's REC and battery are behind `bShowRecIndicator` (off by default).
 
 ### 3. Muzzle flash (not changed: no usable sample)
@@ -47,6 +60,17 @@ Source: `bwc_clips.zip` from Jack, 2026-12-07. These are six Chicago Police Depa
 - The README's suggested rifle footage (Syracuse PD and the NJ OAG folders) is the next thing to measure.
 
 ### 4. Gunshot audio (for the future audio pass)
+
+Microphone chain (cloud-side analysis):
+- 150 Hz high-pass.
+- About −10 dB above 3 kHz.
+- 15.5 kHz AAC cutoff.
+- Limiter at about −2 dBFS.
+- Noise floor −30 to −40 dBFS. Median level −19 to −29 dBFS.
+- Audio starts only when the record button is pressed. Before that, there are 41–120 s of silent pre-event video.
+- Shots showed no measurable flash and no measurable recoil jolt, so the weapon spec values stay.
+
+My own measurements:
 
 - Axon audio limits gunshots hard: about **0.76–0.77 of full scale**, never clipping digitally.
 - About 50 ms after a shot the level is still about 30% of the peak, from echo and limiter recovery.

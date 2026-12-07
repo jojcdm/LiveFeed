@@ -437,6 +437,22 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 		}
 		// When stopping, the last pose is held and faded out by MocapWeight.
 	}
+	// ---- Chest-bone mode layers measured from real bodycam footage (BWC_REFERENCE.md) ----
+	{
+		const bool bWalking = bGrounded && Speed2D >= 10.f;
+		StrideWeight = FMath::FInterpTo(StrideWeight, bWalking ? 1.f : 0.f, DeltaTime, bWalking ? 3.f : 4.f);
+		const float StepPhase = FMath::Clamp(DistAccum / FMath::Max(NextStepDist, 1.f), 0.f, 1.f);
+		// Rock towards the planted foot: half a sine per step, sign alternating -> one cycle per stride.
+		StepJitter = FMath::FInterpTo(StepJitter, StepJitterTarget, DeltaTime, 6.f);
+		StrideRoll = (FootSide * FMath::Sin(PI * StepPhase) * StrideRollAmp + StepJitter) * StrideWeight
+			* (bCrouched ? S->CrouchStepScale : 1.f);
+		// Standing: slow breathing (~0.25 Hz) plus a random weight-shift drift; RMS ~= IdleSwayDegrees.
+		const float Idle = S->IdleSwayDegrees * (1.f - StrideWeight);
+		const float Tb = TimeAccum * 2.f * PI * 0.25f;
+		IdleSway.X = Idle * (0.8f * FMath::Sin(Tb) + 1.4f * FMath::PerlinNoise1D(TimeAccum * 0.09f + 11.f));
+		IdleSway.Y = Idle * (0.5f * FMath::Sin(Tb + 1.1f) + 1.8f * FMath::PerlinNoise1D(TimeAccum * 0.07f + 53.f));
+	}
+
 	const FVector MPos = MocapPos * MocapWeight;
 	const FVector MRot = MocapRot * MocapWeight;
 
@@ -510,7 +526,8 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 		Rot = FRotator(BodyPitch + S->MountPitchBias + LookSpring.Offset.X + RecoilSpring.Offset.X + WeaponCameraKick.Pitch
 				+ ChestRotation.Pitch * S->ChestRotationFollow,
 			LookSpring.Offset.Y + RecoilSpring.Offset.Y + WeaponCameraKick.Yaw + MocapTwist * MocapWeight * S->ChestTwistFromMocap,
-			LeanRotation.Roll + ChestRotation.Roll * S->ChestRotationFollow);
+			LeanRotation.Roll + ChestRotation.Roll * S->ChestRotationFollow + StrideRoll + IdleSway.Y);
+		Rot.Pitch += IdleSway.X;
 	}
 	// Recoil shoves the chest (and the camera on it) back a little.
 	Loc.X -= WeaponCameraBackCm;
@@ -550,6 +567,11 @@ void ULFBodycamRigComponent::FireFootstep(float Speed2D, float SpeedRatio, bool 
 {
 	const ULFBodycamSettings* S = GetSettings();
 	FootSide = -FootSide;
+	if (FootSide < 0.f)   // left foot: a new stride, with its own rock amplitude
+	{
+		StrideRollAmp = S->StrideRollDegrees * FMath::FRandRange(1.f - S->StrideRollVariation, 1.f + S->StrideRollVariation);
+	}
+	StepJitterTarget = FMath::FRandRange(-1.f, 1.f) * S->StepRollJitterDegrees;
 
 	float Intensity = FMath::Clamp(SpeedRatio, 0.f, 1.3f);
 	Intensity *= FMath::Lerp(1.f, S->SprintStepScale, SprintBlend);

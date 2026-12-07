@@ -105,6 +105,15 @@ Motion layers, all summed per frame:
 - Walking camera pitch already matches real footage (game 12°/s, real 11.4°/s). Torso twist was missing and has been added from the recorded mocap.
 - The burned-in overlay now copies the real layout: date, time and UTC offset, then model and serial, with no REC or battery.
 - No usable own-gun muzzle flash was found in these clips, so the flash still uses its literature values.
+- Second pass, tuned to the measured values:
+  - walk 115 cm/s with a 74 cm step (1.55 steps/s; real median 1.5), crouch 77 cm/s, sprint unchanged
+  - stride roll ±3° (varied ±30% per stride) plus 0.6° jitter per step
+  - standing sway 0.4° RMS
+  - Motion Blur 1.0 (full 1/30 s night shutter)
+  - brightening adapt speed 8, so a weapon light on a near wall blows white for about 3 frames
+  - overlay line 2 changed to `LFC-2  SN 07-4417`
+- Microphone numbers for the audio pass are in `BWC_REFERENCE.md`: 150 Hz high-pass, −10 dB above 3 kHz, 15.5 kHz cutoff, limiter at −2 dBFS, and 41–120 s of silent pre-event video.
+- Next data: the Syracuse PD and NJ OAG rifle footage.
 
 ### HUD: `LFBodycamHUD.*`
 
