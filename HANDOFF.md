@@ -1,0 +1,155 @@
+# LIVE FEED: project handoff
+
+This file is for anyone (person or AI agent) picking up the project.
+
+Last updated 2026-12-06.
+
+## What the game is
+
+LIVE FEED is a first-person game shown entirely through a police **chest-mounted bodycam**. The look and feel should be indistinguishable from real bodycam footage:
+- fisheye lens and burned-in overlay
+- harsh auto-exposure and compression
+- chest-mount sway that follows real footsteps
+- a realistic weapon light
+
+The first location is the **Bluebird Motor Inn**, a rainy, run-down motel at night. The art direction comes from Gemini's handoff packs, which are in `ArtRef/`.
+
+- Engine: **Unreal Engine 5.8**. It is installed at `C:\Users\jjack\Epic Games\UE_5.8`.
+- Project: **`C:\Dev\LiveFeed\LiveFeed.uproject`**. This is a C++ project based on the First Person template. The original OneDrive copy is still in `Documents\Unreal Projects\LiveFeed`. Don't delete it; it is not the working copy.
+- Source control: git with LFS for binary assets (`.gitattributes`). Branch `main`, no remote yet (nothing is pushed).
+
+## How to run it
+
+1. Open `C:\Dev\LiveFeed\LiveFeed.uproject`. It opens the night test map `Lvl_TestNight`.
+2. Press **Play**.
+3. Controls:
+
+| Key | Action |
+|---|---|
+| WASD | Move |
+| Mouse | Look |
+| Shift | Sprint |
+| C or Ctrl | Crouch |
+| Q / E | Lean |
+| Left mouse | Fire (recoil only for now) |
+| F | Weapon light on/off |
+
+**Almost everything is tunable without code.** Open `Content/LiveFeed/Bodycam/DA_Bodycam`. Its sliders are grouped as follows:
+1. Mount
+2. Sway
+3. Footsteps (incl. mocap)
+4. Movement
+5. Lens
+6. Exposure
+7. Sensor
+8. Weapon (rifle pose, recoil, weapon light)
+9. Overlay
+10. Assets
+
+Changes apply live in Play-In-Editor.
+
+### Building (for agents)
+
+- Build command:
+  `"C:\Users\jjack\Epic Games\UE_5.8\Engine\Build\BatchFiles\Build.bat" LiveFeedEditor Win64 Development "-Project=C:\Dev\LiveFeed\LiveFeed.uproject" -WaitMutex`
+- The build fails with "Live Coding is active" if Jack's editor is open. Ask him to close it; never kill his editor.
+- Python/asset work: run `UnrealEditor-Cmd.exe <uproject> -run=pythonscript -script=<file> -unattended -nosplash -nullrhi`. Don't open the editor UI.
+- Test runs: run `UnrealEditor.exe <uproject> -game -windowed ...` and end the process yourself straight after. Tell Jack before a window pops up, because otherwise he thinks Unreal is "opening by itself".
+
+## What exists (by system)
+
+### Camera rig: `Source/LiveFeed/Bodycam/LFBodycamRigComponent.*`
+
+The camera is mounted on the chest, not the eyes (22 cm forward, 40 cm up from the capsule centre). It has:
+- a 124° fisheye field of view
+- a small downward bias, and it only partly follows aim pitch
+
+Motion layers, all summed per frame:
+- **Look lag**: a spring between the aim and the camera, plus roll when turning quickly.
+- **Real mocap footsteps**. The 79 real strides from the CMU Motion Capture Database are described under *Mocap data* below. Each footfall plays one at random for the gait (walk, run or crouch-creep). It is locked to the footstep timing, mirrored per foot and scaled by speed. Tunables: `Mocap Amplitude`, `Mocap Yaw Scale`, and the Step Dip/Sway/Roll/Pitch multipliers.
+- **Procedural step springs** at 25% on top, for variation. They are also the fallback if the data file is missing.
+- **Body inertia** from acceleration, **breathing** when idle, **lean**, **crouch** blend and **recoil** spring.
+- **Post-process**, applied by the rig:
+  - histogram auto-exposure
+  - FFT "dirty lens" streak bloom (`T_BodycamStreakKernel`)
+  - motion blur, film toe, white balance
+  - the lens material `M_BodycamLens`: barrel distortion, chromatic fringe, vignette, sensor noise, sharpening, compression blocks, highlight clipping
+
+### Character: `LFBodycamCharacter.*`
+
+- C++ `ACharacter`. All input is created in code (Enhanced Input).
+- Speeds: walk 150, sprint 450, crouch 100 cm/s. Stride: 72 cm walking, 150 cm sprinting.
+- Aim uses the **control rotation**. Never use `GetBaseAimRotation()` for the rig: it returns the camera itself, which causes a runaway feedback loop. That was the "camera looks straight up" bug.
+- The rifle is `SKM_Rifle` in a low-ready pose (pitch −27°, yaw −9°). It follows the weapon mount, which lags the camera a little.
+- **Weapon light**:
+  - It sits 4 cm in front of the rifle's `Muzzle` socket, so it never self-shadows.
+  - Hotspot: 5°/22°, cast shadows. Spill: 55°, no shadows. Both are derived from 600 lm at 5800 K, use inverse-square falloff and a 2 cm source radius.
+  - No beam shaft by default (the `Flashlight Volumetric` slider, for rain or fog later).
+  - Lens-flare ghosts are off: they showed as a blob in the sky.
+- The full body is hidden but casts a shadow (`Show Body` toggle).
+- **Another agent is currently working on hands-on-gun and the body mesh** (`LFBodyMeshComponent.*`, plus edits to the character, rig and settings). Coordinate before touching those files.
+
+### HUD: `LFBodycamHUD.*`
+
+The burned-in overlay:
+- top right: `LF-CAM 04  UNIT 4417` and a ticking date/time
+- top left: a blinking red REC dot and a battery icon
+
+### Maps
+
+- `Content/LiveFeed/Maps/Lvl_TestNight` (startup and default) is the test arena at night. It has a dim moon, a 3800 K greenish fluorescent, a 2400 K sodium lamp and a dim corner. The player spawns facing a wall 5 m away. Rebuild it with `Scripts/create_night_test_map.py`.
+- `Content/FirstPerson/Lvl_FirstPerson` is the original daytime template map.
+
+### Mocap data: `MocapData/`
+
+- 27 BVH clips from the **CMU Graphics Lab Motion Capture Database** (mocap.cs.cmu.edu): walk, slow, brisk, run and creep.
+- Terms: free for any use, including commercial games. Don't resell the raw data. Credit line: "The data used in this project was obtained from mocap.cs.cmu.edu." Details are in `MocapData/README.md`.
+- `Scripts/extract_cmu_chest_strides.py` (Python with numpy) produces `Content/LiveFeed/Data/ChestStrides.json`. Re-run it if the clips change.
+
+### Scripts
+
+| Script | What it does |
+|---|---|
+| `Scripts/create_bodycam_assets.py` | Builds the lens material, the DA_Bodycam data asset and the streak bloom kernel |
+| `Scripts/create_night_test_map.py` | Builds the night map |
+| `Scripts/extract_cmu_chest_strides.py` | Builds the mocap step library |
+| `Scripts/fix_default_map_gamemode.py` | One-off template fix |
+
+### Art reference
+
+`ArtRef/` holds Gemini's Bluebird Motor Inn handoff pack and reference images. The 2026-12-06 **LookDev & 1st Person pack** covers macro wetness, gloved hands, the muzzle flash, impacts, glass and reloads.
+
+## Decisions and lessons so far
+
+- The bodycam rides on the chest, so the aim and the camera are decoupled: the rifle points where you aim, and the camera sways around it.
+- Movement had to feel weighty: input ramps in and out, there is real stride length, and motion is tied to footfalls rather than a sine wave.
+- Jack asked for sway that is **with the steps, less exaggerated, and not patterned**. That led to the real mocap strides.
+- Image clarity: render at 100% screen percentage with TSR. The bloom kernel must keep a 1.0 centre tap, or the whole image smears.
+- UE Python has no PIL. Textures are written as 16-bit PNG in pure Python, because HDR import through Interchange failed.
+
+## Commit history (main)
+
+| Commit | What it did |
+|---|---|
+| `5433b54` | Project and first bodycam rig |
+| `a532eef` | Bluebird spec: streak bloom, film toe, weapon light, overlay HUD, ArtRef |
+| `1c3b49b` | Mouse look fix, pitch clamp, invert-Y, bloom fix |
+| `5476f6b` | Aim feedback-loop fix, weightier movement, sharper image, low-ready rifle |
+| `8a5fdcf` and `91935b0` | Footstep-driven camera and realistic gait speeds |
+| `b459575` | Camera steps from real chest motion capture (CMU) |
+| `1d25baf` | Realistic weapon light and the night test map |
+
+## In progress / next
+
+1. **Game Animation Sample (GASP)** is downloaded at `C:\Dev\GASP`.
+   - The full-body character (`SandboxCharacter_CMC`) and everything it depends on is **2,861 assets, about 4.7 GB**, with no path collisions with LiveFeed.
+   - It needs about 20 engine plugins: PoseSearch, Chooser, MotionWarping, AnimationWarping, Mover and others listed in `GASP.uproject`.
+   - It also needs GASP's collision channels (Traversable, Mouse, Obstacle), its gameplay tags and its DDCvar console variables.
+   - Not migrated yet. Paused because another agent is working on the body and hands; agree who owns the character before migrating.
+   - Plan: reparent the GASP character Blueprint onto `ALFBodycamCharacter`, or make a thin Blueprint child. Add a "ChestBone" camera mode that attaches to `spine_05`, drops the procedural layers to 0.2, and hides the head.
+2. **Gun mechanics (next big task, requested 2026-12-06)**. The goal is perfect realism, with no crosshair, using data from real firearms and real bodycam footage:
+   - swaying aim from real hold-tremor data
+   - accurate recoil (impulse, muzzle rise, recovery) per weapon
+   - a real muzzle flash: its duration versus the camera frame rate and rolling shutter, plus the exposure response
+   - what bodycams actually record during gunfire
+3. Later: the Bluebird motel blockout, rain and wetness, audio (bodycam mic clipping and AGC), and practical lights.
