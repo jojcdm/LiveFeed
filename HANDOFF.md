@@ -117,7 +117,11 @@ Motion layers, all summed per frame:
   - upper arm and forearm are 10% longer along the bone (`ArmLengthScale`, from ANSUR II male means of 33.6 + 26.9 cm vs the mannequin's 27.8 + 27.3)
   - a soft elbow bend (`AimArmExtension` 0.93) with the elbows pulled down and out (`ElbowPoleDownCm` 60, `ElbowPoleOutCm` 14)
   - 70% of the hand's roll goes into the forearm twist bones (`ForearmTwistShare`), so wrists no longer candy-wrap
-- **Limits:** with the bend, the sight sits about 44 cm from the eye (spec 55–65 cm; the muzzle is 64 cm from the eye). The chest lens is 27 cm below the eyes and 13 cm below the shoulders, so arms raised to eye level come into the frame from the sides and top, not from the lower edge; lowering the elbows further would need a lower lens or a lower hold. One-handed mode has no key yet (`SetOneHanded`). No magazine mesh in the hand during reload. Other players don't see the slide lock. Sound is a placeholder.
+- **Lower elbows (2026-12-07, before/after in `Saved/ArmFix2/`, sweep in `Saved/ArmFix2/sweep/`):** isosceles with low, relaxed elbows. `AimElbowDrop` (20 cm, DA_Bodycam section 11) sets how far each elbow sits off the shoulder-to-hand line; the arm reach, and so the sight distance, follows from it (each segment covers √(len² − drop²)). `AimGunDropCm` (8 cm) holds the gun a little below the true eye line; the barrel still converges on the aim point. `AimElbowDrop` 0 brings back the old `AimArmExtension` stance.
+  - Measured (camera space): right elbow 1.6 cm below the lens, left elbow 11 cm below it; the forearms now rise into the frame from the lower-left and lower-right corners and edges to the gun near the top centre.
+  - Sight 33 cm from the eye, muzzle 54 cm from the eye (was 44 and 64). Lower elbows shorten the reach; that is the trade-off.
+  - Sweep: drops of 12 or less change little (the elbow pole already bends them); 22–25 cm pulls the hands to 20–25 cm from the lens and the arms fill most of the frame.
+- **Limits:** the chest lens is 27 cm below the eyes and 13 cm below the shoulders, so the arms still fill the lower sides of the frame; they enter from the lower corners and side edges rather than straight up from the bottom centre. One-handed mode has no key yet (`SetOneHanded`). No magazine mesh in the hand during reload. Other players don't see the slide lock. Sound is a placeholder.
 - **Files of the hands agent touched:** `LFBodyMeshComponent.*` (arm IK), `LFBodycamSettings.h` (section 11 Handgun), `LFBodycamCharacter.*`, `LFBodycamRigComponent.cpp`.
 
 ### Shooting range: `Lvl_Range` (the default map since 2026-12-07), `Source/LiveFeed/Range/`
@@ -225,7 +229,8 @@ The burned-in overlay:
 | `d3ec288` | Chest lens out of the left shoulder; gun follows vertical aim |
 | `8b6bb26` | Handgun model: pistol profile, slide and ammo, two-stage flip, tests |
 | `e0c8e5f` | Handgun states, arm IK, chest-cam aiming, reload, holster, brass |
-| (this commit) | Shooting range map, bullet holes, range keys and readout, aimed-arm fix, gun smoke |
+| `8c2710c` | Shooting range map, bullet holes, range keys and readout, aimed-arm fix, gun smoke |
+| (this commit) | Aimed arms: lower elbows (`AimElbowDrop`, `AimGunDropCm`) |
 
 ## In progress / next
 

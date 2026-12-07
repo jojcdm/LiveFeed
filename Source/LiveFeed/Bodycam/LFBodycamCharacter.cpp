@@ -1122,14 +1122,20 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 			AimSpring.Reset(Look);
 			bAimSpringValid = true;
 		}
-		// The sights go out along the eye line as far as the arms reach (nearly locked), at most AimSightDistanceCm.
+		// The sights go out along the eye line (held AimGunDropCm low) as far as the arms reach, at most AimSightDistanceCm.
+		const FVector EyeLine = Eye - Up * S->AimGunDropCm;
 		float SightDistance = S->AimSightDistanceCm;
 		{
 			const FName GripSocket = S->RifleGripSocket;
 			const FVector Sh = Body->GetBoneLocation(UpperR), El = Body->GetBoneLocation(TEXT("lowerarm_r")), Wr = Body->GetBoneLocation(TEXT("hand_r"));
-			const float Reach = S->AimArmExtension * (FVector::Dist(Sh, El) + FVector::Dist(El, Wr) + FVector::Dist(Wr, Body->GetSocketLocation(GripSocket)));
+			const float UpperLen = FVector::Dist(Sh, El), LowerLen = FVector::Dist(El, Wr), GripLen = FVector::Dist(Wr, Body->GetSocketLocation(GripSocket));
+			// With the elbow AimElbowDrop off the shoulder-hand line, each segment covers sqrt(len^2 - drop^2) of the reach.
+			const float Drop = FMath::Min(S->AimElbowDrop, 0.9f * FMath::Min(UpperLen, LowerLen));
+			const float Reach = S->AimElbowDrop > 0.f
+				? FMath::Sqrt(FMath::Square(UpperLen) - FMath::Square(Drop)) + FMath::Sqrt(FMath::Square(LowerLen) - FMath::Square(Drop)) + GripLen
+				: S->AimArmExtension * (UpperLen + LowerLen + GripLen);
 			const FQuat GunPrev = FRotationMatrix::MakeFromYZ(AimSpring.Dir, Up).ToQuat();
-			const FVector W = Eye - GunPrev.RotateVector(S->PistolSightFromGrip) - Sh;
+			const FVector W = EyeLine - GunPrev.RotateVector(S->PistolSightFromGrip) - Sh;
 			const float B = FVector::DotProduct(W, Look);
 			const float Disc = B * B - (W.SizeSquared() - Reach * Reach);
 			if (Disc >= 0.f)
@@ -1138,7 +1144,7 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 			}
 			AimSightUsed = SightDistance;
 		}
-		const FVector Sight = Eye + Look * SightDistance;
+		const FVector Sight = EyeLine + Look * SightDistance;
 		FVector AimPoint = Eye + Look * 5000.f;
 		if (BodycamCamera)
 		{

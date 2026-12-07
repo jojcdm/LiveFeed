@@ -494,7 +494,18 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0.9", ClampMax="1.25"))
 	float ArmLengthScale = 1.10f;
 
-	/** How far the aimed arms extend: 1 = locked straight. A slight bend lets the elbows sit down and out. */
+	/** Aimed elbows: how far each elbow sits below (and a little outside) the shoulder-to-hand line, in cm. Low, relaxed
+	 *  elbows bring the forearms up from the bottom of the chest-camera frame, as in real chest-cam footage. The arms'
+	 *  reach, and so the sight distance, follows from this drop. 0 = use AimArmExtension instead. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="28"))
+	float AimElbowDrop = 20.f;
+
+	/** The aimed gun sits this far below the true eye line (officers under stress often hold a little low). The barrel
+	 *  still converges on the aim point. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="15"))
+	float AimGunDropCm = 8.f;
+
+	/** How far the aimed arms extend when AimElbowDrop is 0: 1 = locked straight. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0.85", ClampMax="1"))
 	float AimArmExtension = 0.93f;
 
