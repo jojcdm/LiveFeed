@@ -135,6 +135,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="1"))
 	float MocapYawScale = 0.4f;
 
+	/** Chest-bone mode: share of the recorded (CMU) torso twist added to the view while walking. Measured on six
+	 *  Chicago PD Axon Body 3 clips: 1-5 Hz yaw sway 1.23 deg RMS vs 1.14 in the mocap, so 1.08. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="2"))
+	float ChestTwistFromMocap = 1.08f;
+
 	/** Strength of the procedural per-step spring kicks while recorded motion plays (adds variation). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="1"))
 	float ProceduralStepWeight = 0.25f;
@@ -369,10 +374,18 @@ public:
 	bool bShowOverlay = true;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="9 Overlay")
-	FString CameraId = TEXT("LF-CAM 04");
+	FString CameraId = TEXT("LF BODY 3");
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="9 Overlay")
-	FString UnitId = TEXT("UNIT 4417");
+	FString UnitId = TEXT("X60A4417");
+
+	/** UTC offset printed after the time, as real bodycams burn in (e.g. "-0600"). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="9 Overlay")
+	FString UtcOffset = TEXT("-0600");
+
+	/** Blinking REC dot and battery (from the art mockup). Real Axon Body 3 footage shows neither, so off by default. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="9 Overlay")
+	bool bShowRecIndicator = false;
 
 	/** In-game clock at the start of play; it then ticks in real time. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="9 Overlay")

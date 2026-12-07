@@ -60,7 +60,7 @@ Key: **S** means sourced. **D** means derived from sourced values. **E** means a
 | Cyclic rate | 800 rpm, semi-auto by default | S | M4 range 700–970 rpm (coordinator and TM). Test: 14 rounds in 1 s |
 | Sway RMS, standing | about 1.5 mrad (test: measured 0.086° against 0.086° expected) | E | Gemini Table 7B. Bands from the postural, breathing and tremor literature (tremor 8–12 Hz) |
 | Shoulder stiffness | 20–30 N·m/rad (implicit in ω) | S | Duc et al., cited by Gemini (unverified) |
-| Flash duration | 2.2 ms | S | Gemini gives 2–3 ms. Coordinator: under 3 ms |
+| Flash duration | 2.2 ms | S | Gemini gives 2–3 ms. Coordinator: under 3 ms. The six real CPD Axon clips had no measurable own-gun flash (see `BWC_REFERENCE.md`) |
 | Flash colour | 2200 K | S | Gemini dossier |
 | Flash peak | 6,000 lm | E | No sourced photometric figure. Tuned so a 1-frame flash reads like footage |
 | Secondary flash chance | 18% | E | Gemini gives 10–25% |

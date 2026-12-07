@@ -99,6 +99,13 @@ Motion layers, all summed per frame:
 - Tests: `Automation RunTests LiveFeed.Weapon` (6 tests, all passing).
 - **Known issue (hands owner):** the animated rifle pose (`ABP_TP_Rifle`) points the barrel about 16° away from where you look. Shots go where the barrel points, so they land off view-centre. The rifle pose needs to shoulder or aim the gun along the control rotation.
 
+### Real bodycam reference: `BWC_REFERENCE.md`
+
+- Six real Chicago PD Axon Body 3 clips (kept outside the repo, in `C:\Dev\BWC_Reference`) were measured frame by frame.
+- Walking camera pitch already matches real footage (game 12°/s, real 11.4°/s). Torso twist was missing and has been added from the recorded mocap.
+- The burned-in overlay now copies the real layout: date, time and UTC offset, then model and serial, with no REC or battery.
+- No usable own-gun muzzle flash was found in these clips, so the flash still uses its literature values.
+
 ### HUD: `LFBodycamHUD.*`
 
 The burned-in overlay:
@@ -161,6 +168,8 @@ The burned-in overlay:
    - Plan: reparent the GASP character Blueprint onto `ALFBodycamCharacter`, or make a thin Blueprint child. Add a "ChestBone" camera mode that attaches to `spine_05`, drops the procedural layers to 0.2, and hides the head.
 2. **Gun mechanics: first version done (2026-12-07).** Next:
    - fix the 16° rifle-pose offset (hands owner)
+   - measure a real rifle muzzle flash from the Syracuse PD and NJ OAG footage listed in the clips README
+   - re-check exposure and saturation against `BWC_REFERENCE.md` once the motel map has street and practical lights
    - get a measured AR-15 muzzle-rise figure: our 1.5° is an estimate, and the coordinator's Mantis 0.15° is unverified
    - add gunshot audio with bodycam microphone clipping
    - add Glock and 870 profiles (Gemini numbers are in the README)

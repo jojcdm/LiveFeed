@@ -433,6 +433,7 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 			// The Step sliders act as multipliers (1x at their defaults).
 			MocapPos = FVector(P.X, P.Y * S->StepSwayCm / 0.5f, P.Z * S->StepDipCm / 0.8f) * A;
 			MocapRot = FVector(R.X * S->StepPitchDegrees / 0.3f, R.Y * S->MocapYawScale, R.Z * S->StepRollDegrees / 0.5f) * A;
+			MocapTwist = R.Y * MocapSpeedScale * (bCrouched ? S->CrouchStepScale : 1.f);
 		}
 		// When stopping, the last pose is held and faded out by MocapWeight.
 	}
@@ -505,9 +506,10 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 			const FVector Lever(0.f, 0.f, S->LeanDistanceCm / FMath::Sin(MaxLeanRadians));
 			Loc += LeanRotation.RotateVector(Lever) - Lever;
 		}
+		// The animation has no torso twist: add the recorded chest yaw so walking swings the view like real footage.
 		Rot = FRotator(BodyPitch + S->MountPitchBias + LookSpring.Offset.X + RecoilSpring.Offset.X + WeaponCameraKick.Pitch
 				+ ChestRotation.Pitch * S->ChestRotationFollow,
-			LookSpring.Offset.Y + RecoilSpring.Offset.Y + WeaponCameraKick.Yaw,
+			LookSpring.Offset.Y + RecoilSpring.Offset.Y + WeaponCameraKick.Yaw + MocapTwist * MocapWeight * S->ChestTwistFromMocap,
 			LeanRotation.Roll + ChestRotation.Roll * S->ChestRotationFollow);
 	}
 	// Recoil shoves the chest (and the camera on it) back a little.

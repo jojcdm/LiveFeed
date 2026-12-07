@@ -114,6 +114,7 @@ private:
 	float MocapWeight = 0.f;      // fades in while walking, out when stopping
 	FVector MocapPos = FVector::ZeroVector;   // X fwd, Y right, Z up (cm)
 	FVector MocapRot = FVector::ZeroVector;   // X pitch, Y yaw, Z roll (deg)
+	float MocapTwist = 0.f;                   // recorded chest yaw at 1x (deg), used in chest-bone mode
 
 	// Body inertia
 	FVector LastVelocity = FVector::ZeroVector;

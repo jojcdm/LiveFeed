@@ -42,13 +42,18 @@ void ALFBodycamHUD::DrawHUD()
 	}
 	const float Scale = LineH / FontH;
 
-	// Top-right: two lines, camera/unit then date/time (clock ticks from ClockStart).
+	// Top-right, laid out like real Axon Body 3 footage: date, time and UTC offset, then model and serial.
 	const double Seconds = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
 	const FDateTime Now = S->ClockStart + FTimespan::FromSeconds(Seconds);
-	const FString Line1 = FString::Printf(TEXT("%s  %s"), *S->CameraId, *S->UnitId);
-	const FString Line2 = Now.ToString(TEXT("%Y-%m-%d  %H:%M:%S"));
+	const FString Line1 = Now.ToString(TEXT("%Y-%m-%d %H:%M:%S ")) + S->UtcOffset;
+	const FString Line2 = FString::Printf(TEXT("%s %s"), *S->CameraId, *S->UnitId);
 	DrawOutlinedText(Line1, W - Margin, Margin, Scale, true);
 	DrawOutlinedText(Line2, W - Margin, Margin + LineH * 1.15f, Scale, true);
+
+	if (!S->bShowRecIndicator)
+	{
+		return;
+	}
 
 	// Top-left: blinking red REC dot, "REC", battery.
 	const bool bDotOn = FMath::Fmod(Seconds, 1.0) < 0.6;
