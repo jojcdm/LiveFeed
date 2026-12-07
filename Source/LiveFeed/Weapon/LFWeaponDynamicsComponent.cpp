@@ -54,8 +54,104 @@ void ULFWeaponDynamicsComponent::SetSeed(int32 InSeed)
 	TimeSinceBeat = 10.0;
 	Exertion = 0.f;
 	MoveBlend = 0.f;
+	Unsettled = 1.f;
 	Bands.Reset();
 	Calibrate();
+	ResetAmmo();
+}
+
+void ULFWeaponDynamicsComponent::ResetAmmo()
+{
+	const ULFWeaponProfile& P = GetProfile();
+	RoundsInMag = P.MagazineCapacity;
+	bChambered = false;
+	if (P.bChamberPlusOne)
+	{
+		bChambered = true;     // loaded with a full magazine, then topped off: 17+1
+	}
+	else if (RoundsInMag > 0)
+	{
+		--RoundsInMag;
+		bChambered = true;
+	}
+	bSlideLocked = false;
+	SlideStartTime = -100.0;
+	SpareMags.Init(P.MagazineCapacity, P.SpareMagazines);
+}
+
+bool ULFWeaponDynamicsComponent::IsInBattery() const
+{
+	const ULFWeaponProfile& P = GetProfile();
+	return !bSlideLocked && SimTime - SlideStartTime >= P.SlideCycleMs * 0.001 - 1e-6;
+}
+
+float ULFWeaponDynamicsComponent::GetSlideOffsetCm() const
+{
+	const ULFWeaponProfile& P = GetProfile();
+	if (P.SlideTravelCm <= 0.f || P.SlideCycleMs <= 0.f)
+	{
+		return 0.f;
+	}
+	const double Cycle = P.SlideCycleMs * 0.001;
+	const double Rear = Cycle * P.SlideRearwardFraction;
+	const double Age = SimTime - SlideStartTime;
+	if (Age < 0.0)
+	{
+		return bSlideLocked ? P.SlideTravelCm : 0.f;
+	}
+	if (Age < Rear)
+	{
+		return P.SlideTravelCm * float(FMath::SmoothStep(0.0, 1.0, Age / Rear));
+	}
+	if (bSlideLocked)
+	{
+		return P.SlideTravelCm;
+	}
+	if (Age < Cycle)
+	{
+		return P.SlideTravelCm * float(1.0 - FMath::SmoothStep(0.0, 1.0, (Age - Rear) / (Cycle - Rear)));
+	}
+	return 0.f;
+}
+
+bool ULFWeaponDynamicsComponent::CanReload() const
+{
+	int32 Best = 0;
+	for (int32 Mag : SpareMags) { Best = FMath::Max(Best, Mag); }
+	return Best > RoundsInMag;
+}
+
+void ULFWeaponDynamicsComponent::Reload()
+{
+	if (!CanReload())
+	{
+		return;
+	}
+	int32 BestIndex = 0;
+	for (int32 i = 1; i < SpareMags.Num(); ++i)
+	{
+		if (SpareMags[i] > SpareMags[BestIndex]) { BestIndex = i; }
+	}
+	const int32 NewMag = SpareMags[BestIndex];
+	SpareMags.RemoveAt(BestIndex);
+	if (RoundsInMag > 0)
+	{
+		SpareMags.Add(RoundsInMag);   // tactical: the partial magazine goes back in the pouch; an empty one is dropped
+	}
+	RoundsInMag = NewMag;
+	if (!bChambered && RoundsInMag > 0)
+	{
+		// Slide release (or rack): strips a round into the chamber.
+		--RoundsInMag;
+		bChambered = true;
+	}
+	if (bSlideLocked)
+	{
+		bSlideLocked = false;
+		// The slide runs forward from the locked position: show only the forward half of a cycle.
+		const ULFWeaponProfile& P = GetProfile();
+		SlideStartTime = SimTime - P.SlideCycleMs * 0.001 * P.SlideRearwardFraction;
+	}
 }
 
 float ULFWeaponDynamicsComponent::GetHeartRate() const
@@ -98,6 +194,22 @@ void ULFWeaponDynamicsComponent::Calibrate()
 		X += V * LFWeaponSim::Dt;
 		Peak = FMath::Max(Peak, FMath::Abs(X));
 	}
+	if (P.PeakMs > 0.f)
+	{
+		// Two-stage: find the passive wrist/elbow stiffness that puts the peak at PeakMs (the peak comes earlier
+		// as stiffness rises), then calibrate the gains on that peak. The return spring starts from rest at the peak.
+		ZetaPassive = FMath::Clamp(P.PassiveDampingRatio, 0.2f, 1.5f);
+		const double Target = P.PeakMs * 0.001;
+		double Lo = 1.0, Hi = 400.0, PeakT = 0.0;
+		for (int32 It = 0; It < 40; ++It)
+		{
+			const double Mid = 0.5 * (Lo + Hi);
+			SimulatePassivePeak(Mid, ZetaPassive, PeakT);
+			(PeakT > Target ? Lo : Hi) = Mid;
+		}
+		OmegaPassive = 0.5 * (Lo + Hi);
+		Peak = SimulatePassivePeak(OmegaPassive, ZetaPassive, PeakT);
+	}
 	Peak = FMath::Max(Peak, 1e-9);
 	LinearGain = P.RearwardCm / Peak;
 	PitchGain = P.MuzzleRiseDeg / Peak;
@@ -107,6 +219,53 @@ void ULFWeaponDynamicsComponent::Calibrate()
 	{
 		DesignBand(i, P.SwayBands[i].FrequencyHz);
 	}
+}
+
+double ULFWeaponDynamicsComponent::LastPulseEnd() const
+{
+	double End = 0.0;
+	for (const FLFRecoilPulse& Pulse : GetProfile().Pulses)
+	{
+		End = FMath::Max(End, double(Pulse.StartMs + FMath::Max(Pulse.DurationMs, 0.2f)) * 0.001);
+	}
+	return End;
+}
+
+double ULFWeaponDynamicsComponent::SimulatePassivePeak(double W, double Z, double& OutPeakTime) const
+{
+	const double PushEnd = LastPulseEnd();
+	double X = 0.0, V = 0.0;
+	OutPeakTime = 0.0;
+	for (double T = 0.0; T < 1.0; T += LFWeaponSim::Dt)
+	{
+		const double A = PulseForce(T) - 2.0 * Z * W * V - W * W * X;
+		V += A * LFWeaponSim::Dt;
+		X += V * LFWeaponSim::Dt;
+		if (T > PushEnd && V <= 0.0)
+		{
+			OutPeakTime = T;
+			return X;
+		}
+	}
+	OutPeakTime = 1.0;
+	return X;
+}
+
+double ULFWeaponDynamicsComponent::ReturnOmega() const
+{
+	// Critically damped from rest at the peak: within 10% of the peak after w*t = 3.89.
+	const ULFWeaponProfile& P = GetProfile();
+	double Ms = P.ReturnMs;
+	if (P.StressedReturnMs > 0.f)
+	{
+		Ms = FMath::Lerp(Ms, double(P.StressedReturnMs), double(Exertion));
+	}
+	if (bOneHanded && P.OneHandedReturnMs > 0.f)
+	{
+		Ms = FMath::Max(Ms, double(P.OneHandedReturnMs));
+	}
+	Ms *= FMath::Lerp(1.0, double(P.MovingRecoveryMultiplier), double(MoveBlend));
+	return 3.89 / (FMath::Max(Ms, 10.0) * 0.001);
 }
 
 void ULFWeaponDynamicsComponent::DesignBand(int32 Index, float FrequencyHz)
@@ -137,12 +296,31 @@ void ULFWeaponDynamicsComponent::SetHoldState(float Speed2D, bool bCrouched, boo
 
 bool ULFWeaponDynamicsComponent::TryFire()
 {
-	if (SimTime + 1e-6 < NextShotTime)
+	// Needs a round in the chamber, the slide home, and the cyclic rate (open-bolt / rifle bolt timing).
+	if (SimTime + 1e-6 < NextShotTime || !bChambered || !IsInBattery())
 	{
 		return false;
 	}
 	const ULFWeaponProfile& P = GetProfile();
 	NextShotTime = SimTime + 60.0 / FMath::Max(P.CyclicRateRPM, 1.f);
+
+	// The gun gets lighter with every round fired: same impulse, slightly more flip (v = J / m).
+	const float FullLoad = float(P.GetFullLoad());
+	const float CurrentMass = FMath::Max(P.FirearmMassKg - P.CartridgeMassGrams * 0.001f * (FullLoad - GetRoundsLoaded()), 0.1f);
+	const float MassScale = P.FirearmMassKg / CurrentMass;
+
+	// Fire the chambered round; the slide cycles and strips the next one, or locks back on an empty magazine.
+	bChambered = false;
+	SlideStartTime = SimTime;
+	if (RoundsInMag > 0)
+	{
+		--RoundsInMag;
+		bChambered = true;
+	}
+	else if (P.SlideCycleMs > 0.f)
+	{
+		bSlideLocked = true;
+	}
 
 	FLFShotInfo Info;
 	Info.TimeSeconds = SimTime;
@@ -156,8 +334,10 @@ bool ULFWeaponDynamicsComponent::TryFire()
 
 	FShot& Shot = Shots.AddDefaulted_GetRef();
 	Shot.StartTime = SimTime;
-	Shot.PitchScale = (1.f + Random.FRandRange(-P.RiseSpread, P.RiseSpread)) * FMath::Lerp(1.f, P.MovingRiseMultiplier, MoveBlend);
-	Shot.YawDeg = P.YawBiasDeg + Random.FRandRange(-P.YawSpreadDeg, P.YawSpreadDeg);
+	const float HoldScale = FMath::Lerp(1.f, P.StressedRiseMultiplier, Exertion) * (bOneHanded ? P.OneHandedRiseMultiplier : 1.f);
+	Shot.PitchScale = (1.f + Random.FRandRange(-P.RiseSpread, P.RiseSpread)) * FMath::Lerp(1.f, P.MovingRiseMultiplier, MoveBlend)
+		* HoldScale * MassScale;
+	Shot.YawDeg = (P.YawBiasDeg + Random.FRandRange(-P.YawSpreadDeg, P.YawSpreadDeg)) * HoldScale * MassScale;
 
 	OnShot.Broadcast(Info);
 	return true;
@@ -203,9 +383,21 @@ void ULFWeaponDynamicsComponent::StepOnce()
 	}
 
 	// ---- Recoil: superposed shot pulses into damped springs ----
+	const bool bTwoStage = P.PeakMs > 0.f;
 	const double RecoveryScale = FMath::Lerp(1.0, double(P.MovingRecoveryMultiplier), double(MoveBlend));
-	const double W = Omega / RecoveryScale;
-	const double Keep = W / Omega;   // keeps the peak at the calibrated value when recovery slows
+	double W = Omega / RecoveryScale;
+	double Z = Zeta;
+	double Keep = W / Omega;   // keeps the peak at the calibrated value when recovery slows
+	bool bPushing = false;
+	const double PushEnd = bTwoStage ? LastPulseEnd() : 0.0;
+	if (bTwoStage)
+	{
+		for (const FShot& S : Shots) { bPushing |= SimTime - S.StartTime <= PushEnd; }
+		const bool bRising = bPushing || RiseVel > 0.0;
+		W = bRising ? OmegaPassive : ReturnOmega();
+		Z = bRising ? ZetaPassive : 1.0;
+		Keep = 1.0;
+	}
 	double FBack = 0.0, FRise = 0.0, FSide = 0.0;
 	for (int32 i = Shots.Num() - 1; i >= 0; --i)
 	{
@@ -220,9 +412,9 @@ void ULFWeaponDynamicsComponent::StepOnce()
 		FRise += F * Shots[i].PitchScale;
 		FSide += F * (Shots[i].YawDeg / FMath::Max(P.MuzzleRiseDeg, 0.01f));
 	}
-	auto Integrate = [W, this](double& X, double& V, double F)
+	auto Integrate = [W, Z](double& X, double& V, double F)
 	{
-		const double A = F - 2.0 * Zeta * W * V - W * W * X;
+		const double A = F - 2.0 * Z * W * V - W * W * X;
 		V += A * Dt;
 		X += V * Dt;
 	};
@@ -231,8 +423,19 @@ void ULFWeaponDynamicsComponent::StepOnce()
 	Integrate(Side, SideVel, FSide);
 
 	// ---- Hold sway ----
+	// Settling: a steady aimed hold calms the sway over SettleSeconds; moving or lowering the gun unsettles it.
+	if (bAiming && MoveBlend < 0.2f)
+	{
+		Unsettled *= float(FMath::Exp(-Dt * 3.0 / FMath::Max(P.SettleSeconds, 0.2f)));
+	}
+	else
+	{
+		Unsettled = FMath::Min(1.f, Unsettled + float(Dt) / 0.3f);
+	}
 	const double Scale = FMath::Lerp(1.0, double(P.MovingSwayMultiplier), double(MoveBlend))
-		* (bIsCrouched ? P.CrouchSwayMultiplier : 1.0);
+		* (bIsCrouched ? P.CrouchSwayMultiplier : 1.0)
+		* (1.0 + (P.UnsettledSwayMultiplier - 1.0) * Unsettled)
+		* (bOneHanded ? P.OneHandedSwayMultiplier : 1.0);
 	double SwayP = 0.0, SwayY = 0.0;
 	for (int32 i = 0; i < Bands.Num(); ++i)
 	{

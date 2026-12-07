@@ -61,6 +61,10 @@ class LIVEFEED_API ULFWeaponProfile : public UPrimaryDataAsset
 public:
 	ULFWeaponProfile();
 
+	/** Shown in logs and future UI. Original names only, no real brands. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="0 Identity")
+	FString DisplayName = TEXT("Patrol carbine, 5.56 mm 62 gr");
+
 	// ---------- 1 Ballistics (drives the recoil impulse) ----------
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Ballistics", meta=(ClampMin="0.1", ClampMax="100"))
 	float BulletMassGrams = 4.02f;      // 62 gr M855
@@ -97,6 +101,42 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="2 Action")
 	bool bSemiAuto = true;
 
+	/** Rounds in a full magazine. With bChamberPlusOne a loaded gun holds one more in the chamber (17+1). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="2 Action", meta=(ClampMin="1", ClampMax="200"))
+	int32 MagazineCapacity = 30;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="2 Action")
+	bool bChamberPlusOne = true;
+
+	/** Full spare magazines carried (duty belt pouches). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="2 Action", meta=(ClampMin="0", ClampMax="20"))
+	int32 SpareMagazines = 3;
+
+	/** One loaded cartridge. The gun gets lighter as it is fired, so the same impulse flips it slightly more. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="2 Action", meta=(ClampMin="0", ClampMax="200"))
+	float CartridgeMassGrams = 12.f;
+
+	/** Visible slide travel and the time for one full cycle back and into battery. 0 = no visible slide (rifle). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="2 Action", meta=(ClampMin="0", ClampMax="10"))
+	float SlideTravelCm = 0.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="2 Action", meta=(ClampMin="0", ClampMax="300"))
+	float SlideCycleMs = 0.f;
+
+	/** Fraction of the cycle spent travelling back (the rest is the spring driving it home). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="2 Action", meta=(ClampMin="0.1", ClampMax="0.9"))
+	float SlideRearwardFraction = 0.4f;
+
+	/** Reload times: magazine swap with a round still chambered, and from slide lock (includes the slide release). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="2 Action", meta=(ClampMin="0.3", ClampMax="10"))
+	float TacticalReloadSeconds = 2.6f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="2 Action", meta=(ClampMin="0.3", ClampMax="10"))
+	float EmptyReloadSeconds = 3.0f;
+
+	/** Total rounds in a fully loaded gun. */
+	int32 GetFullLoad() const { return MagazineCapacity + (bChamberPlusOne ? 1 : 0); }
+
 	// ---------- 3 Shooter response (calibrated to measured/observed behaviour) ----------
 	/** Peak muzzle rise of a single shot for a trained shooter, standing, degrees. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Shooter", meta=(ClampMin="0", ClampMax="40"))
@@ -109,6 +149,36 @@ public:
 	/** Time for the muzzle to settle back on target (within 2%), ms. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Shooter", meta=(ClampMin="30", ClampMax="2000"))
 	float RecoveryMs = 170.f;
+
+	/** Two-stage response (handguns). Until the peak the wrist and elbow give passively. After it, the shooter drives the
+	 *  gun back (no overshoot). PeakMs = time of the peak after trigger break. 0 = one damped spring set by RecoveryMs (rifle). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Shooter", meta=(ClampMin="0", ClampMax="500"))
+	float PeakMs = 0.f;
+
+	/** Damping of the passive wrist/elbow spring before the peak. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Shooter", meta=(ClampMin="0.2", ClampMax="1.5"))
+	float PassiveDampingRatio = 0.55f;
+
+	/** Two-stage only: time from the peak until the muzzle is back within 10% of it, calm. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Shooter", meta=(ClampMin="20", ClampMax="5000"))
+	float ReturnMs = 120.f;
+
+	/** At full heart rate (stress / fatigue): rise multiplier and return time (0 = unchanged). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Shooter", meta=(ClampMin="1", ClampMax="5"))
+	float StressedRiseMultiplier = 1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Shooter", meta=(ClampMin="0", ClampMax="5000"))
+	float StressedReturnMs = 0.f;
+
+	/** One-handed hold: rise multiplier, return time (0 = unchanged) and sway multiplier. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Shooter", meta=(ClampMin="1", ClampMax="6"))
+	float OneHandedRiseMultiplier = 1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Shooter", meta=(ClampMin="0", ClampMax="5000"))
+	float OneHandedReturnMs = 0.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Shooter", meta=(ClampMin="1", ClampMax="5"))
+	float OneHandedSwayMultiplier = 2.f;
 
 	/** Damping ratio of the shooter's return (0.7-0.9: a trained shooter drives the gun back without bounce). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Shooter", meta=(ClampMin="0.2", ClampMax="1.5"))
@@ -170,6 +240,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="4 Sway", meta=(ClampMin="1", ClampMax="300"))
 	float ExertionRecoverySeconds = 45.f;
 
+	/** Settling: sway is this many times larger when a hold starts (or after moving) and drops to normal over SettleSeconds
+	 *  of steady aiming. 1 = no settling. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="4 Sway", meta=(ClampMin="1", ClampMax="4"))
+	float UnsettledSwayMultiplier = 1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="4 Sway", meta=(ClampMin="0.2", ClampMax="10"))
+	float SettleSeconds = 2.f;
+
 	// ---------- 5 Muzzle flash ----------
 	/** Visible flash duration, ms (small arms ~1.5-3.5 ms). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Flash", meta=(ClampMin="0.1", ClampMax="20"))
@@ -192,4 +270,15 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Flash", meta=(ClampMin="1", ClampMax="20"))
 	float SecondaryFlashScale = 5.f;
+};
+
+/** LF-9 duty pistol: an original full-size 9 mm striker pistol (no real brand), 124 gr duty load, trained officer,
+ *  two-handed. Values and sources: Docs/Handgun_Spec.md and Source/LiveFeed/Weapon/README.md. */
+UCLASS(BlueprintType)
+class LIVEFEED_API ULFPistolProfile : public ULFWeaponProfile
+{
+	GENERATED_BODY()
+
+public:
+	ULFPistolProfile();
 };

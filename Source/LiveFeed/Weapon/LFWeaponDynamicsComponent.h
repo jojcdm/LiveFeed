@@ -54,8 +54,39 @@ public:
 	/** Call every frame before ticking: movement state drives sway and exertion. */
 	void SetHoldState(float Speed2D, bool bCrouched, bool bSprinting);
 
-	/** Breaks a shot if the action has cycled. Applies recoil and broadcasts OnShot. */
+	/** Breaks a shot if a round is chambered and the slide is in battery. Applies recoil and broadcasts OnShot. */
 	bool TryFire();
+
+	// ---- Ammunition and action ----
+	int32 GetRoundsInMagazine() const { return RoundsInMag; }
+	bool IsChambered() const { return bChambered; }
+	int32 GetRoundsLoaded() const { return RoundsInMag + (bChambered ? 1 : 0); }
+	int32 GetSpareMagazineCount() const { return SpareMags.Num(); }
+	/** Slide held open on an empty magazine. */
+	bool IsSlideLocked() const { return bSlideLocked; }
+	/** Slide (or bolt) home and locked: the gun can fire again. */
+	bool IsInBattery() const;
+	/** Visible slide travel right now, cm (0 = in battery). */
+	float GetSlideOffsetCm() const;
+	/** A reload is possible: a spare magazine with more rounds than the one in the gun. */
+	bool CanReload() const;
+	/** Tactical if a round is still chambered (the partial magazine goes back in the pouch), otherwise an empty reload
+	 *  (the empty magazine is dropped, the slide is released and chambers a round). */
+	bool IsTacticalReload() const { return bChambered; }
+	/** Instantly swaps magazines (the caller plays the reload for its duration first). */
+	void Reload();
+	/** Full gun and spare magazines. */
+	void ResetAmmo();
+
+	/** Steady aiming lets the sway settle; one-handed raises flip, recovery time and sway. */
+	void SetAiming(bool bInAiming) { bAiming = bInAiming; }
+	void SetOneHanded(bool bInOneHanded) { bOneHanded = bInOneHanded; }
+	/** 0 = settled hold, 1 = just raised / moving. */
+	float GetUnsettled() const { return Unsettled; }
+	/** 0..1: heart rate between resting and maximum (drives stressed recoil). */
+	float GetStress() const { return Exertion; }
+	/** Tests: set the exertion level directly. */
+	void SetExertionForTest(float InExertion) { Exertion = FMath::Clamp(InExertion, 0.f, 1.f); }
 
 	/** Recoil + sway in weapon space: X = forward cm (negative = into the shoulder), rotation = muzzle pitch/yaw deg. */
 	FTransform GetWeaponOffset() const;
@@ -73,6 +104,7 @@ public:
 
 	/** Calibrated per-axis constants (exposed for tests and tuning logs). */
 	float GetNaturalFrequency() const { return Omega; }
+	double GetSimTime() const { return SimTime; }
 
 	FLFOnShot OnShot;
 
@@ -103,6 +135,10 @@ private:
 	};
 
 	void Calibrate();
+	/** Two-stage mode: unit-impulse response of the passive spring until its peak. Returns the peak value. */
+	double SimulatePassivePeak(double W, double Z, double& OutPeakTime) const;
+	double LastPulseEnd() const;
+	double ReturnOmega() const;
 	void DesignBand(int32 Index, float FrequencyHz);
 	double PulseForce(double Age) const;   // N, sum of the profile's pulses for one shot at Age seconds
 	void StepOnce();
@@ -126,6 +162,21 @@ private:
 	double Back = 0.0, BackVel = 0.0;      // cm
 	double Rise = 0.0, RiseVel = 0.0;      // deg
 	double Side = 0.0, SideVel = 0.0;      // deg
+
+	// Two-stage (handgun) recoil.
+	double OmegaPassive = 30.0, ZetaPassive = 0.55;
+
+	// Ammunition and action.
+	int32 RoundsInMag = 0;
+	bool bChambered = false;
+	bool bSlideLocked = false;
+	double SlideStartTime = -100.0;
+	TArray<int32> SpareMags;
+
+	// Settling.
+	bool bAiming = false;
+	bool bOneHanded = false;
+	float Unsettled = 1.f;
 
 	// Sway.
 	TArray<FBandState> Bands;
