@@ -1,5 +1,6 @@
 #include "Bodycam/LFBodycamCharacter.h"
 
+#include "Bodycam/LFBodyMeshComponent.h"
 #include "Bodycam/LFBodycamRigComponent.h"
 #include "Bodycam/LFBodycamSettings.h"
 #include "Camera/CameraComponent.h"
@@ -20,7 +21,8 @@
 #include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
 
-ALFBodycamCharacter::ALFBodycamCharacter()
+ALFBodycamCharacter::ALFBodycamCharacter(const FObjectInitializer& Initializer)
+	: Super(Initializer.SetDefaultSubobjectClass<ULFBodyMeshComponent>(ACharacter::MeshComponentName))
 {
 	PrimaryActorTick.bCanEverTick = true;
 
@@ -76,7 +78,7 @@ ALFBodycamCharacter::ALFBodycamCharacter()
 	FlashlightSpill = CreateDefaultSubobject<USpotLightComponent>(TEXT("FlashlightSpill"));
 	FlashlightSpill->SetupAttachment(WeaponMount);
 	FlashlightSpill->SetIntensityUnits(ELightUnits::Candelas);
-	FlashlightSpill->SetCastShadows(false);
+	FlashlightSpill->SetCastShadows(true);
 	FlashlightSpill->bUseTemperature = true;
 	FlashlightSpill->bUseInverseSquaredFalloff = true;
 
@@ -102,13 +104,24 @@ void ALFBodycamCharacter::BeginPlay()
 	{
 		GetMesh()->SetSkeletalMesh(Body);
 	}
-	if (UClass* AnimClass = S->BodyAnimClass.LoadSynchronous())
-	{
-		GetMesh()->SetAnimInstanceClass(AnimClass);
-	}
 	if (USkeletalMesh* Rifle = S->RifleMesh.LoadSynchronous())
 	{
 		RifleMesh->SetSkeletalMesh(Rifle);
+		if (GetMesh()->DoesSocketExist(S->RifleGripSocket))
+		{
+			if (UClass* ArmedClass = S->RifleBodyAnimClass.LoadSynchronous())
+			{
+				bAnimatedGrip = WeaponMount->AttachToComponent(GetMesh(), FAttachmentTransformRules::SnapToTargetNotIncludingScale, S->RifleGripSocket);
+				if (bAnimatedGrip)
+				{
+					GetMesh()->SetAnimInstanceClass(ArmedClass);
+				}
+			}
+		}
+	}
+	if (!bAnimatedGrip)
+	{
+		GetMesh()->SetAnimInstanceClass(S->BodyAnimClass.LoadSynchronous());
 	}
 	if (HasAuthority())
 	{
@@ -131,6 +144,24 @@ void ALFBodycamCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 void ALFBodycamCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+
+	const ULFBodycamSettings* Settings = GetBodycamSettings();
+	const bool bChestMount = Settings->MountMode == ELFBodycamMountMode::ChestBone
+		&& GetMesh()->GetAnimInstance() && GetMesh()->GetBoneIndex(Settings->ChestBone) != INDEX_NONE;
+	GetMesh()->SetVisibility(bAnimatedGrip || bChestMount || Settings->bShowBody);
+	const FName Head(TEXT("head"));
+	const bool bHideHead = (bChestMount || bAnimatedGrip) && IsLocallyControlled() && GetNetMode() != NM_DedicatedServer;
+	if (GetMesh()->IsBoneHiddenByName(Head) != bHideHead)
+	{
+		if (bHideHead)
+		{
+			GetMesh()->HideBoneByName(Head, PBO_None);
+		}
+		else
+		{
+			GetMesh()->UnHideBoneByName(Head);
+		}
+	}
 
 	if (IsLocallyControlled())
 	{
@@ -220,15 +251,13 @@ void ALFBodycamCharacter::ApplyFlashlightSettings()
 	// Rifle: mesh alignment first, then the low-ready tilt in camera/mount space, then position.
 	const FTransform Align(S->RifleOffset.GetRotation());
 	const FTransform LowReady(FRotator(S->LowReadyPitch, S->LowReadyYaw, 0.f), S->RifleOffset.GetLocation());
-	RifleMesh->SetRelativeTransform(Align * LowReady);
+	RifleMesh->SetRelativeTransform(bAnimatedGrip ? FTransform::Identity : Align * LowReady);
 
-	// Own body: hidden (shadow kept) until it has weapon animations.
-	GetMesh()->SetVisibility(S->bShowBody);
 
 	// Weapon light: just in front of the muzzle (never behind rifle geometry), following the weapon mount,
 	// which already lags the camera a little, so the beam drifts in frame like a real bodycam.
-	const FRotator BeamRot(S->FlashlightPitch, S->LowReadyYaw * 0.5f, 0.f);
-	FVector MuzzleLoc = S->RifleOffset.GetLocation() + FVector(50.f, 0.f, -10.f);
+	const FRotator BeamRot(S->FlashlightPitch, bAnimatedGrip ? 90.f : S->LowReadyYaw * 0.5f, 0.f);
+	FVector MuzzleLoc = bAnimatedGrip ? FVector(0.f, 50.f, 0.f) : S->RifleOffset.GetLocation() + FVector(50.f, 0.f, -10.f);
 	if (RifleMesh->GetSkinnedAsset() && RifleMesh->DoesSocketExist(TEXT("Muzzle")))
 	{
 		const FTransform SocketInMesh = RifleMesh->GetSocketTransform(TEXT("Muzzle"), RTS_Component);
@@ -236,12 +265,20 @@ void ALFBodycamCharacter::ApplyFlashlightSettings()
 	}
 	const FVector LightLoc = MuzzleLoc + BeamRot.RotateVector(S->FlashlightMuzzleOffset);
 
-	// Physical beam: lumens split between hotspot and spill, each spread over its cone's solid angle.
-	const float Outer = FMath::Max(S->FlashlightOuterCone, S->FlashlightInnerCone + 0.5f);
-	const float Spill = FMath::Max(S->FlashlightSpillCone, Outer + 1.f);
-	const auto SolidAngle = [](float HalfDeg) { return 2.f * PI * (1.f - FMath::Cos(FMath::DegreesToRadians(HalfDeg))); };
-	const float MainCd = S->FlashlightLumens * (1.f - S->FlashlightSpillFraction) / SolidAngle(Outer);
-	const float SpillCd = S->FlashlightLumens * S->FlashlightSpillFraction / SolidAngle(Spill);
+	// The renderer squares the cosine ramp between the inner and outer cones.
+	// Integrating that ramp keeps the total flux consistent when tuning the rim.
+	const float Inner = FMath::Clamp(S->FlashlightInnerCone, 0.f, 86.f);
+	const float Outer = FMath::Clamp(S->FlashlightOuterCone, Inner + 0.5f, 87.f);
+	const float Spill = FMath::Clamp(S->FlashlightSpillCone, Outer + 1.f, 89.f);
+	const float SpillInner = FMath::Clamp(Spill - S->FlashlightSpillEdgeDegrees, 0.f, Spill - 0.5f);
+	const auto EffectiveSolidAngle = [](float InnerDegrees, float OuterDegrees)
+	{
+		const float InnerCos = FMath::Cos(FMath::DegreesToRadians(InnerDegrees));
+		const float OuterCos = FMath::Cos(FMath::DegreesToRadians(OuterDegrees));
+		return 2.f * PI * (1.f - InnerCos + (InnerCos - OuterCos) / 3.f);
+	};
+	const float MainCd = S->FlashlightLumens * (1.f - S->FlashlightSpillFraction) / EffectiveSolidAngle(Inner, Outer);
+	const float SpillCd = S->FlashlightLumens * S->FlashlightSpillFraction / EffectiveSolidAngle(SpillInner, Spill);
 
 	for (USpotLightComponent* L : { Flashlight.Get(), FlashlightSpill.Get() })
 	{
@@ -253,10 +290,10 @@ void ALFBodycamCharacter::ApplyFlashlightSettings()
 		L->SetVolumetricScatteringIntensity(S->FlashlightVolumetric);
 	}
 	Flashlight->SetIntensity(MainCd);
-	Flashlight->SetInnerConeAngle(S->FlashlightInnerCone);
+	Flashlight->SetInnerConeAngle(Inner);
 	Flashlight->SetOuterConeAngle(Outer);
 	FlashlightSpill->SetIntensity(SpillCd);
-	FlashlightSpill->SetInnerConeAngle(0.f);
+	FlashlightSpill->SetInnerConeAngle(SpillInner);
 	FlashlightSpill->SetOuterConeAngle(Spill);
 	SetFlashlightVisible(bFlashlightOn);
 }

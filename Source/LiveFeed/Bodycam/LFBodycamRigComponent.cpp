@@ -3,6 +3,11 @@
 #include "Bodycam/LFBodycamCharacter.h"
 #include "Bodycam/LFBodycamSettings.h"
 #include "Camera/CameraComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "Animation/AnimSequence.h"
+#include "Animation/Skeleton.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
@@ -153,6 +158,10 @@ const ULFBodycamSettings* ULFBodycamRigComponent::GetSettings() const
 void ULFBodycamRigComponent::BeginPlay()
 {
 	Super::BeginPlay();
+	if (const ALFBodycamCharacter* Character = Cast<ALFBodycamCharacter>(GetOwner()))
+	{
+		AddTickPrerequisiteComponent(Character->GetMesh());
+	}
 	ApplyPostProcess();
 }
 
@@ -188,6 +197,13 @@ FVector ULFBodycamRigComponent::GetAimLocation() const
 
 FVector ULFBodycamRigComponent::GetAimDirection() const
 {
+	if (GetSettings()->MountMode == ELFBodycamMountMode::ChestBone)
+	{
+		if (const APawn* Pawn = Cast<APawn>(GetOwner()); Pawn && Pawn->GetController())
+		{
+			return Pawn->GetControlRotation().Vector();
+		}
+	}
 	return Camera ? Camera->GetForwardVector() : GetForwardVector();
 }
 
@@ -198,6 +214,71 @@ void ULFBodycamRigComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 #if WITH_EDITOR
 	ApplyPostProcess(); // live tuning of DA_Bodycam during PIE
 #endif
+}
+
+bool ULFBodycamRigComponent::GetChestMount(const ALFBodycamCharacter& Character, FVector& Location, FRotator& Rotation)
+{
+	const ULFBodycamSettings* S = GetSettings();
+	const USkeletalMeshComponent* Body = Character.GetMesh();
+	USkeletalMesh* Mesh = Body->GetSkeletalMeshAsset();
+	if (S->MountMode != ELFBodycamMountMode::ChestBone || !Mesh || !Body->GetAnimInstance())
+	{
+		return false;
+	}
+	const auto& CalibrationPose = S->MountCalibrationPose;
+	if (CachedMesh.Get() != Mesh || CachedBone != S->ChestBone || CachedCalibrationPath != CalibrationPose.ToSoftObjectPath())
+	{
+		CachedMesh = Mesh;
+		CachedBone = S->ChestBone;
+		CachedCalibrationPath = CalibrationPose.ToSoftObjectPath();
+		ChestIndex = Body->GetBoneIndex(CachedBone);
+		if (ChestIndex != INDEX_NONE)
+		{
+			const FReferenceSkeleton& Bones = Mesh->GetRefSkeleton();
+			ReferenceChest = Bones.GetBoneAbsoluteTransform(ChestIndex);
+			// Sample a reproducible neutral pose, including every ancestor of the
+			// mount. Spawning mid-stride must not recalibrate the camera to a footfall.
+			if (const UAnimSequence* Idle = CalibrationPose.LoadSynchronous();
+				Idle && Idle->GetSkeleton() && Idle->GetSkeleton() == Mesh->GetSkeleton())
+			{
+				ReferenceChest = FTransform::Identity;
+				for (int32 Index = ChestIndex; Index != INDEX_NONE; Index = Bones.GetParentIndex(Index))
+				{
+					FTransform Local = Bones.GetRefBonePose()[Index];
+					const int32 TrackBone = Idle->GetSkeleton()->GetReferenceSkeleton().FindBoneIndex(Bones.GetBoneName(Index));
+					if (TrackBone != INDEX_NONE)
+					{
+						Idle->GetBoneTransform(Local, FSkeletonPoseBoneIndex(TrackBone), FAnimExtractContext(0.0), false);
+					}
+					ReferenceChest *= Local;
+				}
+			}
+		}
+		else
+		{
+			UE_LOG(LogTemp, Warning, TEXT("Bodycam: missing chest bone %s on %s; using procedural mount"), *CachedBone.ToString(), *Mesh->GetName());
+		}
+	}
+	if (ChestIndex == INDEX_NONE || !Body->GetComponentSpaceTransforms().IsValidIndex(ChestIndex))
+	{
+		return false;
+	}
+
+	// Express the calibrated lens point in bone space, then carry it
+	// through the live pose. Chest twist moves an offset lens even with yaw stabilized.
+	const FTransform StandingMesh(Character.GetBaseRotationOffset(), Character.GetClass()->GetDefaultObject<ACharacter>()->GetMesh()->GetRelativeLocation(), Body->GetRelativeScale3D());
+	// The armed graph blends the rifle upper body over locomotion. Its neutral
+	// chest differs from either source clip in isolation.
+	const FTransform& NeutralChest = Character.HasAnimatedGrip() && CachedBone == TEXT("spine_04")
+		? S->ArmedNeutralChest : ReferenceChest;
+	const FVector LensOffset = Character.HasAnimatedGrip() ? S->MountOffset + S->ArmedMountTrim : S->MountOffset;
+	const FVector LensInChest = NeutralChest.InverseTransformPosition(StandingMesh.InverseTransformPosition(LensOffset));
+	const FTransform& Pose = Body->GetComponentSpaceTransforms()[ChestIndex];
+	Location = Body->GetRelativeTransform().TransformPosition(Pose.TransformPosition(LensInChest));
+	const FQuat MeshBasis = Body->GetRelativeRotation().Quaternion();
+	const FQuat Delta = MeshBasis * Pose.GetRotation() * NeutralChest.GetRotation().Inverse() * MeshBasis.Inverse();
+	Rotation = Delta.Rotator();
+	return true;
 }
 
 void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
@@ -360,6 +441,33 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 	Rot.Yaw = LookSpring.Offset.Y + RecoilSpring.Offset.Y + MRot.Y + BreathYaw + WalkNoiseYaw;
 	Rot.Roll = CurrentLean * S->LeanRollDegrees + StepRotSpring.Offset.Y + MRot.Z + TurnRoll + InertiaRoll;
 
+	FVector ChestLocation;
+	FRotator ChestRotation;
+	if (Char && GetChestMount(*Char, ChestLocation, ChestRotation))
+	{
+		// The current mannequin has standing locomotion. UE raises its mesh inside
+		// the shorter capsule on crouch. Preserve the camera's crouch travel until
+		// a dedicated crouch pose is available.
+		const float CrouchTravel = Char->bIsCrouched
+			? Char->GetClass()->GetDefaultObject<ACharacter>()->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight()
+				- Char->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight() : 0.f;
+		Loc = ChestLocation;
+		if (!Char->HasAnimatedGrip())
+		{
+			Loc.Z += CrouchOffsetZ - CrouchTravel;
+		}
+		// Shift and roll around a common lean pivot, keeping the lens upright at rest.
+		const FRotator LeanRotation(0.f, 0.f, CurrentLean * S->LeanRollDegrees);
+		const float MaxLeanRadians = FMath::DegreesToRadians(S->LeanRollDegrees);
+		if (!FMath::IsNearlyZero(FMath::Sin(MaxLeanRadians)))
+		{
+			const FVector Lever(0.f, 0.f, S->LeanDistanceCm / FMath::Sin(MaxLeanRadians));
+			Loc += LeanRotation.RotateVector(Lever) - Lever;
+		}
+		Rot = FRotator(BodyPitch + S->MountPitchBias + LookSpring.Offset.X + RecoilSpring.Offset.X + ChestRotation.Pitch * S->ChestRotationFollow,
+			LookSpring.Offset.Y + RecoilSpring.Offset.Y,
+			LeanRotation.Roll + ChestRotation.Roll * S->ChestRotationFollow);
+	}
 	SetRelativeLocationAndRotation(Loc, Rot);
 
 	if (Camera)
@@ -367,8 +475,8 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 		Camera->SetFieldOfView(S->FieldOfView);
 	}
 
-	// Rifle follows aim without the camera springs, so the camera sways around it.
-	if (Char)
+	// Only the legacy floating mount needs a procedural transform.
+	if (Char && !Char->HasAnimatedGrip())
 	{
 		if (USceneComponent* WeaponMount = Char->GetWeaponMount())
 		{
@@ -482,6 +590,12 @@ void ULFBodycamRigComponent::ApplyPostProcess()
 
 	PP.bOverride_AutoExposureMethod = true;
 	PP.AutoExposureMethod = EAutoExposureMethod::AEM_Histogram;
+	// Meter the illuminated surface even when it occupies a small fraction
+	// of the wide bodycam frame. Ignore the hottest reflections in the core.
+	PP.bOverride_AutoExposureLowPercent = true;
+	PP.AutoExposureLowPercent = 94.f;
+	PP.bOverride_AutoExposureHighPercent = true;
+	PP.AutoExposureHighPercent = 99.f;
 	PP.bOverride_AutoExposureSpeedUp = true;
 	PP.AutoExposureSpeedUp = S->AdaptBrightSpeed;
 	PP.bOverride_AutoExposureSpeedDown = true;

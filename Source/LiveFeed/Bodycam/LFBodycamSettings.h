@@ -10,7 +10,15 @@
 class UMaterialInterface;
 class USkeletalMesh;
 class UAnimInstance;
+class UAnimSequence;
 class UTexture2D;
+
+UENUM(BlueprintType)
+enum class ELFBodycamMountMode : uint8
+{
+	Procedural,
+	ChestBone
+};
 
 UCLASS(BlueprintType)
 class LIVEFEED_API ULFBodycamSettings : public UPrimaryDataAsset
@@ -19,6 +27,22 @@ class LIVEFEED_API ULFBodycamSettings : public UPrimaryDataAsset
 
 public:
 	// ---------- Mount ----------
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount")
+	ELFBodycamMountMode MountMode = ELFBodycamMountMode::ChestBone;
+
+	/** Bone carrying the vest. MountOffset locates the lens in the standing reference pose. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount")
+	FName ChestBone = TEXT("spine_04");
+
+	/** Standing calibration pose. The first frame sets the neutral lens height and angle. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount")
+	TSoftObjectPtr<UAnimSequence> MountCalibrationPose = TSoftObjectPtr<UAnimSequence>(
+		FSoftObjectPath(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/MM_Idle.MM_Idle")));
+
+	/** Fraction of animated pitch and roll shown in the view. A rigid mount uses 1. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount", meta=(ClampMin="0", ClampMax="1"))
+	float ChestRotationFollow = 1.f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount", meta=(ClampMin="60", ClampMax="140", UIMin="80", UIMax="125"))
 	float FieldOfView = 124.f;
 
@@ -40,7 +64,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount")
 	bool bInvertLookY = false;
 
-	/** Show the player's own body. Off until it has proper weapon animations; its shadow still renders. */
+	/** Also show the body in procedural mode. ChestBone shows the animated body automatically. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount")
 	bool bShowBody = false;
 
@@ -297,24 +321,28 @@ public:
 	float FlashlightLumens = 600.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="1000", ClampMax="12000"))
-	float FlashlightTemperature = 5800.f;
+	float FlashlightTemperature = 4900.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="1", ClampMax="60"))
-	float FlashlightInnerCone = 5.f;
+	float FlashlightInnerCone = 3.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="1", ClampMax="80"))
-	float FlashlightOuterCone = 22.f;
+	float FlashlightOuterCone = 10.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="100", ClampMax="10000"))
-	float FlashlightRange = 2500.f;
+	float FlashlightRange = 4000.f;
 
-	/** Wide, soft spill around the hotspot (second light, no shadows). */
+	/** Outer half-angle of the reflector spill, in degrees. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="10", ClampMax="89"))
-	float FlashlightSpillCone = 55.f;
+	float FlashlightSpillCone = 29.f;
 
-	/** Share of the lumens that goes into the spill (0.3 makes the spill ~7% as bright as the hotspot). */
+	/** Angular width of the spill's feathered outer rim. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0.5", ClampMax="30"))
+	float FlashlightSpillEdgeDegrees = 4.f;
+
+	/** Fraction of the total output carried by the broad spill. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="0.9"))
-	float FlashlightSpillFraction = 0.3f;
+	float FlashlightSpillFraction = 0.55f;
 
 	/** Size of the emitter (cm): softens the beam edge and shadows. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="10"))
@@ -367,6 +395,23 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="10 Assets")
 	TSoftClassPtr<UAnimInstance> BodyAnimClass;
+
+	/** Paired full-body animation and attachment socket for the template rifle. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="10 Assets")
+	TSoftClassPtr<UAnimInstance> RifleBodyAnimClass = TSoftClassPtr<UAnimInstance>(
+		FSoftObjectPath(TEXT("/Game/Variant_Shooter/Anims/ABP_TP_Rifle.ABP_TP_Rifle_C")));
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="10 Assets")
+	FName RifleGripSocket = TEXT("HandGrip_R");
+
+	/** Vest mounting adjustment in cm to clear the shoulder and stock. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount")
+	FVector ArmedMountTrim = FVector(-4.f, -12.f, 8.f);
+
+	/** Component-space spine_04 transform measured in the mannequin's blended rifle idle. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount")
+	FTransform ArmedNeutralChest = FTransform(FQuat(0.076448, -0.723190, 0.201699, 0.656102).GetNormalized(),
+		FVector(-2.378356, 5.036341, 118.940262));
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="10 Assets")
 	TSoftObjectPtr<USkeletalMesh> RifleMesh;

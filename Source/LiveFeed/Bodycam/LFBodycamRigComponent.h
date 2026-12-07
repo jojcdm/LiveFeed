@@ -4,6 +4,8 @@
 #include "Components/SceneComponent.h"
 #include "LFBodycamRigComponent.generated.h"
 
+class USkeletalMesh;
+class ALFBodycamCharacter;
 class UCameraComponent;
 class ULFBodycamSettings;
 class UMaterialInstanceDynamic;
@@ -61,6 +63,12 @@ protected:
 	TObjectPtr<UMaterialInstanceDynamic> LensMID;
 
 private:
+	bool GetChestMount(const ALFBodycamCharacter& Character, FVector& Location, FRotator& Rotation);
+	TWeakObjectPtr<USkeletalMesh> CachedMesh;
+	FSoftObjectPath CachedCalibrationPath;
+	FName CachedBone;
+	int32 ChestIndex = INDEX_NONE;
+	FTransform ReferenceChest;
 	void ApplyPostProcess();
 	void UpdateRig(float DeltaTime);
 	void FireFootstep(float Speed2D, float SpeedRatio, bool bCrouched);

@@ -96,7 +96,7 @@ nc.set_intensity(5000.0)
 nc.set_editor_property("use_temperature", True)
 nc.set_editor_property("temperature", 2400.0)
 nc.set_light_color(unreal.LinearColor(1.0, 0.82, 0.55, 1.0))
-nc.set_editor_property("attenuation_radius", 3000.0)
+nc.set_editor_property("attenuation_radius", 1400.0)
 nc.set_editor_property("source_radius", 8.0)
 
 # Dim warm interior corner between the end wall and the ramp.

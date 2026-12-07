@@ -19,7 +19,7 @@ class LIVEFEED_API ALFBodycamCharacter : public ACharacter
 	GENERATED_BODY()
 
 public:
-	ALFBodycamCharacter();
+	ALFBodycamCharacter(const FObjectInitializer& Initializer);
 
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
@@ -30,6 +30,7 @@ public:
 	virtual void OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
+	bool HasAnimatedGrip() const { return bAnimatedGrip; }
 	bool IsSprinting() const { return bIsSprinting; }
 	float GetLeanAxis() const { return LeanAxis; }
 	USceneComponent* GetWeaponMount() const { return WeaponMount; }
@@ -92,6 +93,7 @@ protected:
 	void MulticastFireFX(FVector_NetQuantize Impact);
 
 private:
+	bool bAnimatedGrip = false;
 	void BuildInput();
 	void UpdateMovementSpeed();
 	void SetSprinting(bool bNew);
