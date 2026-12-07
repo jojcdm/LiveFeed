@@ -180,6 +180,29 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Shooter", meta=(ClampMin="1", ClampMax="5"))
 	float OneHandedSwayMultiplier = 2.f;
 
+	/** Two-stage only: damping of the shooter's return after the peak. 1 = drives straight back with no bounce; below 1
+	 *  the muzzle swings through the aim point (0.5: ~16% of the flip) and wobbles once or twice before settling. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Shooter", meta=(ClampMin="0.2", ClampMax="1.5"))
+	float ReturnDampingRatio = 1.f;
+
+	/** Cant (roll) of the gun per shot, deg: average and +/- spread. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Shooter", meta=(ClampMin="-10", ClampMax="10"))
+	float RollBiasDeg = 0.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Shooter", meta=(ClampMin="0", ClampMax="10"))
+	float RollSpreadDeg = 0.f;
+
+	/** Body flinch at the chest camera when the flip peaks, deg pitch and roll (0 = use CameraKickFraction instead). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Shooter", meta=(ClampMin="0", ClampMax="5"))
+	float CameraFlinchDeg = 0.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Shooter", meta=(ClampMin="0", ClampMax="5"))
+	float CameraFlinchRollDeg = 0.f;
+
+	/** A quick shake of the chest camera at the shot (~30 Hz, gone in ~60 ms: one or two frames), deg. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Shooter", meta=(ClampMin="0", ClampMax="5"))
+	float CameraShakeDeg = 0.f;
+
 	/** Damping ratio of the shooter's return (0.7-0.9: a trained shooter drives the gun back without bounce). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Shooter", meta=(ClampMin="0.2", ClampMax="1.5"))
 	float DampingRatio = 0.8f;

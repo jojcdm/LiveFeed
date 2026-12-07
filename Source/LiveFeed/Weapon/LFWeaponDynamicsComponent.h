@@ -92,7 +92,9 @@ public:
 	FTransform GetWeaponOffset() const;
 	/** Where the bore points relative to the control rotation, deg. */
 	FRotator GetAimDeviation() const;
-	/** Recoil reaching the chest camera. */
+	/** Cant of the gun about its bore from recoil, deg. */
+	float GetCantDeg() const;
+	/** Recoil reaching the chest camera (pitch, yaw and roll). */
 	FRotator GetCameraKick() const;
 	float GetCameraKickBackCm() const;
 
@@ -114,6 +116,8 @@ private:
 		double StartTime;
 		float PitchScale;   // rise multiplier (random spread, movement)
 		float YawDeg;       // this shot's sideways kick target
+		float RollDeg;      // this shot's cant
+		float ShakePhase;   // chest-camera shake
 	};
 
 	struct FBiquad
@@ -139,6 +143,8 @@ private:
 	double SimulatePassivePeak(double W, double Z, double& OutPeakTime) const;
 	double LastPulseEnd() const;
 	double ReturnOmega() const;
+	/** Dimensionless time for a spring of damping Z released from rest to first come back within 10%: 3.89 at Z = 1. */
+	static double ReturnTau(double Z);
 	void DesignBand(int32 Index, float FrequencyHz);
 	double PulseForce(double Age) const;   // N, sum of the profile's pulses for one shot at Age seconds
 	void StepOnce();
@@ -162,9 +168,11 @@ private:
 	double Back = 0.0, BackVel = 0.0;      // cm
 	double Rise = 0.0, RiseVel = 0.0;      // deg
 	double Side = 0.0, SideVel = 0.0;      // deg
+	double Roll = 0.0, RollVel = 0.0;      // deg
 
 	// Two-stage (handgun) recoil.
 	double OmegaPassive = 30.0, ZetaPassive = 0.55;
+	bool bReturnPhase = true;              // past the peak: the shooter's return spring drives the gun back
 
 	// Ammunition and action.
 	int32 RoundsInMag = 0;

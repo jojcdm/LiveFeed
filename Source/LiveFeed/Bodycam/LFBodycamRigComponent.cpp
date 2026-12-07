@@ -500,7 +500,7 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 	Rot.Pitch = BodyPitch + S->MountPitchBias + LookSpring.Offset.X + RecoilSpring.Offset.X + WeaponCameraKick.Pitch
 		+ StepRotSpring.Offset.X + MRot.X + BreathPitch + WalkNoisePitch + InertiaPitch;
 	Rot.Yaw = LookSpring.Offset.Y + RecoilSpring.Offset.Y + WeaponCameraKick.Yaw + MRot.Y + BreathYaw + WalkNoiseYaw;
-	Rot.Roll = CurrentLean * S->LeanRollDegrees + StepRotSpring.Offset.Y + MRot.Z + TurnRoll + InertiaRoll;
+	Rot.Roll = CurrentLean * S->LeanRollDegrees + StepRotSpring.Offset.Y + MRot.Z + TurnRoll + InertiaRoll + WeaponCameraKick.Roll;
 
 	FVector ChestLocation;
 	FRotator ChestRotation;
@@ -531,7 +531,7 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 		Rot = FRotator(BodyPitch + PitchBias + LookSpring.Offset.X + RecoilSpring.Offset.X + WeaponCameraKick.Pitch
 				+ ChestRotation.Pitch * S->ChestRotationFollow,
 			LookSpring.Offset.Y + RecoilSpring.Offset.Y + WeaponCameraKick.Yaw + MocapTwist * MocapWeight * S->ChestTwistFromMocap,
-			LeanRotation.Roll + ChestRotation.Roll * S->ChestRotationFollow + StrideRoll + IdleSway.Y);
+			LeanRotation.Roll + ChestRotation.Roll * S->ChestRotationFollow + StrideRoll + IdleSway.Y + WeaponCameraKick.Roll);
 		Rot.Pitch += IdleSway.X;
 	}
 	// Recoil shoves the chest (and the camera on it) back a little.

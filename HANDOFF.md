@@ -106,7 +106,13 @@ Motion layers, all summed per frame:
 - **The gun:** "LF-9 duty pistol", original and unbranded. 9 mm, 17+1, 2 spare magazines, 0.945 kg loaded, 11.5 g lighter per round fired. Mesh `SKM_Pistol` scaled to 0.835 (202 mm). `StartingWeapon` on the character picks Pistol or Rifle; the rifle path still works.
 - **Ammo:** 124 gr (8.04 g) at 350 m/s gives 3.16 N·s free-recoil impulse.
 - **Slide:** 30 mm travel, 46 ms cycle, case ejected to the right (a physics brass actor), slide locks back on empty. No shot until the slide is back in battery and the trigger has reset (server checks too).
-- **Flip:** 6° calm, 12° stressed (heart rate), 20° one-handed. Peak at about 70 ms. Return 0.12 s / 0.4 s / 1.7 s. ±25% shot-to-shot, about 7° strong-side tilt, 0.6° side spread. Fast shooting stacks. Camera recoil is nearly 0.
+- **Flip (retuned 2026-12-07, "more powerful and explosive"):** 9° calm, 14° stressed (heart rate), 20° one-handed. Peak at about 40 ms. The return is underdamped (damping 0.5): back within 10% about 80 ms after the peak, then it dips 1–2° below the aim point and wobbles once or twice; settled by about 0.25 s. Stressed return 0.3 s, one-handed 1.7 s. The gun kicks back 4 cm and cants 1° plus up to ±1.5° at random; strong-side yaw 0.8° ± 0.6°. ±20% shot-to-shot. Fast shooting stacks.
+  - Why: player feedback said the recoil felt stiff. A real 9 mm flip is faster and underdamped; the old 6° was a crush-grip expert.
+  - Old → new: peak 6° → 9°, peak time 70 → 40 ms, return 120 ms critically damped → 80 ms at damping 0.5, stressed 12° / 400 ms → 14° / 300 ms, rearward 1.5 → 4 cm, cant none → 1° ± 1.5°, yaw bias 0.74° → 0.8°, camera recoil 2.5% of the flip → a separate flinch.
+  - Camera flinch: the chest camera jerks 0.45° up and 0.2° in roll with the flip, plus a 30 Hz shake of 0.15° that dies out in about 0.1 s (1–2 frames). The elbows give, because the arm IK follows the rearward kick and the cant.
+  - All of these are in DA_Bodycam, section **12 Handgun Recoil** (`FlipPeakDeg`, `FlipPeakMs`, `FlipDamping`, `FlipReturnMs`, `FlipStressedDeg`, `FlipStressedReturnMs`, `KickBackCm`, `CantDeg`, `CantRandomDeg`, `KickYawDeg`, `KickYawRandomDeg`, `CameraFlinchDeg`, `CameraFlinchRollDeg`, `CameraShakeDeg`). They go onto a copy of the pistol profile at BeginPlay; untick `bOverrideHandgunRecoil` to use the profile's own values.
+  - After the peak the slide's forward tap no longer drives the muzzle down (in the soft return spring it halved the return time); it still nudges the gun forward.
+  - The slide's motion blur is the camera's own (Motion Blur 1.0), and the muzzle flash light already lights the hands for its one frame.
 - **Sway:** tremor bands at 2.6/8.8 Hz vertical and 4.1/9.4 Hz sideways, postural and breathing about 1.5–2× the rifle's. Extra sway right after raising the gun settles over about 2 s.
 - **States:** holstered → draw (1.5 s from the lower right) → low ready (muzzle 45° down, gun at the bottom-right edge, half follows look pitch) → aim on right mouse (0.35 s raise; arms out, gun small near the top centre, barrel converges on screen centre with a short lag) → reload (gun brought up close to the lens) → holster.
 - **How the pose works:** the character computes where the gun grip should be each frame. `LFBodyMeshComponent` solves both arms to it with two-bone IK and pushes the shoulders forward when aiming. The support hand rides on the gun except during the draw and reload.
@@ -121,15 +127,24 @@ Motion layers, all summed per frame:
   - Measured (camera space): right elbow 1.6 cm below the lens, left elbow 11 cm below it; the forearms now rise into the frame from the lower-left and lower-right corners and edges to the gun near the top centre.
   - Sight 33 cm from the eye, muzzle 54 cm from the eye (was 44 and 64). Lower elbows shorten the reach; that is the trade-off.
   - Sweep: drops of 12 or less change little (the elbow pole already bends them); 22–25 cm pulls the hands to 20–25 cm from the lens and the arms fill most of the frame.
+- **Visibility pass (2026-12-07, before/after in `Saved/Visibility/`):** Jack: "more visible what I am shooting, the arms still don't look right."
+  - Arm hold: `AimElbowDrop` 20 → 4, `AimGunDropCm` 8 → 12, `AimShoulderProtractionCm` 6 → 10, `ElbowPoleDownCm` 60 → 30, and a new `SupportElbowPoleOutCm` 30 (the support elbow swings wider than the gun arm's 14). Sights 52 cm and muzzle 73 cm from the eyes (were 33 and 54).
+  - Arm coverage of the picture: **44% → 24%**. Measured by swapping the body to flat green for one frame and counting green pixels (`*_mask.png`). The target now shows below the hands.
+  - Six holds were tried (coverage 44 / 32 / 25 / 26 / 28 / 24%). An extra 3° of mount pitch-up was also tried and rejected: the lens is below the gun, so tipping the gun up lowers it in the picture onto the target (37% coverage, the hands covered the aim point).
+  - Uniform: navy albedo (0.07, 0.085, 0.13), roughness 0.92 (fabric); the hands past the cuffs are skin (0.42, 0.27, 0.19), roughness 0.6. The cuff mask uses the pre-skinned position, which only works through a vertex interpolator (`M_Uniform`). The arms now take the range light instead of reading as black blobs.
+  - Bullet holes: a 1.6 cm torn white paper ring around the dark hole (`M_BulletHoleRing`); scoring still uses the true 9 mm hole.
+  - Impacts: a miss kicks up a dust puff (10 puffs, 20–40 cm across within 0.25 s, settling). Steel gives a short orange spark flash, rubber and wood a smaller puff, paper almost none.
+  - Laser module (optional, off by default): **K** toggles a green dot where the beam lands. It is zeroed to cross the bore at 10 m, sits 4 cm below and 3 cm ahead of the muzzle, and the dot is drawn at least 10 mrad wide (`LaserBloomMrad`), as a small camera sensor blooms it to a few pixels. There is no visible beam (a real one only shows in smoke). Section **13 Laser** in DA_Bodycam. Only the shooter sees it for now (not replicated).
+  - The weapon-light hotspot is unchanged.
 - **Limits:** the chest lens is 27 cm below the eyes and 13 cm below the shoulders, so the arms still fill the lower sides of the frame; they enter from the lower corners and side edges rather than straight up from the bottom centre. One-handed mode has no key yet (`SetOneHanded`). No magazine mesh in the hand during reload. Other players don't see the slide lock. Sound is a placeholder.
-- **Files of the hands agent touched:** `LFBodyMeshComponent.*` (arm IK), `LFBodycamSettings.h` (section 11 Handgun), `LFBodycamCharacter.*`, `LFBodycamRigComponent.cpp`.
+- **Files of the hands agent touched:** `LFBodyMeshComponent.*` (arm IK), `LFBodycamSettings.*` (sections 11 Handgun, 12 Handgun Recoil, 13 Laser), `LFBodycamCharacter.*`, `LFBodycamRigComponent.cpp`.
 
 ### Shooting range: `Lvl_Range` (the default map since 2026-12-07), `Source/LiveFeed/Range/`
 
 - Indoor police-style range, 25 m and 6 lanes of 1.5 m: concrete floor, painted block walls, lane partitions and shelves at the firing line, angled rubber-faced side and overhead baffles, and an angled steel deflector over a rubber trap at the back.
 - 33 overhead 5000 K LED strips (4500 lm each, about 400 lux). **L** turns them off for night mode, leaving a dim green exit light, so the weapon light, flash and exposure can be checked in the dark.
 - Paper targets on stands (`ALFRangeTarget`): a generic silhouette with scoring zones, 58 × 88 cm, at 3, 7, 15 and 25 m (and 7 m and 15 m in the outer lanes). The player starts in lane 3, facing the 7 m target.
-- A bullet that hits the paper leaves a 9 mm hole that stays until **T**. The server registers the hole from the shot's point damage and replicates it. Holes are too small to see from the firing line on a 720p bodycam, so use the **F1** readout for groups.
+- A bullet that hits the paper leaves a 9 mm hole with a 1.6 cm torn white ring that stays until **T**. The server registers the hole from the shot's point damage and replicates it. Even with the ring, holes past 7 m are about a pixel on a 720p bodycam, so use the **F1** readout for groups.
 - `ALFRangeManager` also sets the range ventilation for gun smoke: 0.3 m/s downrange (NIOSH asks 0.25–0.5 m/s at the firing line), indoors.
 - Rebuild with `Scripts/create_range_assets.py`, then `Scripts/create_range_map.py`.
 - Screenshots: `Saved/Range/`.
@@ -150,7 +165,7 @@ Motion layers, all summed per frame:
 - Hold sway is band-limited noise (posture, breathing, tremor) plus a heartbeat. Moving raises it, crouching lowers it, and sprinting builds exertion.
 - Muzzle flash: 2.2 ms at 2200 K, as a 30 fps rolling-shutter bodycam captures it. The flash shows for one or two frames and lights only the rows that were exposing, then auto-exposure dips. 18% of shots get a secondary flash.
 - Semi-auto by default: one shot per click. Set `bSemiAuto` off in a weapon profile for full-auto at 800 rpm.
-- Tests: `Automation RunTests LiveFeed` (15 tests, all passing: 6 rifle, 6 pistol, 2 smoke, 1 range bullet holes).
+- Tests: `Automation RunTests LiveFeed` (16 tests, all passing: 6 rifle, 7 pistol, 2 smoke, 1 range bullet holes).
 - **Known issue (hands owner):** the animated rifle pose (`ABP_TP_Rifle`) points the barrel about 16° away from where you look. Shots go where the barrel points, so they land off view-centre. The rifle pose needs to shoulder or aim the gun along the control rotation.
 
 ### Real bodycam reference: `BWC_REFERENCE.md`
@@ -211,6 +226,8 @@ The burned-in overlay:
 - `unreal.Rotator`'s positional order is (roll, pitch, yaw). Always pass keywords.
 - A material used on an instanced mesh needs its "Used with Instanced Static Meshes" flag, or the game shows the default checkerboard.
 - Hidden test runs must take screenshots with an explicit size (`HighResShot 1280x720`). `HighResShot 1` in a minimized window crashes the renderer.
+- A static mesh component added to the character itself was never drawn (registered, visible, right place). The laser dot lives on a small spawned actor of its own instead.
+- A material's pre-skinned position works only in the vertex shader: pass it through a vertex interpolator, or the material fails to compile and the default grey shows.
 - UE Python has no PIL. Textures are written as 16-bit PNG in pure Python, because HDR import through Interchange failed.
 
 ## Commit history (main)
@@ -230,7 +247,8 @@ The burned-in overlay:
 | `8b6bb26` | Handgun model: pistol profile, slide and ammo, two-stage flip, tests |
 | `e0c8e5f` | Handgun states, arm IK, chest-cam aiming, reload, holster, brass |
 | `8c2710c` | Shooting range map, bullet holes, range keys and readout, aimed-arm fix, gun smoke |
-| (this commit) | Aimed arms: lower elbows (`AimElbowDrop`, `AimGunDropCm`) |
+| `2f6b0bd` | Aimed arms: lower elbows (`AimElbowDrop`, `AimGunDropCm`) |
+| (this commit) | Visibility: arm hold and uniform, faster underdamped recoil with camera flinch, impact dust, hole rings, laser module |
 
 ## In progress / next
 

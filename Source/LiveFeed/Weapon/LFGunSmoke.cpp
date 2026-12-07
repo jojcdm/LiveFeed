@@ -2,6 +2,7 @@
 
 #include "Camera/PlayerCameraManager.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Components/PointLightComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -93,6 +94,25 @@ void FLFSmokeSim::EmitShot(const FVector& Muzzle, const FVector& BoreDir, const 
 	}
 }
 
+void FLFSmokeSim::EmitImpact(const FVector& Pos, const FVector& Normal, float Strength, float SizeScale)
+{
+	const ULFGunSmokeSettings& Set = S();
+	const FVector N = Normal.GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector);
+	const int32 Count = FMath::Max(1, FMath::RoundToInt(Set.ImpactPuffs * FMath::Clamp(Strength, 0.f, 3.f)));
+	for (int32 i = 0; i < Count; ++i)
+	{
+		FPuff& P = Add(EKind::Dust);
+		P.Pos = Pos + N * 1.5f;
+		P.Vel = Random.VRandCone(N, FMath::DegreesToRadians(Set.ImpactConeDeg)) * Random.FRandRange(Set.ImpactSpeedMin, Set.ImpactSpeedMax);
+		P.DragSeconds = Set.ImpactDragSeconds;
+		P.Size0 = Set.ImpactStartSizeCm * SizeScale * Random.FRandRange(0.7f, 1.3f);
+		P.Growth = Set.ImpactGrowthCmPerSqrtSecond * SizeScale * Random.FRandRange(0.8f, 1.2f);
+		P.MaxSize = Set.ImpactMaxSizeCm * SizeScale;
+		P.Opacity = Set.ImpactOpacity * FMath::Min(Strength, 1.f);
+		P.Life = Set.ImpactLifeSeconds * Random.FRandRange(0.75f, 1.25f);
+	}
+}
+
 void FLFSmokeSim::EmitWisp(const FVector& Pos, const FVector& Dir, float Strength)
 {
 	const ULFGunSmokeSettings& Set = S();
@@ -143,7 +163,7 @@ void FLFSmokeSim::Step(float Dt)
 		const float Ph = P.Seed * 37.f;
 		const FVector Swirl = Set.TurbulenceSpeed * FVector(
 			FMath::Sin(TwoPiF * P.Age + Ph), FMath::Sin(TwoPiF * 1.31f * P.Age + Ph * 1.7f), 0.5f * FMath::Sin(TwoPiF * 0.77f * P.Age + Ph * 2.3f));
-		const float Rise = P.Kind == EKind::Haze ? Set.RiseSpeed * 0.15f : Set.RiseSpeed;
+		const float Rise = P.Kind == EKind::Haze ? Set.RiseSpeed * 0.15f : P.Kind == EKind::Dust ? -Set.ImpactSettleSpeed : Set.RiseSpeed;
 		const FVector Target = Air + FVector(0.f, 0.f, Rise) + Swirl;
 		// The jet's own drag first, then the slower take-up of the rise and the air current.
 		const float Tau = P.Age < 4.f * P.DragSeconds ? P.DragSeconds : FMath::Max(Set.BuoyancySeconds, P.DragSeconds);
@@ -172,16 +192,33 @@ ALFGunSmokeActor::ALFGunSmokeActor()
 	Cards->SetMobility(EComponentMobility::Movable);
 	Cards->bUseAsOccluder = false;
 	Cards->SetGenerateOverlapEvents(false);
+
+	FlashLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("FlashLight"));
+	FlashLight->SetupAttachment(Cards);
+	FlashLight->SetUsingAbsoluteLocation(true);
+	FlashLight->SetIntensityUnits(ELightUnits::Lumens);
+	FlashLight->SetLightColor(FLinearColor(1.f, 0.55f, 0.18f));
+	FlashLight->SetAttenuationRadius(250.f);
+	FlashLight->SetCastShadows(false);
+	FlashLight->SetVisibility(false);
 }
 
-void ALFGunSmokeActor::Init(const ULFGunSmokeSettings& InSettings)
+void ALFGunSmokeActor::Flash(const FVector& Pos, float Lumens, float Seconds)
+{
+	FlashLight->SetWorldLocation(Pos);
+	FlashLight->SetIntensity(Lumens);
+	FlashLight->SetVisibility(true);
+	FlashOffTime = GetWorld()->GetTimeSeconds() + Seconds;
+}
+
+void ALFGunSmokeActor::Init(const ULFGunSmokeSettings& InSettings, const FLinearColor& Color)
 {
 	Sim.Configure(InSettings);
 	const TSoftObjectPtr<UMaterialInterface> MatPath(FSoftObjectPath(TEXT("/Game/LiveFeed/Weapon/M_GunSmoke.M_GunSmoke")));
 	if (UMaterialInterface* Mat = MatPath.LoadSynchronous())
 	{
 		MID = UMaterialInstanceDynamic::Create(Mat, this);
-		MID->SetVectorParameterValue(TEXT("SmokeColor"), InSettings.SmokeColor);
+		MID->SetVectorParameterValue(TEXT("SmokeColor"), Color);
 		MID->SetScalarParameterValue(TEXT("SoftFade"), InSettings.SoftFadeCm);
 		Cards->SetMaterial(0, MID);
 	}
@@ -190,6 +227,11 @@ void ALFGunSmokeActor::Init(const ULFGunSmokeSettings& InSettings)
 void ALFGunSmokeActor::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (FlashOffTime >= 0.0 && GetWorld()->GetTimeSeconds() >= FlashOffTime)
+	{
+		FlashLight->SetVisibility(false);
+		FlashOffTime = -1.0;
+	}
 	Sim.Step(DeltaSeconds);
 	UpdateCards();
 }
@@ -265,25 +307,73 @@ const ULFGunSmokeSettings& ULFGunSmokeSubsystem::GetSettings()
 	return *Settings;
 }
 
-ALFGunSmokeActor* ULFGunSmokeSubsystem::GetActor()
+ALFGunSmokeActor* ULFGunSmokeSubsystem::SpawnSmokeActor(const FLinearColor& Color)
 {
 	UWorld* World = GetWorld();
 	if (!World || World->GetNetMode() == NM_DedicatedServer)
 	{
 		return nullptr;
 	}
+	FActorSpawnParameters Params;
+	Params.ObjectFlags |= RF_Transient;
+	ALFGunSmokeActor* A = World->SpawnActor<ALFGunSmokeActor>(FVector::ZeroVector, FRotator::ZeroRotator, Params);
+	if (A)
+	{
+		A->Init(GetSettings(), Color);
+		A->GetSim().SetAmbient(Air, bIndoor);
+	}
+	return A;
+}
+
+ALFGunSmokeActor* ULFGunSmokeSubsystem::GetActor()
+{
 	if (!Actor)
 	{
-		FActorSpawnParameters Params;
-		Params.ObjectFlags |= RF_Transient;
-		Actor = World->SpawnActor<ALFGunSmokeActor>(FVector::ZeroVector, FRotator::ZeroRotator, Params);
-		if (Actor)
-		{
-			Actor->Init(GetSettings());
-			Actor->GetSim().SetAmbient(Air, bIndoor);
-		}
+		Actor = SpawnSmokeActor(GetSettings().SmokeColor);
 	}
 	return Actor;
+}
+
+ALFGunSmokeActor* ULFGunSmokeSubsystem::GetDustActor()
+{
+	if (!DustActor)
+	{
+		DustActor = SpawnSmokeActor(GetSettings().ImpactDustColor);
+	}
+	return DustActor;
+}
+
+void ULFGunSmokeSubsystem::EmitImpact(const FVector& Pos, const FVector& Normal, ELFImpactSurface Surface)
+{
+	if (Surface == ELFImpactSurface::None)
+	{
+		return;
+	}
+	ALFGunSmokeActor* A = GetDustActor();
+	if (!A)
+	{
+		return;
+	}
+	switch (Surface)
+	{
+	case ELFImpactSurface::Steel:
+		A->GetSim().EmitImpact(Pos, Normal, 0.6f, 0.7f);
+		A->Flash(Pos + Normal.GetSafeNormal() * 5.f, GetSettings().SparkLumens, GetSettings().SparkSeconds);
+		break;
+	case ELFImpactSurface::Rubber:
+		A->GetSim().EmitImpact(Pos, Normal, 0.45f, 0.6f);
+		break;
+	case ELFImpactSurface::Paper:
+		A->GetSim().EmitImpact(Pos, Normal, 0.15f, 0.35f);
+		break;
+	case ELFImpactSurface::Wood:
+		A->GetSim().EmitImpact(Pos, Normal, 0.5f, 0.6f);
+		break;
+	default:
+		A->GetSim().EmitImpact(Pos, Normal, 1.f, 1.f);
+		break;
+	}
+	A->UpdateCards();
 }
 
 void ULFGunSmokeSubsystem::EmitShot(const FVector& Muzzle, const FVector& BoreDir, const FVector& Port, const FVector& PortDir)
@@ -307,13 +397,21 @@ void ULFGunSmokeSubsystem::SetAmbient(const FVector& AirCmS, bool bInIndoor)
 {
 	Air = AirCmS;
 	bIndoor = bInIndoor;
-	if (Actor)
+	for (ALFGunSmokeActor* A : { Actor.Get(), DustActor.Get() })
 	{
-		Actor->GetSim().SetAmbient(Air, bIndoor);
+		if (A)
+		{
+			A->GetSim().SetAmbient(Air, bIndoor);
+		}
 	}
 }
 
 const FLFSmokeSim* ULFGunSmokeSubsystem::GetSim() const
 {
 	return Actor ? &Actor->GetSim() : nullptr;
+}
+
+const FLFSmokeSim* ULFGunSmokeSubsystem::GetDustSim() const
+{
+	return DustActor ? &DustActor->GetSim() : nullptr;
 }

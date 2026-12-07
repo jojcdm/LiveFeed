@@ -2,6 +2,7 @@
 // Run: UnrealEditor-Cmd.exe LiveFeed.uproject -ExecCmds="Automation RunTests LiveFeed.Weapon; Quit" -unattended -nullrhi
 
 #include "Misc/AutomationTest.h"
+#include "Bodycam/LFBodycamSettings.h"
 #include "Weapon/LFAimSpring.h"
 #include "Weapon/LFWeaponDynamicsComponent.h"
 #include "Weapon/LFWeaponProfile.h"
@@ -26,21 +27,40 @@ namespace LFPistolTests
 		P->PulseMrad = 0.f;
 		P->RiseSpread = 0.f;
 		P->YawSpreadDeg = 0.f;
+		P->RollSpreadDeg = 0.f;
 	}
 
-	struct FFlip { float Peak = 0.f, PeakMs = 0.f, ReturnMs = -1.f; };
+	struct FFlip
+	{
+		float Peak = 0.f, PeakMs = 0.f, ReturnMs = -1.f;
+		float Undershoot = 0.f;      // lowest pitch after the peak (negative = below the aim point)
+		int32 Crossings = 0;         // times the muzzle crosses the aim point by more than 0.1 deg after the peak
+		float BackCm = 0.f, CantDeg = 0.f, FlinchDeg = 0.f, FlinchRollDeg = 0.f;
+	};
 
-	// One shot; peak pitch, its time, and the time from the peak until the muzzle is back within 10% of the peak.
+	// One shot; peak pitch, its time, the time from the peak until the muzzle is back within 10% of the peak, and the
+	// rest of the kick (rearward, cant, camera flinch).
 	FFlip MeasureFlip(ULFWeaponDynamicsComponent* C, float Seconds)
 	{
 		FFlip R;
 		C->TryFire();
+		int32 Side = 1;
 		for (int32 Ms = 1; Ms <= int32(Seconds * 1000.f); ++Ms)
 		{
 			C->AdvanceSimulation(0.001f);
 			const float Rise = C->GetAimDeviation().Pitch;
 			if (Rise > R.Peak) { R.Peak = Rise; R.PeakMs = float(Ms); R.ReturnMs = -1.f; }
 			else if (R.ReturnMs < 0.f && Rise < 0.1f * R.Peak) { R.ReturnMs = float(Ms) - R.PeakMs; }
+			if (R.ReturnMs >= 0.f)
+			{
+				R.Undershoot = FMath::Min(R.Undershoot, Rise);
+				if (Side > 0 && Rise < -0.1f) { Side = -1; ++R.Crossings; }
+				else if (Side < 0 && Rise > 0.1f) { Side = 1; ++R.Crossings; }
+			}
+			R.BackCm = FMath::Max(R.BackCm, float(C->GetWeaponOffset().GetLocation().Size()));
+			R.CantDeg = FMath::Max(R.CantDeg, FMath::Abs(C->GetCantDeg()));
+			R.FlinchDeg = FMath::Max(R.FlinchDeg, C->GetCameraKick().Pitch);
+			R.FlinchRollDeg = FMath::Max(R.FlinchRollDeg, FMath::Abs(C->GetCameraKick().Roll));
 		}
 		return R;
 	}
@@ -65,21 +85,29 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLFPistolFlipTest, "LiveFeed.Weapon.Pistol.Flip
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FLFPistolFlipTest::RunTest(const FString&)
 {
-	// Calm, two-handed: ~6 deg peak at 60-80 ms, back within 10% about 0.12 s after the peak.
+	// Calm, two-handed: ~9 deg peak at 35-45 ms; an underdamped return (damping 0.5) is back within 10% about 80 ms
+	// after the peak, dips 1-2 deg below the aim point and wobbles once or twice before it settles (~0.25 s).
 	{
 		ULFPistolProfile* P;
 		ULFWeaponDynamicsComponent* C = LFPistolTests::Make(P);
 		LFPistolTests::Clean(P);
 		C->SetSeed(5);
 		const LFPistolTests::FFlip F = LFPistolTests::MeasureFlip(C, 0.6f);
-		AddInfo(FString::Printf(TEXT("calm: peak %.2f deg at %.0f ms, back within 10%% %.0f ms after the peak"), F.Peak, F.PeakMs, F.ReturnMs));
-		TestTrue(TEXT("calm peak 6 deg +/-3%"), FMath::Abs(F.Peak - 6.f) < 0.18f);
-		TestTrue(TEXT("peak at 60-80 ms"), F.PeakMs >= 60.f && F.PeakMs <= 80.f);
-		TestTrue(TEXT("calm return 0.12 s +/-15 ms"), F.ReturnMs > 0.f && FMath::Abs(F.ReturnMs - 120.f) <= 15.f);
-		TestTrue(TEXT("no overshoot below the aim point"), C->GetAimDeviation().Pitch > -0.05f);
+		AddInfo(FString::Printf(TEXT("calm: peak %.2f deg at %.0f ms, back within 10%% %.0f ms after the peak, dips to %.2f deg, %d crossings, back %.1f cm, cant %.2f deg, camera flinch %.2f / roll %.2f deg"),
+			F.Peak, F.PeakMs, F.ReturnMs, F.Undershoot, F.Crossings, F.BackCm, F.CantDeg, F.FlinchDeg, F.FlinchRollDeg));
+		TestTrue(TEXT("calm peak 9 deg +/-3%"), FMath::Abs(F.Peak - 9.f) < 0.27f);
+		TestTrue(TEXT("peak at 35-45 ms"), F.PeakMs >= 35.f && F.PeakMs <= 45.f);
+		TestTrue(TEXT("calm return 80 ms +/-15 ms"), F.ReturnMs > 0.f && FMath::Abs(F.ReturnMs - 80.f) <= 15.f);
+		TestTrue(TEXT("overshoots 1-2 deg below the aim point"), F.Undershoot <= -1.f && F.Undershoot >= -2.f);
+		TestTrue(TEXT("wobbles once or twice"), F.Crossings >= 1 && F.Crossings <= 3);
+		TestTrue(TEXT("settled by 0.6 s"), FMath::Abs(C->GetAimDeviation().Pitch) < 0.1f);
 		TestTrue(TEXT("muzzle tilts to the strong side"), C->GetAimDeviation().Yaw >= 0.f);
+		TestTrue(TEXT("kicks back 3-5 cm"), F.BackCm >= 3.f && F.BackCm <= 5.f);
+		TestTrue(TEXT("cants 0.5-3 deg"), F.CantDeg >= 0.5f && F.CantDeg <= 3.f);
+		TestTrue(TEXT("camera flinch 0.3-0.6 deg"), F.FlinchDeg >= 0.3f && F.FlinchDeg <= 0.6f);
+		TestTrue(TEXT("camera roll flinch ~0.2 deg"), F.FlinchRollDeg >= 0.1f && F.FlinchRollDeg <= 0.4f);
 	}
-	// Stressed (full heart rate): ~12 deg, ~0.4 s.
+	// Stressed (full heart rate): ~14 deg, ~0.3 s.
 	{
 		ULFPistolProfile* P;
 		ULFWeaponDynamicsComponent* C = LFPistolTests::Make(P);
@@ -88,8 +116,8 @@ bool FLFPistolFlipTest::RunTest(const FString&)
 		C->SetExertionForTest(1.f);
 		const LFPistolTests::FFlip F = LFPistolTests::MeasureFlip(C, 1.2f);
 		AddInfo(FString::Printf(TEXT("stressed: peak %.2f deg at %.0f ms, return %.0f ms"), F.Peak, F.PeakMs, F.ReturnMs));
-		TestTrue(TEXT("stressed peak ~12 deg"), FMath::Abs(F.Peak - 12.f) < 0.6f);
-		TestTrue(TEXT("stressed return ~0.4 s"), F.ReturnMs > 0.f && FMath::Abs(F.ReturnMs - 400.f) <= 40.f);
+		TestTrue(TEXT("stressed peak ~14 deg"), FMath::Abs(F.Peak - 14.f) < 0.7f);
+		TestTrue(TEXT("stressed return ~0.3 s"), F.ReturnMs > 0.f && FMath::Abs(F.ReturnMs - 300.f) <= 30.f);
 	}
 	// One-handed: ~20 deg, ~1.7 s.
 	{
@@ -221,6 +249,31 @@ bool FLFPistolSettleTest::RunTest(const FString&)
 	for (int32 Ms = 0; Ms < 2000; ++Ms) { C->AdvanceSimulation(0.001f); }
 	AddInfo(FString::Printf(TEXT("unsettled %.3f after 2 s of steady aim"), C->GetUnsettled()));
 	TestTrue(TEXT("settled within ~2 s"), C->GetUnsettled() < 0.06f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLFPistolRecoilKnobsTest, "LiveFeed.Weapon.Pistol.BodycamRecoilKnobs",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FLFPistolRecoilKnobsTest::RunTest(const FString&)
+{
+	// DA_Bodycam's "12 Handgun Recoil" values reach the gun: a bigger FlipPeakDeg gives a bigger flip, at FlipPeakMs.
+	ULFBodycamSettings* S = NewObject<ULFBodycamSettings>();
+	S->FlipPeakDeg = 12.f;
+	S->FlipPeakMs = 45.f;
+	S->FlipStressedDeg = 18.f;
+	ULFPistolProfile* P = NewObject<ULFPistolProfile>();
+	const float OneHandedBefore = P->MuzzleRiseDeg * P->OneHandedRiseMultiplier;
+	S->ApplyHandgunRecoil(*P);
+	LFPistolTests::Clean(P);
+	ULFWeaponDynamicsComponent* C = NewObject<ULFWeaponDynamicsComponent>();
+	C->SetProfile(P);
+	C->SetSeed(5);
+	const LFPistolTests::FFlip F = LFPistolTests::MeasureFlip(C, 0.6f);
+	AddInfo(FString::Printf(TEXT("knobs: peak %.2f deg at %.0f ms"), F.Peak, F.PeakMs));
+	TestTrue(TEXT("peak follows FlipPeakDeg"), FMath::Abs(F.Peak - 12.f) < 0.4f);
+	TestTrue(TEXT("peak time follows FlipPeakMs"), FMath::Abs(F.PeakMs - 45.f) <= 5.f);
+	TestTrue(TEXT("stressed flip follows FlipStressedDeg"), FMath::IsNearlyEqual(P->MuzzleRiseDeg * P->StressedRiseMultiplier, 18.f, 0.01f));
+	TestTrue(TEXT("one-handed flip unchanged"), FMath::IsNearlyEqual(P->MuzzleRiseDeg * P->OneHandedRiseMultiplier, OneHandedBefore, 0.01f));
 	return true;
 }
 

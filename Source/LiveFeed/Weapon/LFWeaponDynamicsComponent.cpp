@@ -48,7 +48,8 @@ void ULFWeaponDynamicsComponent::SetSeed(int32 InSeed)
 	Remainder = 0.0;
 	NextShotTime = 0.0;
 	Shots.Reset();
-	Back = BackVel = Rise = RiseVel = Side = SideVel = 0.0;
+	Back = BackVel = Rise = RiseVel = Side = SideVel = Roll = RollVel = 0.0;
+	bReturnPhase = true;
 	SwayPitchMrad = SwayYawMrad = 0.0;
 	HeartPhase = Random.FRand();
 	TimeSinceBeat = 10.0;
@@ -223,12 +224,35 @@ void ULFWeaponDynamicsComponent::Calibrate()
 
 double ULFWeaponDynamicsComponent::LastPulseEnd() const
 {
+	// The pushes that drive the gun up. A forward tap (the slide returning to battery) can land after the peak.
 	double End = 0.0;
 	for (const FLFRecoilPulse& Pulse : GetProfile().Pulses)
 	{
-		End = FMath::Max(End, double(Pulse.StartMs + FMath::Max(Pulse.DurationMs, 0.2f)) * 0.001);
+		if (Pulse.ImpulseFraction > 0.f)
+		{
+			End = FMath::Max(End, double(Pulse.StartMs + FMath::Max(Pulse.DurationMs, 0.2f)) * 0.001);
+		}
 	}
 	return End;
+}
+
+double ULFWeaponDynamicsComponent::ReturnTau(double Z)
+{
+	static double CachedZ = -1.0, CachedTau = 3.89;
+	if (FMath::Abs(Z - CachedZ) > 1e-6)
+	{
+		double X = 1.0, V = 0.0, T = 0.0;
+		constexpr double H = 0.0005;
+		while (X > 0.1 && T < 50.0)
+		{
+			V += (-2.0 * Z * V - X) * H;
+			X += V * H;
+			T += H;
+		}
+		CachedZ = Z;
+		CachedTau = T;
+	}
+	return CachedTau;
 }
 
 double ULFWeaponDynamicsComponent::SimulatePassivePeak(double W, double Z, double& OutPeakTime) const
@@ -253,7 +277,7 @@ double ULFWeaponDynamicsComponent::SimulatePassivePeak(double W, double Z, doubl
 
 double ULFWeaponDynamicsComponent::ReturnOmega() const
 {
-	// Critically damped from rest at the peak: within 10% of the peak after w*t = 3.89.
+	// From rest at the peak, back within 10% of it after w*t = ReturnTau(damping) (3.89 when critically damped).
 	const ULFWeaponProfile& P = GetProfile();
 	double Ms = P.ReturnMs;
 	if (P.StressedReturnMs > 0.f)
@@ -265,7 +289,7 @@ double ULFWeaponDynamicsComponent::ReturnOmega() const
 		Ms = FMath::Max(Ms, double(P.OneHandedReturnMs));
 	}
 	Ms *= FMath::Lerp(1.0, double(P.MovingRecoveryMultiplier), double(MoveBlend));
-	return 3.89 / (FMath::Max(Ms, 10.0) * 0.001);
+	return ReturnTau(FMath::Clamp(double(P.ReturnDampingRatio), 0.2, 1.5)) / (FMath::Max(Ms, 10.0) * 0.001);
 }
 
 void ULFWeaponDynamicsComponent::DesignBand(int32 Index, float FrequencyHz)
@@ -338,6 +362,9 @@ bool ULFWeaponDynamicsComponent::TryFire()
 	Shot.PitchScale = (1.f + Random.FRandRange(-P.RiseSpread, P.RiseSpread)) * FMath::Lerp(1.f, P.MovingRiseMultiplier, MoveBlend)
 		* HoldScale * MassScale;
 	Shot.YawDeg = (P.YawBiasDeg + Random.FRandRange(-P.YawSpreadDeg, P.YawSpreadDeg)) * HoldScale * MassScale;
+	Shot.RollDeg = (P.RollBiasDeg + Random.FRandRange(-P.RollSpreadDeg, P.RollSpreadDeg)) * HoldScale * MassScale;
+	Shot.ShakePhase = Random.FRandRange(0.f, 2.f * PI);
+	bReturnPhase = false;
 
 	OnShot.Broadcast(Info);
 	return true;
@@ -393,12 +420,18 @@ void ULFWeaponDynamicsComponent::StepOnce()
 	if (bTwoStage)
 	{
 		for (const FShot& S : Shots) { bPushing |= SimTime - S.StartTime <= PushEnd; }
-		const bool bRising = bPushing || RiseVel > 0.0;
+		// Until the peak the wrist and elbow give passively; after it the shooter's return spring takes over and
+		// stays on (an underdamped return swings back up through the aim point without re-entering the passive stage).
+		if (!bPushing && !bReturnPhase && RiseVel <= 0.0)
+		{
+			bReturnPhase = true;
+		}
+		const bool bRising = bPushing || !bReturnPhase;
 		W = bRising ? OmegaPassive : ReturnOmega();
-		Z = bRising ? ZetaPassive : 1.0;
+		Z = bRising ? ZetaPassive : FMath::Clamp(double(P.ReturnDampingRatio), 0.2, 1.5);
 		Keep = 1.0;
 	}
-	double FBack = 0.0, FRise = 0.0, FSide = 0.0;
+	double FBack = 0.0, FRise = 0.0, FSide = 0.0, FRoll = 0.0;
 	for (int32 i = Shots.Num() - 1; i >= 0; --i)
 	{
 		const double Age = SimTime - Shots[i].StartTime;
@@ -411,6 +444,13 @@ void ULFWeaponDynamicsComponent::StepOnce()
 		FBack += F;
 		FRise += F * Shots[i].PitchScale;
 		FSide += F * (Shots[i].YawDeg / FMath::Max(P.MuzzleRiseDeg, 0.01f));
+		FRoll += F * (Shots[i].RollDeg / FMath::Max(P.MuzzleRiseDeg, 0.01f));
+	}
+	if (bTwoStage && bReturnPhase && !bPushing)
+	{
+		// After the peak the shooter's return spring sets the angle. The slide's forward tap (a negative pulse) still
+		// nudges the gun forward, but it no longer speeds the muzzle down: in this soft spring it would halve the return.
+		FRise = FSide = FRoll = 0.0;
 	}
 	auto Integrate = [W, Z](double& X, double& V, double F)
 	{
@@ -421,6 +461,7 @@ void ULFWeaponDynamicsComponent::StepOnce()
 	Integrate(Back, BackVel, FBack);
 	Integrate(Rise, RiseVel, FRise);
 	Integrate(Side, SideVel, FSide);
+	Integrate(Roll, RollVel, FRoll);
 
 	// ---- Hold sway ----
 	// Settling: a steady aimed hold calms the sway over SettleSeconds; moving or lowering the gun unsettles it.
@@ -479,13 +520,42 @@ FRotator ULFWeaponDynamicsComponent::GetAimDeviation() const
 
 FTransform ULFWeaponDynamicsComponent::GetWeaponOffset() const
 {
-	return FTransform(GetAimDeviation(), FVector(-Back * LinearGain, 0.0, 0.0));
+	FRotator R = GetAimDeviation();
+	R.Roll = GetCantDeg();
+	return FTransform(R, FVector(-Back * LinearGain, 0.0, 0.0));
+}
+
+float ULFWeaponDynamicsComponent::GetCantDeg() const
+{
+	return float(Roll * PitchGain);
 }
 
 FRotator ULFWeaponDynamicsComponent::GetCameraKick() const
 {
-	const float F = GetProfile().CameraKickFraction;
-	return FRotator(Rise * PitchGain * F, Side * PitchGain * F, 0.0);
+	const ULFWeaponProfile& P = GetProfile();
+	if (P.CameraFlinchDeg <= 0.f)
+	{
+		const float F = P.CameraKickFraction;
+		return FRotator(Rise * PitchGain * F, Side * PitchGain * F, 0.0);
+	}
+	// The body flinches with the gun (scaled so the calm peak flip gives CameraFlinchDeg), rolls a little with its cant,
+	// and the chest takes a quick ~30 Hz shake that is gone in about two frames.
+	const double Flip = Rise * PitchGain / FMath::Max(P.MuzzleRiseDeg, 0.01f);
+	FRotator K(Flip * P.CameraFlinchDeg, Side * PitchGain / FMath::Max(P.MuzzleRiseDeg, 0.01f) * P.CameraFlinchDeg,
+		FMath::Sign(Roll) * FMath::Min(FMath::Abs(Flip), 2.0) * P.CameraFlinchRollDeg);
+	for (const FShot& S : Shots)
+	{
+		const double Age = SimTime - S.StartTime;
+		if (Age >= 0.0 && Age < 0.15)
+		{
+			const double A = P.CameraShakeDeg * FMath::Exp(-Age / 0.025);
+			const double Ph = 2.0 * UE_DOUBLE_PI * 30.0 * Age + S.ShakePhase;
+			K.Pitch += A * FMath::Sin(Ph);
+			K.Yaw += 0.6 * A * FMath::Cos(Ph * 1.3);
+			K.Roll += 0.5 * A * FMath::Sin(Ph * 0.8 + 1.0);
+		}
+	}
+	return K;
 }
 
 float ULFWeaponDynamicsComponent::GetCameraKickBackCm() const

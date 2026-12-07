@@ -16,6 +16,8 @@ class USkeletalMeshComponent;
 class USkinnedMeshComponent;
 class UPoseableMeshComponent;
 class USpotLightComponent;
+class UPointLightComponent;
+class UStaticMeshComponent;
 class UInputAction;
 class UInputMappingContext;
 struct FInputActionValue;
@@ -47,6 +49,7 @@ public:
 	ALFBodycamCharacter(const FObjectInitializer& Initializer);
 
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 	virtual void PawnClientRestart() override;
@@ -130,6 +133,17 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Weapon")
 	TObjectPtr<USpotLightComponent> FlashlightSpill;
 
+	/** Optional laser module (K): the dot where the beam lands, and its faint glow on the surface. They live on a small
+	 *  local actor of their own (made in BeginPlay): a dot component on the character itself was never drawn. */
+	UPROPERTY(Transient)
+	TObjectPtr<AActor> LaserDotActor;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> LaserDot;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UPointLightComponent> LaserGlow;
+
 	UPROPERTY(ReplicatedUsing=OnRep_FlashlightOn, BlueprintReadOnly, Category="Weapon")
 	bool bFlashlightOn = true;
 
@@ -161,7 +175,7 @@ protected:
 	void ServerFire(FVector_NetQuantize Origin, FVector_NetQuantizeNormal Direction);
 
 	UFUNCTION(NetMulticast, Unreliable)
-	void MulticastFireFX(FVector_NetQuantize Impact, bool bHit);
+	void MulticastFireFX(FVector_NetQuantize Impact, FVector_NetQuantizeNormal ImpactNormal, bool bHit, uint8 Surface);
 
 	UPROPERTY(ReplicatedUsing=OnRep_GunState, BlueprintReadOnly, Category="Weapon")
 	ELFGunState GunState = ELFGunState::Ready;
@@ -210,6 +224,9 @@ private:
 	void Input_RangeLights();
 	void Input_RangeReset();
 	void Input_RangeReadout();
+	void Input_Laser();
+	void UpdateLaser();
+	void SpawnLaserDot();
 	void EmitGunSmoke();
 	void TickGunSmokeWisp(float DeltaSeconds);
 	void BuildInput();
@@ -253,9 +270,11 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UInputAction> RangeLightsAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> RangeResetAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> RangeReadoutAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> LaserAction;
 
 	// Range readout and gun-smoke wisp bookkeeping (local).
 	bool bRangeReadout = false;
+	bool bLaserOn = false;   // local only: other players don't see this player's laser yet
 	int32 ShotCount = 0;
 	double LastShotTime = -1.0;
 	float LastSplit = 0.f;

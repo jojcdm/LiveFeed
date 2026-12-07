@@ -57,6 +57,7 @@ ALFRangeTarget::ALFRangeTarget()
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> CylinderMesh(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
 	PaperMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/LiveFeed/Range/M_RangeTarget.M_RangeTarget")));
 	HoleMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/LiveFeed/Range/M_BulletHole.M_BulletHole")));
+	HoleRingMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/LiveFeed/Range/M_BulletHoleRing.M_BulletHoleRing")));
 	WoodMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/LiveFeed/Range/MI_Range_Wood.MI_Range_Wood")));
 	CardboardMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/LiveFeed/Range/MI_Range_Cardboard.MI_Range_Cardboard")));
 
@@ -93,6 +94,12 @@ ALFRangeTarget::ALFRangeTarget()
 	HoleMarks->SetStaticMesh(CylinderMesh.Object);
 	HoleMarks->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	HoleMarks->SetCastShadow(false);
+
+	HoleRings = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("HoleRings"));
+	HoleRings->SetupAttachment(Root);
+	HoleRings->SetStaticMesh(CylinderMesh.Object);
+	HoleRings->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	HoleRings->SetCastShadow(false);
 }
 
 void ALFRangeTarget::OnConstruction(const FTransform& Transform)
@@ -122,6 +129,7 @@ void ALFRangeTarget::ApplyMaterials()
 	Apply(PostR, WoodMaterial);
 	Apply(Base, WoodMaterial);
 	Apply(HoleMarks, HoleMaterial);
+	Apply(HoleRings, HoleRingMaterial);
 }
 
 void ALFRangeTarget::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -192,6 +200,10 @@ void ALFRangeTarget::RebuildMarks()
 		return;
 	}
 	HoleMarks->ClearInstances();
+	if (HoleRings)
+	{
+		HoleRings->ClearInstances();
+	}
 	// Engine cylinder: 100 cm across, 100 cm tall along Z. Lay it along X through the paper so the hole shows on
 	// both faces, just proud of the paper (and dark on the backer behind it).
 	const float D = HoleDiameterCm / 100.f;
@@ -204,6 +216,17 @@ void ALFRangeTarget::RebuildMarks()
 		Xf.Add(FTransform(AlongX, FVector(0.f, P.X, P.Y + PaperCentreHeightCm), FVector(D, D, Depth)));
 	}
 	HoleMarks->AddInstances(Xf, false, false);
+	if (HoleRings)
+	{
+		// The ring sits a little less proud of the paper than the hole, so the dark hole shows in its middle.
+		const float R = HoleRingDiameterCm / 100.f;
+		const float RingDepth = (LFRange::PaperThicknessCm + 0.04f) / 100.f;
+		for (FTransform& T : Xf)
+		{
+			T.SetScale3D(FVector(R, R, RingDepth));
+		}
+		HoleRings->AddInstances(Xf, false, false);
+	}
 }
 
 float ALFRangeTarget::ExtremeSpread(const TArray<FVector2D>& Points)

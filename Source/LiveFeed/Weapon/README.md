@@ -77,7 +77,9 @@ The Gemini dossier is in `%USERPROFILE%\ai-handoff\2026-12-06_gun-mechanics\resu
 
 Key as above, plus **Spec** = taken from the coordinator's handgun spec (`Docs/Handgun_Spec.md`), which was built from the handgun data Jack supplied.
 
-The flip uses a two-stage model instead of the rifle's single spring. The force pulses drive a passive spring until the peak, and its frequency is solved so the peak lands at `PeakMs`. After the peak, a critically damped return (the shooter pulling the gun back down) reaches 10% of the peak at `ReturnMs`.
+The flip uses a two-stage model instead of the rifle's single spring. The force pulses drive a passive spring until the peak, and its frequency is solved so the peak lands at `PeakMs`. After the peak, an underdamped return (`ReturnDampingRatio` 0.5: the shooter pulling the gun back down) reaches 10% of the peak at `ReturnMs`, dips 1–2° below the aim point and wobbles once or twice. Once the return has started it stays on, so the swing back up does not re-enter the passive stage. The slide's forward tap (the −6% pulse) only nudges the gun forward after the peak.
+
+Retuned 2026-12-07 from player feedback ("stiff"): a real 9 mm flip is faster and underdamped, and the old 6° was a crush-grip expert. DA_Bodycam section 12 can override all the values below marked *(DA)*.
 
 | Value | Used | Status | Note / test result |
 |---|---|---|---|
@@ -87,14 +89,15 @@ The flip uses a two-stage model instead of the rifle's single spring. The force 
 | Pistol mass | 0.945 kg loaded, −11.5 g per round | Spec | Flip scales with the current mass |
 | Capacity | 17+1, 2 spare magazines | Spec / E | Spare count is my choice |
 | Slide | 30 mm, 46 ms cycle | Spec | Under 50 ms. Test `SlideGatesFire`: no shot before battery |
-| Force pulses | 0 ms 40%, 16 ms 66%, 44 ms −6% | E | Shapes the 60–80 ms peak; no measured pulse timing |
-| Flip peak | 6.00° at 69 ms | Spec | Test `FlipPeakAndReturn` |
-| Return to 10% | 122 ms calm, 396 ms stressed, 1.6 s one-handed | Spec | Same test |
-| Stressed / one-handed rise | 12.0° / 20.0° | Spec | Stress follows heart rate |
-| Shot-to-shot spread | ±25% | Spec | |
-| Strong-side tilt / side spread | 0.74 yaw bias (about 7° tilt), 0.6° | Spec / E | The sign (to the right) is an estimate |
-| Rearward travel | 1.5 cm | E | |
-| Camera kick | 2.5% of rise, no linear shove | Spec ("about 0") | |
+| Force pulses | 0 ms 40%, 16 ms 66%, 44 ms −6% | E | No measured pulse timing |
+| Flip peak *(DA)* | 9.00° at 39 ms (was 6° at 69 ms) | E | Test `FlipPeakAndReturn` |
+| Return to 10% *(DA)* | 81 ms calm, 300 ms stressed, 1.7 s one-handed (were 122 / 396 / 1600 ms) | E | Same test. Calm dips to −1.44° and crosses the aim point twice |
+| Stressed / one-handed rise *(DA)* | 14.0° / 20.0° (was 12 / 20) | E | Stress follows heart rate |
+| Shot-to-shot spread | ±20% | E | |
+| Strong-side yaw / spread *(DA)* | 0.8° ± 0.6° | Spec / E | The sign (to the right) is an estimate |
+| Cant (roll) *(DA)* | 1° ± 1.5° | E | Test: 1.0° with no randomness |
+| Rearward travel *(DA)* | 4 cm (was 1.5) | E | Test: 4.0 cm |
+| Camera flinch *(DA)* | 0.45° pitch, 0.2° roll with the flip, plus a 0.15° 30 Hz shake over ~0.1 s (was 2.5% of the rise) | E | Test: 0.45° / 0.20° |
 | Sway bands | 2.6 / 8.8 Hz pitch, 4.1 / 9.4 Hz yaw | Spec | Magnitudes (0.3–0.75 mrad) are estimates |
 | Postural / breathing | 2.0 / 1.4 mrad | Spec ×1.5–2 rifle | |
 | Settling after raising | ×1.8, settles over 2 s | Spec / E | Test `Settling`: 0.05 left after 2 s |

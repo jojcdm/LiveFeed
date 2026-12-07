@@ -73,23 +73,31 @@ ULFPistolProfile::ULFPistolProfile()
 	TacticalReloadSeconds = 2.2f;  // estimate, trained officer
 	EmptyReloadSeconds = 2.6f;     // estimate, includes the slide release
 
-	// Flip: 6 deg two-handed calm, peak at 70 ms, back within 10% 120 ms after the peak. Stressed: 12 deg / 400 ms.
-	// One-handed: 20 deg / 1.7 s (Mantis averages, spec).
-	MuzzleRiseDeg = 6.f;
-	PeakMs = 70.f;
+	// Flip (retuned 2026-12-07 after player feedback that the recoil felt stiff): an average officer, two-handed and
+	// calm, flips ~9 deg (the old 6 deg was a trained shooter with a crush grip), peaking ~40 ms after the shot (real
+	// handgun flip is fast and violent; the old peak was 70 ms). The return is underdamped: the muzzle swings ~1.5 deg
+	// below the aim point and wobbles before settling (~0.25 s in all). Stressed: ~14 deg. One-handed: ~20 deg, 1.7 s.
+	MuzzleRiseDeg = 9.f;
+	PeakMs = 40.f;
 	PassiveDampingRatio = 0.55f;
-	ReturnMs = 120.f;
-	StressedRiseMultiplier = 2.f;
-	StressedReturnMs = 400.f;
-	OneHandedRiseMultiplier = 20.f / 6.f;
+	ReturnMs = 80.f;               // peak to first back within 10% of it
+	ReturnDampingRatio = 0.5f;
+	StressedRiseMultiplier = 14.f / 9.f;
+	StressedReturnMs = 300.f;
+	OneHandedRiseMultiplier = 20.f / 9.f;
 	OneHandedReturnMs = 1700.f;
 	OneHandedSwayMultiplier = 2.f;
-	RearwardCm = 1.5f;             // estimate
+	RearwardCm = 4.f;              // hands and gun come back toward the chest 3-5 cm, elbows giving
 	RecoveryMs = 190.f;            // unused in two-stage mode
-	RiseSpread = 0.25f;
-	YawBiasDeg = 0.74f;            // 6 deg x tan(7 deg): the measured ~7 deg recoil angle, to the strong (right) side
-	YawSpreadDeg = 0.6f;
-	CameraKickFraction = 0.025f;   // ~0.15 deg flinch: the real clips show no chest-cam jolt from pistol fire
+	RiseSpread = 0.2f;
+	YawBiasDeg = 0.8f;             // the measured ~7 deg recoil angle, to the strong (right) side
+	YawSpreadDeg = 0.6f;           // so 0.2-1.4 deg of yaw per shot
+	RollBiasDeg = 1.f;             // cant 1-3 deg either way of a slight bias
+	RollSpreadDeg = 1.5f;
+	CameraKickFraction = 0.f;
+	CameraFlinchDeg = 0.45f;       // the chest barely moves in real footage, but it does move
+	CameraFlinchRollDeg = 0.2f;
+	CameraShakeDeg = 0.15f;
 	CameraLinearFraction = 0.f;
 
 	// Sway (mrad RMS). No stock: postural and breathing ~1.75x the rifle's, side to side a bit larger than vertical.

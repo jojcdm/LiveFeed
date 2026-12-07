@@ -1,4 +1,5 @@
-# LIVE FEED - materials for the indoor shooting range, the paper target, bullet holes and gun smoke, plus DA_GunSmoke.
+# LIVE FEED - materials for the indoor shooting range, the paper target, bullet holes, gun smoke, the duty uniform,
+# the laser-module dot and a test mask, plus DA_GunSmoke.
 # Safe to re-run.
 # Run: UnrealEditor-Cmd.exe LiveFeed.uproject -run=pythonscript -script=Scripts/create_range_assets.py
 import unreal
@@ -227,10 +228,18 @@ def build_target():
 
 
 def build_hole():
+    # The hole itself: the dark gap through the paper (the cardboard backer far behind it is in shadow).
     path = f"{RANGE}/M_BulletHole"
     mat = new_material(RANGE, "M_BulletHole")
     mat.set_editor_property("used_with_instanced_static_meshes", True)
-    MEL.connect_material_property(vector(mat, "Color", (0.16, 0.12, 0.08), -300, 0), "", unreal.MaterialProperty.MP_BASE_COLOR)  # the cardboard backer seen through the hole
+    MEL.connect_material_property(vector(mat, "Color", (0.05, 0.04, 0.03), -300, 0), "", unreal.MaterialProperty.MP_BASE_COLOR)
+    MEL.connect_material_property(scalar(mat, "Roughness", 1.0, -300, 120), "", unreal.MaterialProperty.MP_ROUGHNESS)
+    finish(mat, path)
+    # The torn ring of paper fibre around it: shows as a pale halo on the dark silhouette (as real holes do).
+    path = f"{RANGE}/M_BulletHoleRing"
+    mat = new_material(RANGE, "M_BulletHoleRing")
+    mat.set_editor_property("used_with_instanced_static_meshes", True)
+    MEL.connect_material_property(vector(mat, "Color", (0.78, 0.75, 0.68), -300, 0), "", unreal.MaterialProperty.MP_BASE_COLOR)
     MEL.connect_material_property(scalar(mat, "Roughness", 1.0, -300, 120), "", unreal.MaterialProperty.MP_ROUGHNESS)
     finish(mat, path)
 
@@ -306,14 +315,38 @@ def build_smoke():
     finish(mat, path)
 
 
+UNIFORM_HLSL = r"""
+// Bare hands below the cuffs. Reference pose of the mannequin: the wrists sit at |X| ~ 47.8 cm (X = across the body).
+float skin = smoothstep(CuffX - 0.6, CuffX + 0.6, abs(P.x));
+return skin;
+"""
+
+
 def build_uniform():
-    # Duty uniform for the officer's body (arms in shot): dark navy fabric, used on skeletal meshes.
+    # Duty uniform for the officer's body (arms in shot): dark navy fabric (albedo ~0.1, so it still shows shading
+    # under the range lights instead of reading pure black), with bare hands below the cuffs. Skeletal meshes only.
     folder("/Game/LiveFeed/Bodycam")
     path = "/Game/LiveFeed/Bodycam/M_Uniform"
     mat = new_material("/Game/LiveFeed/Bodycam", "M_Uniform")
     mat.set_editor_property("used_with_skeletal_mesh", True)
-    MEL.connect_material_property(vector(mat, "Color", (0.025, 0.03, 0.045), -300, 0, "Uniform"), "", unreal.MaterialProperty.MP_BASE_COLOR)
-    MEL.connect_material_property(scalar(mat, "Roughness", 0.85, -300, 120, "Uniform"), "", unreal.MaterialProperty.MP_ROUGHNESS)
+    mask = custom(mat, UNIFORM_HLSL, ["P", "CuffX"], unreal.CustomMaterialOutputType.CMOT_FLOAT1, -500, 300, "HandMask")
+    pre = MEL.create_material_expression(mat, unreal.MaterialExpressionPreSkinnedPosition, -800, 300)
+    MEL.connect_material_expressions(pre, "", mask, "P")
+    MEL.connect_material_expressions(scalar(mat, "CuffX", 46.5, -800, 400, "Uniform"), "", mask, "CuffX")
+    # Pre-skinned position exists only in the vertex shader: compute the mask there and interpolate it.
+    vi = MEL.create_material_expression(mat, unreal.MaterialExpressionVertexInterpolator, -350, 300)
+    MEL.connect_material_expressions(mask, "", vi, "")
+    mask = vi
+    col = MEL.create_material_expression(mat, unreal.MaterialExpressionLinearInterpolate, -200, 0)
+    MEL.connect_material_expressions(vector(mat, "Color", (0.07, 0.085, 0.13), -500, -100, "Uniform"), "", col, "A")
+    MEL.connect_material_expressions(vector(mat, "SkinColor", (0.42, 0.27, 0.19), -500, 50, "Uniform"), "", col, "B")
+    MEL.connect_material_expressions(mask, "", col, "Alpha")
+    MEL.connect_material_property(col, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    rough = MEL.create_material_expression(mat, unreal.MaterialExpressionLinearInterpolate, -200, 200)
+    MEL.connect_material_expressions(scalar(mat, "Roughness", 0.92, -500, 180, "Uniform"), "", rough, "A")
+    MEL.connect_material_expressions(scalar(mat, "SkinRoughness", 0.6, -500, 240, "Uniform"), "", rough, "B")
+    MEL.connect_material_expressions(mask, "", rough, "Alpha")
+    MEL.connect_material_property(rough, "", unreal.MaterialProperty.MP_ROUGHNESS)
     finish(mat, path)
     mi_path = "/Game/LiveFeed/Bodycam/MI_Uniform_Navy"
     if EAL.does_asset_exist(mi_path):
@@ -322,6 +355,18 @@ def build_uniform():
         mi = tools.create_asset("MI_Uniform_Navy", "/Game/LiveFeed/Bodycam", unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
     MEL.set_material_instance_parent(mi, mat)
     EAL.save_loaded_asset(mi)
+
+
+def build_laser_dot():
+    # Green duty-pistol laser module dot (520 nm): unlit and bright enough to bloom.
+    path = f"{WEAPON}/M_LaserDot"
+    mat = new_material(WEAPON, "M_LaserDot")
+    mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    mul = MEL.create_material_expression(mat, unreal.MaterialExpressionMultiply, -300, 0)
+    MEL.connect_material_expressions(vector(mat, "Color", (0.12, 1.0, 0.18), -600, 0, "Laser"), "", mul, "A")
+    MEL.connect_material_expressions(scalar(mat, "Intensity", 60.0, -600, 120, "Laser"), "", mul, "B")
+    MEL.connect_material_property(mul, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    finish(mat, path)
 
 
 def build_smoke_settings():
@@ -344,4 +389,5 @@ build_hole()
 build_smoke()
 build_smoke_settings()
 build_uniform()
+build_laser_dot()
 unreal.log("RANGEASSETS: done")

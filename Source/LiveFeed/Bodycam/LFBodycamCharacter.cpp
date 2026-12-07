@@ -32,6 +32,7 @@
 #include "EngineUtils.h"
 #include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
+#include "Components/PointLightComponent.h"
 
 ALFBodycamCharacter::ALFBodycamCharacter(const FObjectInitializer& Initializer)
 	: Super(Initializer.SetDefaultSubobjectClass<ULFBodyMeshComponent>(ACharacter::MeshComponentName))
@@ -104,6 +105,7 @@ ALFBodycamCharacter::ALFBodycamCharacter(const FObjectInitializer& Initializer)
 	MuzzleFlash = CreateDefaultSubobject<ULFMuzzleFlashComponent>(TEXT("MuzzleFlash"));
 	MuzzleFlash->SetupAttachment(WeaponMount);
 
+
 	SettingsAsset = TSoftObjectPtr<ULFBodycamSettings>(FSoftObjectPath(TEXT("/Game/LiveFeed/Bodycam/DA_Bodycam.DA_Bodycam")));
 }
 
@@ -172,18 +174,22 @@ void ALFBodycamCharacter::BeginPlay()
 	ApplyFlashlightSettings();
 	AttachMuzzleFlash();
 
-	if (ULFWeaponProfile* Profile = (bHandgun ? PistolProfile : WeaponProfile).LoadSynchronous())
+	ULFWeaponProfile* Profile = (bHandgun ? PistolProfile : WeaponProfile).LoadSynchronous();
+	if (!Profile)
 	{
-		WeaponDynamics->SetProfile(Profile);
+		Profile = bHandgun ? NewObject<ULFPistolProfile>(this, TEXT("DefaultPistolProfile")) : NewObject<ULFWeaponProfile>(this, TEXT("DefaultWeaponProfile"));
 	}
 	else if (bHandgun)
 	{
-		WeaponDynamics->SetProfile(NewObject<ULFPistolProfile>(this, TEXT("DefaultPistolProfile")));
+		Profile = DuplicateObject(Profile, this);   // DA_Bodycam's recoil values go on a copy, never on the asset
 	}
-	else
+	if (bHandgun)
 	{
-		WeaponDynamics->SetProfile(NewObject<ULFWeaponProfile>(this, TEXT("DefaultWeaponProfile")));
+		S->ApplyHandgunRecoil(*Profile);
 	}
+	WeaponDynamics->SetProfile(Profile);
+	bLaserOn = S->bLaserStartsOn;
+	SpawnLaserDot();
 	WeaponDynamics->SetSeed(int32(FPlatformTime::Cycles() & 0x7fffffff));
 	ServerRoundsLoaded = WeaponDynamics->GetRoundsLoaded();
 	ServerMagRounds = WeaponDynamics->GetRoundsInMagazine();
@@ -305,6 +311,7 @@ void ALFBodycamCharacter::Tick(float DeltaSeconds)
 		WeaponDynamics->GetCameraKick(), WeaponDynamics->GetCameraKickBackCm());
 	TickGunState(DeltaSeconds);
 	TickGunSmokeWisp(DeltaSeconds);
+	UpdateLaser();
 	if (bHandgun)
 	{
 		UpdateHandgunPose(DeltaSeconds);
@@ -628,11 +635,42 @@ void ALFBodycamCharacter::ServerFire_Implementation(FVector_NetQuantize Origin, 
 			}
 		}
 	}
-	MulticastFireFX(bHit ? FVector(Hit.ImpactPoint) : End, bHit);
+	// What the bullet hit, for the impact effect everyone sees: paper, steel (sparks) or dust off concrete, rubber, earth.
+	ELFImpactSurface Surface = ELFImpactSurface::Dust;
+	if (bHit)
+	{
+		const UPrimitiveComponent* Comp = Hit.GetComponent();
+		const UMaterialInterface* Mat = Comp ? Comp->GetMaterial(0) : nullptr;
+		const FString MatName = Mat ? Mat->GetName() : FString();
+		if (Cast<ALFRangeTarget>(Hit.GetActor()))
+		{
+			Surface = MatName.Contains(TEXT("Wood")) ? ELFImpactSurface::Wood : ELFImpactSurface::Paper;
+		}
+		else if (MatName.Contains(TEXT("Steel")))
+		{
+			Surface = ELFImpactSurface::Steel;
+		}
+		else if (MatName.Contains(TEXT("Baffle")) || MatName.Contains(TEXT("Berm")))
+		{
+			Surface = ELFImpactSurface::Rubber;
+		}
+		else if (Cast<APawn>(Hit.GetActor()))
+		{
+			Surface = ELFImpactSurface::None;
+		}
+	}
+	MulticastFireFX(bHit ? FVector(Hit.ImpactPoint) : End, bHit ? FVector(Hit.ImpactNormal) : -Dir, bHit, uint8(Surface));
 }
 
-void ALFBodycamCharacter::MulticastFireFX_Implementation(FVector_NetQuantize Impact, bool bHit)
+void ALFBodycamCharacter::MulticastFireFX_Implementation(FVector_NetQuantize Impact, FVector_NetQuantizeNormal ImpactNormal, bool bHit, uint8 Surface)
 {
+	if (bHit)
+	{
+		if (ULFGunSmokeSubsystem* Smoke = GetWorld()->GetSubsystem<ULFGunSmokeSubsystem>())
+		{
+			Smoke->EmitImpact(FVector(Impact), FVector(ImpactNormal), ELFImpactSurface(Surface));
+		}
+	}
 	if (!IsLocallyControlled())
 	{
 		// Other players see this rifle's flash (the shooter already played it when the shot broke).
@@ -649,12 +687,6 @@ void ALFBodycamCharacter::MulticastFireFX_Implementation(FVector_NetQuantize Imp
 		SpawnBrass();
 		EmitGunSmoke();
 	}
-#if ENABLE_DRAW_DEBUG
-	if (bHit)
-	{
-		DrawDebugPoint(GetWorld(), Impact, 6.f, FColor(255, 200, 120), false, 2.f);
-	}
-#endif
 }
 
 static UInputAction* MakeAction(UObject* Outer, const TCHAR* Name, EInputActionValueType Type)
@@ -688,6 +720,7 @@ void ALFBodycamCharacter::BuildInput()
 	RangeLightsAction = MakeAction(this, TEXT("IA_RangeLights"), EInputActionValueType::Boolean);
 	RangeResetAction = MakeAction(this, TEXT("IA_RangeReset"), EInputActionValueType::Boolean);
 	RangeReadoutAction = MakeAction(this, TEXT("IA_RangeReadout"), EInputActionValueType::Boolean);
+	LaserAction = MakeAction(this, TEXT("IA_Laser"), EInputActionValueType::Boolean);
 
 	auto Swizzle = [this]() { return NewObject<UInputModifierSwizzleAxis>(MappingContext); };
 	auto Negate = [this](bool bX, bool bY)
@@ -735,6 +768,7 @@ void ALFBodycamCharacter::BuildInput()
 	MappingContext->MapKey(RangeLightsAction, EKeys::L);
 	MappingContext->MapKey(RangeResetAction, EKeys::T);
 	MappingContext->MapKey(RangeReadoutAction, EKeys::F1);
+	MappingContext->MapKey(LaserAction, EKeys::K);
 }
 
 void ALFBodycamCharacter::PawnClientRestart()
@@ -799,6 +833,7 @@ void ALFBodycamCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 	EIC->BindAction(RangeLightsAction, ETriggerEvent::Started, this, &ALFBodycamCharacter::Input_RangeLights);
 	EIC->BindAction(RangeResetAction, ETriggerEvent::Started, this, &ALFBodycamCharacter::Input_RangeReset);
 	EIC->BindAction(RangeReadoutAction, ETriggerEvent::Started, this, &ALFBodycamCharacter::Input_RangeReadout);
+	EIC->BindAction(LaserAction, ETriggerEvent::Started, this, &ALFBodycamCharacter::Input_Laser);
 }
 
 void ALFBodycamCharacter::Input_Move(const FInputActionValue& Value)
@@ -949,6 +984,92 @@ void ALFBodycamCharacter::Input_RangeReset()
 }
 
 void ALFBodycamCharacter::Input_RangeReadout() { bRangeReadout = !bRangeReadout; }
+void ALFBodycamCharacter::Input_Laser() { bLaserOn = !bLaserOn; }
+
+void ALFBodycamCharacter::EndPlay(const EEndPlayReason::Type Reason)
+{
+	if (LaserDotActor)
+	{
+		LaserDotActor->Destroy();
+		LaserDotActor = nullptr;
+	}
+	Super::EndPlay(Reason);
+}
+
+void ALFBodycamCharacter::SpawnLaserDot()
+{
+	if (LaserDotActor || GetNetMode() == NM_DedicatedServer)
+	{
+		return;
+	}
+	FActorSpawnParameters P;
+	P.Owner = this;
+	P.ObjectFlags |= RF_Transient;
+	LaserDotActor = GetWorld()->SpawnActor<AActor>(AActor::StaticClass(), FTransform::Identity, P);
+	if (!LaserDotActor)
+	{
+		return;
+	}
+	LaserDotActor->SetReplicates(false);
+	LaserDot = NewObject<UStaticMeshComponent>(LaserDotActor, TEXT("LaserDot"));
+	LaserDot->SetMobility(EComponentMobility::Movable);
+	LaserDot->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere")));
+	LaserDot->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	LaserDot->SetCastShadow(false);
+	if (UMaterialInterface* DotMat = GetBodycamSettings()->LaserDotMaterial.LoadSynchronous())
+	{
+		LaserDot->SetMaterial(0, DotMat);   // now, so its shaders are ready before the first K press
+	}
+	LaserDotActor->SetRootComponent(LaserDot);
+	LaserDot->RegisterComponent();
+	LaserGlow = NewObject<UPointLightComponent>(LaserDotActor, TEXT("LaserGlow"));
+	LaserGlow->SetMobility(EComponentMobility::Movable);
+	LaserGlow->SetIntensityUnits(ELightUnits::Lumens);
+	LaserGlow->SetLightColor(FLinearColor(0.12f, 1.f, 0.18f));
+	LaserGlow->SetAttenuationRadius(25.f);
+	LaserGlow->SetCastShadows(false);
+	LaserGlow->SetupAttachment(LaserDot);
+	LaserGlow->RegisterComponent();
+	LaserDot->SetVisibility(false);
+	LaserGlow->SetVisibility(false);
+}
+
+void ALFBodycamCharacter::UpdateLaser()
+{
+	// Green laser module under the dust cover, zeroed to cross the bore at LaserZeroMetres. The dot is where the beam
+	// lands; it grows ~1 mm per metre (beam divergence). There is no visible beam: a real one only shows in smoke.
+	const ULFBodycamSettings* S = GetBodycamSettings();
+	if (!LaserDot || !LaserGlow)
+	{
+		return;
+	}
+	const bool bShow = bHandgun && bLaserOn && bGunVisible && IsLocallyControlled();
+	bool bDot = false;
+	if (bShow)
+	{
+		FVector Muzzle, Bore;
+		GetMuzzle(Muzzle, Bore);
+		const FTransform Gun = GunMesh()->GetComponentTransform();
+		// Gun mesh frame: +Y barrel, +Z up, -X right.
+		const FVector Module = Muzzle + Gun.TransformVectorNoScale(FVector(-S->LaserFromMuzzle.X, S->LaserFromMuzzle.Y, S->LaserFromMuzzle.Z));
+		const FVector Beam = ((Muzzle + Bore * S->LaserZeroMetres * 100.f) - Module).GetSafeNormal();
+		FHitResult Hit;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(LFLaser), true, this);
+		if (GetWorld()->LineTraceSingleByChannel(Hit, Module, Module + Beam * 10000.f, ECC_Visibility, Params))
+		{
+			const float Metres = Hit.Distance * 0.01f;
+			const float DotCm = FMath::Max(S->LaserDotBaseCm + S->LaserDotCmPerMetre * Metres, S->LaserBloomMrad * Metres * 0.1f);
+			// A ball centred just in front of the surface: from the gun it reads as a flat round dot.
+			LaserDot->SetWorldLocation(Hit.ImpactPoint + Hit.ImpactNormal * 0.1f);
+			LaserDot->SetWorldScale3D(FVector(DotCm / 100.f));
+			LaserGlow->SetWorldLocation(Hit.ImpactPoint + Hit.ImpactNormal * 2.f);
+			LaserGlow->SetIntensity(S->LaserGlowLumens);
+			bDot = true;
+		}
+	}
+	LaserDot->SetVisibility(bDot);
+	LaserGlow->SetVisibility(bDot);
+}
 
 void ALFBodycamCharacter::ServerResetRange_Implementation()
 {
@@ -1223,7 +1344,9 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 	const FRotator BarrelRot = Grip.GetRotation().GetAxisY().Rotation();
 	const FRotator Deviated(BarrelRot.Pitch + Dev.Pitch, BarrelRot.Yaw + Dev.Yaw, 0.f);
 	const FQuat Delta = Deviated.Quaternion() * BarrelRot.Quaternion().Inverse();
-	Grip.SetRotation((Delta * Grip.GetRotation()).GetNormalized());
+	// The shot also cants the gun a little about its bore.
+	const FQuat Cant(Deviated.Vector(), FMath::DegreesToRadians(WeaponDynamics->GetCantDeg()));
+	Grip.SetRotation((Cant * Delta * Grip.GetRotation()).GetNormalized());
 	Grip.AddToTranslation(-Deviated.Vector() * (-WeaponDynamics->GetWeaponOffset().GetLocation().X));
 
 	HandgunGrip = Grip;

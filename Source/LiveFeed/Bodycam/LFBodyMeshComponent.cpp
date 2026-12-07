@@ -202,6 +202,7 @@ namespace LFArm
 
 void ULFBodyMeshComponent::SolveArm(TArray<FTransform>& Pose, const FArm& Arm, const FTransform& HandTarget, const FVector& Outward, const ULFBodycamSettings& S) const
 {
+	// Outward: the elbow pole's sideways pull, cm (direction and size).
 	if (Arm.Upper == INDEX_NONE)
 	{
 		return;
@@ -214,7 +215,7 @@ void ULFBodyMeshComponent::SolveArm(TArray<FTransform>& Pose, const FArm& Arm, c
 	H.SetLocation(L.GetLocation() + (H0.GetLocation() - L0.GetLocation()) * K);
 	const FTransform L1 = L, H1 = H;
 	// Elbows sit down and a little out, as in a two-handed isosceles hold with a soft bend.
-	const FVector Pole = 0.5f * (U0.GetLocation() + HandTarget.GetLocation()) + FVector(0.f, 0.f, -S.ElbowPoleDownCm) + Outward * S.ElbowPoleOutCm;
+	const FVector Pole = 0.5f * (U0.GetLocation() + HandTarget.GetLocation()) + FVector(0.f, 0.f, -S.ElbowPoleDownCm) + Outward;
 	AnimationCore::SolveTwoBoneIK(U, L, H, Pole, HandTarget.GetLocation(), false, 1.0, 1.0);
 	H.SetRotation(HandTarget.GetRotation());
 	// Rigid deltas of each segment (the stretch is added afterwards, along the bone).
@@ -305,6 +306,7 @@ void ULFBodyMeshComponent::ApplyHandgunIK(TArray<FTransform>& Pose, const ALFBod
 	}
 	const FVector Across = (Pose[ArmR.Upper].GetLocation() - Pose[ArmL.Upper].GetLocation()).GetSafeNormal2D();
 	const ULFBodycamSettings& S = *Character.GetBodycamSettings();
-	SolveArm(Pose, ArmR, HandR, Across, S);
-	SolveArm(Pose, ArmL, HandL, -Across, S);
+	SolveArm(Pose, ArmR, HandR, Across * S.ElbowPoleOutCm, S);
+	// The support elbow has its own outward pull: tucked in, it hangs lower in the chest camera.
+	SolveArm(Pose, ArmL, HandL, -Across * S.SupportElbowPoleOutCm, S);
 }

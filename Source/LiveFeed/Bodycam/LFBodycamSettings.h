@@ -12,6 +12,7 @@ class USkeletalMesh;
 class UAnimInstance;
 class UAnimSequence;
 class UTexture2D;
+class ULFWeaponProfile;
 
 UENUM(BlueprintType)
 enum class ELFBodycamMountMode : uint8
@@ -487,7 +488,7 @@ public:
 
 	/** Shoulders roll forward this far when the arms push out to aim (isosceles). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="12"))
-	float AimShoulderProtractionCm = 6.f;
+	float AimShoulderProtractionCm = 10.f;
 
 	/** Upper arm and forearm length vs the mannequin. Mannequin 27.8 + 27.3 cm; ANSUR II male means are 33.6 + 26.9 cm
 	 *  (acromion-elbow, elbow-wrist), so a duty officer's arms are ~10% longer. Stretches along the bone only. */
@@ -498,12 +499,12 @@ public:
 	 *  elbows bring the forearms up from the bottom of the chest-camera frame, as in real chest-cam footage. The arms'
 	 *  reach, and so the sight distance, follows from this drop. 0 = use AimArmExtension instead. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="28"))
-	float AimElbowDrop = 20.f;
+	float AimElbowDrop = 4.f;
 
-	/** The aimed gun sits this far below the true eye line (officers under stress often hold a little low). The barrel
-	 *  still converges on the aim point. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="15"))
-	float AimGunDropCm = 8.f;
+	/** The aimed gun sits this far below the true eye line (a chin-height hold, as many officers shoot). The barrel
+	 *  still converges on the aim point. In the chest camera the gun then sits just above the target, not over it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="20"))
+	float AimGunDropCm = 12.f;
 
 	/** How far the aimed arms extend when AimElbowDrop is 0: 1 = locked straight. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0.85", ClampMax="1"))
@@ -511,10 +512,15 @@ public:
 
 	/** Elbow pole: below and outside the shoulder-hand line (cm), as in an isosceles hold. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
-	float ElbowPoleDownCm = 60.f;
+	float ElbowPoleDownCm = 30.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
 	float ElbowPoleOutCm = 14.f;
+
+	/** The support (left) elbow's outward pull, cm. More than ElbowPoleOutCm swings the support forearm wider, so it
+	 *  covers less of the chest-camera frame (24% arm coverage at 30, vs 32% at 14). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	float SupportElbowPoleOutCm = 30.f;
 
 	/** Share of the hand's roll about the forearm that the forearm twist bones take (stops candy-wrapper wrists). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="1"))
@@ -588,6 +594,98 @@ public:
 	/** Fired-case ejection, cm/s in the gun's frame: right, up, back (9 mm: roughly 3-4 m/s to the right). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
 	FVector BrassEjectVelocity = FVector(340.f, 220.f, -80.f);
+
+	// ---------- Handgun recoil. Copied onto the pistol's weapon profile when play starts (so they win over it). ----------
+	/** Use the values below instead of the pistol profile's own. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil")
+	bool bOverrideHandgunRecoil = true;
+
+	/** Muzzle flip of one shot, two-handed and calm, deg. An average officer ~8-10; a trained crush grip ~6. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="1", ClampMax="30"))
+	float FlipPeakDeg = 9.f;
+
+	/** Time from the shot to the top of the flip, ms. Real handgun flip is quick: 35-45 ms. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="25", ClampMax="150"))
+	float FlipPeakMs = 40.f;
+
+	/** Damping of the return: 1 = straight back with no bounce (stiff); 0.45-0.55 = swings ~1-2 deg below the aim point
+	 *  and wobbles once or twice before settling. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="0.2", ClampMax="1.5"))
+	float FlipDamping = 0.5f;
+
+	/** Time from the top of the flip until the muzzle is first back within 10% of it, ms (calm). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="20", ClampMax="1000"))
+	float FlipReturnMs = 80.f;
+
+	/** Flip and return time at full heart rate (stress, exertion). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="1", ClampMax="40"))
+	float FlipStressedDeg = 14.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="20", ClampMax="3000"))
+	float FlipStressedReturnMs = 300.f;
+
+	/** How far the hands and gun come back toward the chest, cm (the elbows give with it). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="0", ClampMax="10"))
+	float KickBackCm = 4.f;
+
+	/** Gun cant (roll) per shot, deg: average and +/- random. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="-10", ClampMax="10"))
+	float CantDeg = 1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="0", ClampMax="10"))
+	float CantRandomDeg = 1.5f;
+
+	/** Sideways kick per shot, deg: average (to the strong side) and +/- random. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="-5", ClampMax="5"))
+	float KickYawDeg = 0.8f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="0", ClampMax="5"))
+	float KickYawRandomDeg = 0.6f;
+
+	/** The body's flinch seen by the chest camera, deg pitch at the flip's peak and roll; and a quick 1-2 frame shake. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="0", ClampMax="5"))
+	float CameraFlinchDeg = 0.45f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="0", ClampMax="5"))
+	float CameraFlinchRollDeg = 0.2f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="0", ClampMax="5"))
+	float CameraShakeDeg = 0.15f;
+
+	/** Copies the values above onto a pistol profile. */
+	void ApplyHandgunRecoil(ULFWeaponProfile& Profile) const;
+
+	// ---------- Laser module (optional accessory under the dust cover, K toggles) ----------
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="13 Laser")
+	bool bLaserStartsOn = false;
+
+	/** Green dot: about 3 mm at the module, ~1 cm at 7 m (0.1 cm per metre of beam divergence). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="13 Laser", meta=(ClampMin="0.05", ClampMax="3"))
+	float LaserDotBaseCm = 0.3f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="13 Laser", meta=(ClampMin="0", ClampMax="1"))
+	float LaserDotCmPerMetre = 0.1f;
+
+	/** Glow the dot casts on the surface, lumens (a 5 mW green laser is ~3 lm). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="13 Laser", meta=(ClampMin="0", ClampMax="50"))
+	float LaserGlowLumens = 3.f;
+
+	/** A small camera sensor blooms a saturated green point into a blob a few pixels wide, so the drawn dot is never
+	 *  smaller than this angle (milliradians) seen from the gun: 10 mrad is about 3.5 pixels in the 124 degree chest camera.
+	 *  0 = draw only the true beam size (then the dot is under a pixel past about 3 m). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="13 Laser", meta=(ClampMin="0", ClampMax="20"))
+	float LaserBloomMrad = 10.f;
+
+	/** Module position relative to the muzzle, cm in the gun's frame (X right, Y forward along the barrel, Z up). The
+	 *  beam is zeroed to cross the bore at LaserZeroMetres. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="13 Laser")
+	FVector LaserFromMuzzle = FVector(0.f, -4.f, -3.f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="13 Laser", meta=(ClampMin="3", ClampMax="50"))
+	float LaserZeroMetres = 10.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="13 Laser")
+	TSoftObjectPtr<UMaterialInterface> LaserDotMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/LiveFeed/Weapon/M_LaserDot.M_LaserDot")));
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="10 Assets")
 	TSoftObjectPtr<UTexture2D> BloomKernel;

@@ -35,6 +35,11 @@ public:
 	UPROPERTY(EditAnywhere, Category="Range", meta=(ClampMin="0.2", ClampMax="3"))
 	float HoleDiameterCm = 0.9f;
 
+	/** The torn ring of grey paper fibre around each hole (pale on the dark silhouette). It makes a hole readable from
+	 *  the firing line at 7-15 m, as on real targets. Visual only: scoring uses the hole's centre. */
+	UPROPERTY(EditAnywhere, Category="Range", meta=(ClampMin="0.2", ClampMax="5"))
+	float HoleRingDiameterCm = 1.6f;
+
 	UPROPERTY(EditAnywhere, Category="Range", meta=(ClampMin="10", ClampMax="2000"))
 	int32 MaxHoles = 500;
 
@@ -43,6 +48,9 @@ public:
 
 	UPROPERTY(EditAnywhere, Category="Range|Look")
 	TSoftObjectPtr<class UMaterialInterface> HoleMaterial;
+
+	UPROPERTY(EditAnywhere, Category="Range|Look")
+	TSoftObjectPtr<class UMaterialInterface> HoleRingMaterial;
 
 	UPROPERTY(EditAnywhere, Category="Range|Look")
 	TSoftObjectPtr<class UMaterialInterface> WoodMaterial;
@@ -104,6 +112,9 @@ private:
 
 	UPROPERTY(VisibleAnywhere, Category="Range")
 	TObjectPtr<UInstancedStaticMeshComponent> HoleMarks;
+
+	UPROPERTY(VisibleAnywhere, Category="Range")
+	TObjectPtr<UInstancedStaticMeshComponent> HoleRings;
 
 	UPROPERTY(ReplicatedUsing=OnRep_Holes)
 	TArray<FVector2D> Holes;
