@@ -3,6 +3,9 @@
 #include "Bodycam/LFBodyMeshComponent.h"
 #include "Bodycam/LFBodycamRigComponent.h"
 #include "Bodycam/LFBodycamSettings.h"
+#include "Weapon/LFMuzzleFlashComponent.h"
+#include "Weapon/LFWeaponDynamicsComponent.h"
+#include "Weapon/LFWeaponProfile.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -82,6 +85,11 @@ ALFBodycamCharacter::ALFBodycamCharacter(const FObjectInitializer& Initializer)
 	FlashlightSpill->bUseTemperature = true;
 	FlashlightSpill->bUseInverseSquaredFalloff = true;
 
+	WeaponDynamics = CreateDefaultSubobject<ULFWeaponDynamicsComponent>(TEXT("WeaponDynamics"));
+
+	MuzzleFlash = CreateDefaultSubobject<ULFMuzzleFlashComponent>(TEXT("MuzzleFlash"));
+	MuzzleFlash->SetupAttachment(RifleMesh);
+
 	SettingsAsset = TSoftObjectPtr<ULFBodycamSettings>(FSoftObjectPath(TEXT("/Game/LiveFeed/Bodycam/DA_Bodycam.DA_Bodycam")));
 }
 
@@ -128,9 +136,45 @@ void ALFBodycamCharacter::BeginPlay()
 		bFlashlightOn = S->bFlashlightStartsOn;
 	}
 	ApplyFlashlightSettings();
+	AttachMuzzleFlash();
+
+	if (ULFWeaponProfile* Profile = WeaponProfile.LoadSynchronous())
+	{
+		WeaponDynamics->SetProfile(Profile);
+	}
+	else
+	{
+		WeaponDynamics->SetProfile(NewObject<ULFWeaponProfile>(this, TEXT("DefaultWeaponProfile")));
+	}
+	WeaponDynamics->SetSeed(int32(FPlatformTime::Cycles() & 0x7fffffff));
+	WeaponDynamics->OnShot.AddUObject(this, &ALFBodycamCharacter::HandleShot);
 
 	Super::BeginPlay();
 	UpdateMovementSpeed();
+}
+
+void ALFBodycamCharacter::AttachMuzzleFlash()
+{
+	if (RifleMesh->GetSkinnedAsset() && RifleMesh->DoesSocketExist(TEXT("Muzzle")))
+	{
+		MuzzleFlash->AttachToComponent(RifleMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale, TEXT("Muzzle"));
+	}
+	// Flash points along the bore (rifle mesh +Y), whatever the socket's own orientation.
+	const FVector Barrel = RifleMesh->GetComponentTransform().TransformVectorNoScale(FVector(0.f, 1.f, 0.f));
+	MuzzleFlash->SetWorldRotation(Barrel.Rotation());
+	if (!RifleMesh->DoesSocketExist(TEXT("Muzzle")))
+	{
+		MuzzleFlash->SetRelativeLocation(FVector(0.f, 50.f, 0.f));
+	}
+}
+
+void ALFBodycamCharacter::GetMuzzle(FVector& OutOrigin, FVector& OutDirection) const
+{
+	const FTransform& Rifle = RifleMesh->GetComponentTransform();
+	OutDirection = Rifle.TransformVectorNoScale(FVector(0.f, 1.f, 0.f)).GetSafeNormal();
+	OutOrigin = RifleMesh->GetSkinnedAsset() && RifleMesh->DoesSocketExist(TEXT("Muzzle"))
+		? RifleMesh->GetSocketLocation(TEXT("Muzzle"))
+		: Rifle.GetLocation() + OutDirection * 50.f;
 }
 
 void ALFBodycamCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -192,8 +236,15 @@ void ALFBodycamCharacter::Tick(float DeltaSeconds)
 		{
 			FireOnce();
 		}
-
 	}
+
+	// Hold sway + recoil (simulated in WeaponDynamics' own tick) drive the rifle and the chest camera.
+	WeaponDynamics->SetHoldState(GetVelocity().Size2D(), bIsCrouched, bIsSprinting);
+	BodycamRig->SetWeaponDynamics(WeaponDynamics->GetAimDeviation(), -WeaponDynamics->GetWeaponOffset().GetLocation().X,
+		WeaponDynamics->GetCameraKick(), WeaponDynamics->GetCameraKickBackCm());
+	float BandTop, BandBottom, BandStrength;
+	MuzzleFlash->GetBand(BandTop, BandBottom, BandStrength);
+	BodycamRig->SetFlashBand(BandTop, BandBottom, BandStrength);
 
 #if WITH_EDITOR
 	UpdateMovementSpeed();
@@ -345,46 +396,101 @@ void ALFBodycamCharacter::OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHe
 
 void ALFBodycamCharacter::FireOnce()
 {
-	const UWorld* World = GetWorld();
-	const ULFBodycamSettings* S = GetBodycamSettings();
-	if (!World || World->GetTimeSeconds() < NextFireTime)
+	// Semi-auto: the trigger has to be released before the next shot (the profile's cyclic rate gates full-auto).
+	if (WeaponDynamics->GetProfile().bSemiAuto && !bTriggerReset)
 	{
 		return;
 	}
-	NextFireTime = World->GetTimeSeconds() + 1.f / FMath::Max(S->FireRate, 1.f);
+	if (WeaponDynamics->TryFire())
+	{
+		bTriggerReset = false;
+	}
+}
 
-	BodycamRig->AddRecoil();
-	ServerFire(BodycamRig->GetAimLocation(), BodycamRig->GetAimDirection());
+void ALFBodycamCharacter::HandleShot(const FLFShotInfo& Shot)
+{
+	// The bullet leaves the real muzzle along the real barrel, which already carries sway and earlier recoil.
+	FVector Origin, Direction;
+	GetMuzzle(Origin, Direction);
+	PlayShotFX(Shot);
+	ServerFire(Origin, Direction);
+}
+
+void ALFBodycamCharacter::PlayShotFX(const FLFShotInfo& Shot)
+{
+	MuzzleFlash->Flash(Shot);
+	if (IsLocallyControlled())
+	{
+		BodycamRig->AddExposurePump(-0.6f);
+	}
 }
 
 void ALFBodycamCharacter::ServerFire_Implementation(FVector_NetQuantize Origin, FVector_NetQuantizeNormal Direction)
 {
-	if (FVector::DistSquared(Origin, GetActorLocation()) > FMath::Square(250.f))
+	// Server-authoritative: the shot must start at this character's muzzle, point roughly where it is looking,
+	// and respect the weapon's cyclic rate. Then the server traces from the barrel.
+	const UWorld* World = GetWorld();
+	const double Now = World->GetTimeSeconds();
+	const ULFWeaponProfile& Profile = WeaponDynamics->GetProfile();
+	if (Now + 0.02 < ServerNextShotTime)
 	{
+		return;
+	}
+	ServerNextShotTime = Now + 60.0 / FMath::Max(Profile.CyclicRateRPM, 1.f);
+
+	FVector ServerMuzzle, ServerBarrel;
+	GetMuzzle(ServerMuzzle, ServerBarrel);
+	const FVector Dir = FVector(Direction).GetSafeNormal();
+	const FVector Look = GetControlRotation().Vector();
+	if (FVector::DistSquared(FVector(Origin), ServerMuzzle) > FMath::Square(75.f) || Dir.IsNearlyZero()
+		|| FVector::DotProduct(Dir, Look) < FMath::Cos(FMath::DegreesToRadians(35.f)))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("LIVE FEED: rejected shot (origin %.0f cm from muzzle, %.1f deg from view)"),
+			FVector::Dist(FVector(Origin), ServerMuzzle), FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Dir, Look), -1.f, 1.f))));
 		return;
 	}
 
 	FHitResult Hit;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(LFFire), true, this);
-	const FVector End = Origin + Direction.GetSafeNormal() * 20000.f;
-	if (GetWorld()->LineTraceSingleByChannel(Hit, Origin, End, ECC_Visibility, Params))
+	const FVector Start = FVector(Origin);
+	const FVector End = Start + Dir * 50000.f;
+	const bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params);
+	if (bHit)
 	{
-		UGameplayStatics::ApplyPointDamage(Hit.GetActor(), 35.f, Direction, Hit, GetController(), this, nullptr);
+		UGameplayStatics::ApplyPointDamage(Hit.GetActor(), 35.f, Dir, Hit, GetController(), this, nullptr);
 		if (UPrimitiveComponent* Comp = Hit.GetComponent())
 		{
 			if (Comp->IsSimulatingPhysics())
 			{
-				Comp->AddImpulseAtLocation(Direction * 15000.f, Hit.ImpactPoint);
+				// Bullet momentum (kg*m/s) -> UE impulse (kg*cm/s).
+				const float Momentum = Profile.BulletMassGrams * 0.001f * Profile.MuzzleVelocityMps * 100.f;
+				Comp->AddImpulseAtLocation(Dir * Momentum, Hit.ImpactPoint);
 			}
 		}
-		MulticastFireFX(Hit.ImpactPoint);
 	}
+	MulticastFireFX(bHit ? FVector(Hit.ImpactPoint) : End, bHit);
 }
 
-void ALFBodycamCharacter::MulticastFireFX_Implementation(FVector_NetQuantize Impact)
+void ALFBodycamCharacter::MulticastFireFX_Implementation(FVector_NetQuantize Impact, bool bHit)
 {
+	if (!IsLocallyControlled())
+	{
+		// Other players see this rifle's flash (the shooter already played it when the shot broke).
+		const ULFWeaponProfile& P = WeaponDynamics->GetProfile();
+		FLFShotInfo Shot;
+		Shot.FlashDurationMs = P.FlashDurationMs;
+		Shot.FlashPeakLumens = P.FlashPeakLumens;
+		Shot.FlashColorTempK = P.FlashColorTempK;
+		Shot.FlashSizeCm = P.FlashSizeCm;
+		Shot.bSecondaryFlash = FMath::FRand() < P.SecondaryFlashChance;
+		Shot.SecondaryFlashScale = P.SecondaryFlashScale;
+		PlayShotFX(Shot);
+	}
 #if ENABLE_DRAW_DEBUG
-	DrawDebugPoint(GetWorld(), Impact, 6.f, FColor(255, 200, 120), false, 2.f);
+	if (bHit)
+	{
+		DrawDebugPoint(GetWorld(), Impact, 6.f, FColor(255, 200, 120), false, 2.f);
+	}
 #endif
 }
 
@@ -542,4 +648,4 @@ void ALFBodycamCharacter::Input_Crouch()
 void ALFBodycamCharacter::Input_LeanLeft(const FInputActionValue& Value) { LeanLeftHeld = Value.Get<bool>() ? 1.f : 0.f; }
 void ALFBodycamCharacter::Input_LeanRight(const FInputActionValue& Value) { LeanRightHeld = Value.Get<bool>() ? 1.f : 0.f; }
 void ALFBodycamCharacter::Input_FireStart() { bFireHeld = true; }
-void ALFBodycamCharacter::Input_FireStop() { bFireHeld = false; }
+void ALFBodycamCharacter::Input_FireStop() { bFireHeld = false; bTriggerReset = true; }

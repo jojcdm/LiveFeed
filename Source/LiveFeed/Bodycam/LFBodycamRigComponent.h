@@ -44,6 +44,13 @@ public:
 
 	void AddLookDelta(float YawDegrees, float PitchDegrees);
 	void AddRecoil();
+
+	/** Weapon handling from ULFWeaponDynamicsComponent, applied every tick in both mount modes. */
+	void SetWeaponDynamics(const FRotator& BoreDeviation, float BoreBackCm, const FRotator& CameraKick, float CameraBackCm);
+	/** Auto-exposure reacting to a bright frame: a negative EV offset that recovers. */
+	void AddExposurePump(float EV);
+	/** Rolling-shutter flash band for the lens material (0..1 rows from top). */
+	void SetFlashBand(float Top, float Bottom, float Strength);
 	void AddLandingImpact(float FallSpeed);
 	void AddCrouchOffset(float HeightDelta);
 
@@ -74,6 +81,13 @@ private:
 	void FireFootstep(float Speed2D, float SpeedRatio, bool bCrouched);
 	void PickMocapStride(float Speed2D, bool bCrouched);
 	void SampleMocap(float StepPhase, FVector& OutPos, FVector& OutRot) const;
+
+	FRotator WeaponDeviation = FRotator::ZeroRotator;
+	float WeaponBackCm = 0.f;
+	FRotator WeaponCameraKick = FRotator::ZeroRotator;
+	float WeaponCameraBackCm = 0.f;
+	float ExposurePump = 0.f;
+	void ApplyAnimatedGripOffset(const ALFBodycamCharacter& Character);
 
 	FLFAngularSpring LookSpring;
 	FLFAngularSpring RecoilSpring;

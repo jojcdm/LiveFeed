@@ -179,6 +179,47 @@ void ULFBodycamRigComponent::AddRecoil()
 	RecoilSpring.Velocity.Y += FMath::FRandRange(-S->RecoilRandomYaw, S->RecoilRandomYaw) * 40.f;
 }
 
+void ULFBodycamRigComponent::SetWeaponDynamics(const FRotator& BoreDeviation, float BoreBackCm, const FRotator& CameraKick, float CameraBackCm)
+{
+	WeaponDeviation = BoreDeviation;
+	WeaponBackCm = BoreBackCm;
+	WeaponCameraKick = CameraKick;
+	WeaponCameraBackCm = CameraBackCm;
+}
+
+void ULFBodycamRigComponent::AddExposurePump(float EV)
+{
+	ExposurePump = FMath::Clamp(ExposurePump + EV, -3.f, 3.f);
+}
+
+void ULFBodycamRigComponent::SetFlashBand(float Top, float Bottom, float Strength)
+{
+	if (LensMID)
+	{
+		LensMID->SetScalarParameterValue(TEXT("FlashTop"), Top);
+		LensMID->SetScalarParameterValue(TEXT("FlashBottom"), Bottom);
+		LensMID->SetScalarParameterValue(TEXT("FlashBand"), Strength);
+	}
+}
+
+void ULFBodycamRigComponent::ApplyAnimatedGripOffset(const ALFBodycamCharacter& Character)
+{
+	// The mount is snapped to the hand grip socket. Rotate the rifle about the grip by the bore deviation
+	// (pitch about the barrel's horizontal axis, yaw about world up) and push it back along the barrel.
+	USceneComponent* Mount = Character.GetWeaponMount();
+	USkeletalMeshComponent* Body = Character.GetMesh();
+	if (!Mount || !Body)
+	{
+		return;
+	}
+	const FTransform Grip = Body->GetSocketTransform(GetSettings()->RifleGripSocket, RTS_World);
+	const FVector Barrel = Grip.TransformVectorNoScale(FVector(0.f, 1.f, 0.f)).GetSafeNormal();   // rifle mesh barrel = +Y
+	const FRotator BarrelRot = Barrel.Rotation();
+	const FRotator Deviated(BarrelRot.Pitch + WeaponDeviation.Pitch, BarrelRot.Yaw + WeaponDeviation.Yaw, 0.f);
+	const FQuat Delta = Deviated.Quaternion() * BarrelRot.Quaternion().Inverse();
+	Mount->SetWorldLocationAndRotation(Grip.GetLocation() - Deviated.Vector() * WeaponBackCm, Delta * Grip.GetRotation());
+}
+
 void ULFBodycamRigComponent::AddLandingImpact(float FallSpeed)
 {
 	const ULFBodycamSettings* S = GetSettings();
@@ -436,9 +477,9 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 	Loc = FRotator(BodyPitch * 0.35f, 0.f, 0.f).RotateVector(Loc);
 
 	FRotator Rot;
-	Rot.Pitch = BodyPitch + S->MountPitchBias + LookSpring.Offset.X + RecoilSpring.Offset.X
+	Rot.Pitch = BodyPitch + S->MountPitchBias + LookSpring.Offset.X + RecoilSpring.Offset.X + WeaponCameraKick.Pitch
 		+ StepRotSpring.Offset.X + MRot.X + BreathPitch + WalkNoisePitch + InertiaPitch;
-	Rot.Yaw = LookSpring.Offset.Y + RecoilSpring.Offset.Y + MRot.Y + BreathYaw + WalkNoiseYaw;
+	Rot.Yaw = LookSpring.Offset.Y + RecoilSpring.Offset.Y + WeaponCameraKick.Yaw + MRot.Y + BreathYaw + WalkNoiseYaw;
 	Rot.Roll = CurrentLean * S->LeanRollDegrees + StepRotSpring.Offset.Y + MRot.Z + TurnRoll + InertiaRoll;
 
 	FVector ChestLocation;
@@ -464,15 +505,25 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 			const FVector Lever(0.f, 0.f, S->LeanDistanceCm / FMath::Sin(MaxLeanRadians));
 			Loc += LeanRotation.RotateVector(Lever) - Lever;
 		}
-		Rot = FRotator(BodyPitch + S->MountPitchBias + LookSpring.Offset.X + RecoilSpring.Offset.X + ChestRotation.Pitch * S->ChestRotationFollow,
-			LookSpring.Offset.Y + RecoilSpring.Offset.Y,
+		Rot = FRotator(BodyPitch + S->MountPitchBias + LookSpring.Offset.X + RecoilSpring.Offset.X + WeaponCameraKick.Pitch
+				+ ChestRotation.Pitch * S->ChestRotationFollow,
+			LookSpring.Offset.Y + RecoilSpring.Offset.Y + WeaponCameraKick.Yaw,
 			LeanRotation.Roll + ChestRotation.Roll * S->ChestRotationFollow);
 	}
+	// Recoil shoves the chest (and the camera on it) back a little.
+	Loc.X -= WeaponCameraBackCm;
 	SetRelativeLocationAndRotation(Loc, Rot);
 
 	if (Camera)
 	{
 		Camera->SetFieldOfView(S->FieldOfView);
+		ExposurePump = FMath::FInterpTo(ExposurePump, 0.f, DeltaTime, 10.f);   // ~0.3 s to recover
+		Camera->PostProcessSettings.AutoExposureBias = S->ExposureBias + ExposurePump;
+	}
+
+	if (Char && Char->HasAnimatedGrip())
+	{
+		ApplyAnimatedGripOffset(*Char);
 	}
 
 	// Only the legacy floating mount needs a procedural transform.
@@ -484,9 +535,10 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 			WLoc.Y += CurrentLean * S->LeanDistanceCm + WeaponStepPos.Y;
 			WLoc.Z += CrouchOffsetZ + WeaponStepPos.X;
 			WLoc = FRotator(BodyPitch * 0.35f, 0.f, 0.f).RotateVector(WLoc);
-			const FRotator WRot(AimPitch + RecoilSpring.Offset.X * 1.4f + WeaponStepRot.X + InertiaPitch * 0.5f,
-				RecoilSpring.Offset.Y,
+			const FRotator WRot(AimPitch + RecoilSpring.Offset.X * 1.4f + WeaponStepRot.X + InertiaPitch * 0.5f + WeaponDeviation.Pitch,
+				RecoilSpring.Offset.Y + WeaponDeviation.Yaw,
 				CurrentLean * S->LeanRollDegrees * 0.6f + WeaponStepRot.Y);
+			WLoc -= WRot.Vector() * WeaponBackCm;
 			WeaponMount->SetRelativeLocationAndRotation(WLoc, WRot);
 		}
 	}

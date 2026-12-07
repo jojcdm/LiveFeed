@@ -52,13 +52,68 @@ float nC = frac(sin(dot(pix + t * 1.7, float2(39.3468, 11.135))) * 24634.6345) -
 float noiseAmt = Noise * 0.09 * lerp(1.0, 0.35, saturate(luma * 1.5));
 col += nL * noiseAmt + float3(nC, -nC * 0.5, nC * 0.3) * noiseAmt * 0.4;
 col *= 1.0 - Vignette * pow(rn, 1.6) * 0.85;
+// Muzzle flash caught by the rolling shutter: only rows exposing during the ~2 ms flash saw it.
+// The flash light is lit for the whole rendered frame, so rows outside the band are pulled back down.
+float edge = 0.025;
+float band = smoothstep(FlashTop - edge, FlashTop + edge, UV.y) * (1.0 - smoothstep(FlashBottom - edge, FlashBottom + edge, UV.y));
+float fb = saturate(FlashBand);
+col *= lerp(1.0 - 0.45 * fb, 1.0 + 0.35 * fb, band);
+col += float3(0.10, 0.06, 0.02) * fb * band * (1.0 - saturate(luma));
 return saturate(col);
 """
 
 PARAMS = {
     "K1": 0.25, "K2": 0.06, "Chroma": 0.5, "Vignette": 0.4, "EdgeSoft": 0.12,
     "Noise": 0.3, "Sharpen": 0.3, "Compression": 0.08, "HighlightClip": 0.6,
+    "FlashBand": 0.0, "FlashTop": 0.0, "FlashBottom": 1.0,
 }
+
+WEAPON_FOLDER = "/Game/LiveFeed/Weapon"
+FLAME_NAME = "M_MuzzleFlame"
+
+
+def build_flame_material():
+    # Additive, unlit flame core for the muzzle flash mesh: hot centre, soft fading edge.
+    if not EAL.does_directory_exist(WEAPON_FOLDER):
+        EAL.make_directory(WEAPON_FOLDER)
+    path = f"{WEAPON_FOLDER}/{FLAME_NAME}"
+    if EAL.does_asset_exist(path):
+        mat = EAL.load_asset(path)
+        MEL.delete_all_material_expressions(mat)
+    else:
+        mat = tools.create_asset(FLAME_NAME, WEAPON_FOLDER, unreal.Material, unreal.MaterialFactoryNew())
+    mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_ADDITIVE)
+    mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    mat.set_editor_property("two_sided", True)
+
+    custom = MEL.create_material_expression(mat, unreal.MaterialExpressionCustom, -300, 0)
+    custom.set_editor_property("code", r"""
+float facing = saturate(abs(dot(normalize(N), normalize(V))));
+float core = pow(facing, 2.5);
+float3 hot = float3(1.0, 0.82, 0.55);
+float3 outer = float3(1.0, 0.42, 0.10);
+return lerp(outer, hot, core) * core * Brightness * FlashIntensity;
+""")
+    custom.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+    ins = []
+    for n in ["N", "V", "Brightness", "FlashIntensity"]:
+        ci = unreal.CustomInput()
+        ci.set_editor_property("input_name", n)
+        ins.append(ci)
+    custom.set_editor_property("inputs", ins)
+    normal = MEL.create_material_expression(mat, unreal.MaterialExpressionPixelNormalWS, -700, -100)
+    MEL.connect_material_expressions(normal, "", custom, "N")
+    cam = MEL.create_material_expression(mat, unreal.MaterialExpressionCameraVectorWS, -700, 0)
+    MEL.connect_material_expressions(cam, "", custom, "V")
+    for i, (name, default) in enumerate([("Brightness", 30.0), ("FlashIntensity", 1.0)]):
+        p = MEL.create_material_expression(mat, unreal.MaterialExpressionScalarParameter, -700, 100 + 80 * i)
+        p.set_editor_property("parameter_name", name)
+        p.set_editor_property("default_value", default)
+        MEL.connect_material_expressions(p, "", custom, name)
+    MEL.connect_material_property(custom, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    MEL.recompile_material(mat)
+    EAL.save_loaded_asset(mat)
+    unreal.log(f"LIVE FEED: built {path}")
 
 
 def ensure_folder():
@@ -259,4 +314,5 @@ def build_streak_kernel():
 
 
 ensure_folder()
+build_flame_material()
 build_settings(build_material())

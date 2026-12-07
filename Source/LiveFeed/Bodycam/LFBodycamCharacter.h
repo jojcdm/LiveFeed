@@ -5,6 +5,10 @@
 #include "LFBodycamCharacter.generated.h"
 
 class ULFBodycamRigComponent;
+class ULFWeaponDynamicsComponent;
+class ULFMuzzleFlashComponent;
+class ULFWeaponProfile;
+struct FLFShotInfo;
 class ULFBodycamSettings;
 class UCameraComponent;
 class USkeletalMeshComponent;
@@ -39,6 +43,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Bodycam")
 	TSoftObjectPtr<ULFBodycamSettings> SettingsAsset;
 
+	/** Real-gun handling data. Empty = built-in M4-type carbine with M855 (see Source/LiveFeed/Weapon/README.md). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Weapon")
+	TSoftObjectPtr<ULFWeaponProfile> WeaponProfile;
+
+	/** Muzzle position and barrel direction right now (the bullet's real start point and heading). */
+	void GetMuzzle(FVector& OutOrigin, FVector& OutDirection) const;
+
 protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Bodycam")
 	TObjectPtr<ULFBodycamRigComponent> BodycamRig;
@@ -54,6 +65,12 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Weapon")
 	TObjectPtr<USpotLightComponent> Flashlight;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Weapon")
+	TObjectPtr<ULFWeaponDynamicsComponent> WeaponDynamics;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Weapon")
+	TObjectPtr<ULFMuzzleFlashComponent> MuzzleFlash;
 
 	/** Wide dim spill around the flashlight hotspot. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Weapon")
@@ -90,7 +107,7 @@ protected:
 	void ServerFire(FVector_NetQuantize Origin, FVector_NetQuantizeNormal Direction);
 
 	UFUNCTION(NetMulticast, Unreliable)
-	void MulticastFireFX(FVector_NetQuantize Impact);
+	void MulticastFireFX(FVector_NetQuantize Impact, bool bHit);
 
 private:
 	bool bAnimatedGrip = false;
@@ -99,6 +116,9 @@ private:
 	void SetSprinting(bool bNew);
 	void SetLean(float NewLean);
 	void FireOnce();
+	void HandleShot(const FLFShotInfo& Shot);
+	void PlayShotFX(const FLFShotInfo& Shot);
+	void AttachMuzzleFlash();
 	void ApplyFlashlightSettings();
 	void SetFlashlightVisible(bool bOn);
 
@@ -132,5 +152,6 @@ private:
 	float LeanLeftHeld = 0.f;
 	float LeanRightHeld = 0.f;
 	bool bFireHeld = false;
-	float NextFireTime = 0.f;
+	bool bTriggerReset = true;   // semi-auto: one shot per trigger press
+	double ServerNextShotTime = 0.0;
 };

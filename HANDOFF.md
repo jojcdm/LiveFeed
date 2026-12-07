@@ -89,6 +89,16 @@ Motion layers, all summed per frame:
 - The full body is hidden but casts a shadow (`Show Body` toggle).
 - **Another agent is currently working on hands-on-gun and the body mesh** (`LFBodyMeshComponent.*`, plus edits to the character, rig and settings). Coordinate before touching those files.
 
+### Weapon handling: `Source/LiveFeed/Weapon/` (full details and sources in its `README.md`)
+
+- No crosshair. Shots leave the rifle's `Muzzle` socket along the real barrel, and the server validates them (origin, angle, cyclic rate).
+- Recoil comes from real ballistics: M855 from a 16" carbine gives 6.37 N·s and 5.6 J. Muzzle rise is 1.5° (estimate), recovery 170 ms, rearward 2 cm. A fixed 1 kHz spring simulation makes strings of shots stack up.
+- Hold sway is band-limited noise (posture, breathing, tremor) plus a heartbeat. Moving raises it, crouching lowers it, and sprinting builds exertion.
+- Muzzle flash: 2.2 ms at 2200 K, as a 30 fps rolling-shutter bodycam captures it. The flash shows for one or two frames and lights only the rows that were exposing, then auto-exposure dips. 18% of shots get a secondary flash.
+- Semi-auto by default: one shot per click. Set `bSemiAuto` off in a weapon profile for full-auto at 800 rpm.
+- Tests: `Automation RunTests LiveFeed.Weapon` (6 tests, all passing).
+- **Known issue (hands owner):** the animated rifle pose (`ABP_TP_Rifle`) points the barrel about 16° away from where you look. Shots go where the barrel points, so they land off view-centre. The rifle pose needs to shoulder or aim the gun along the control rotation.
+
 ### HUD: `LFBodycamHUD.*`
 
 The burned-in overlay:
@@ -138,6 +148,8 @@ The burned-in overlay:
 | `8a5fdcf` and `91935b0` | Footstep-driven camera and realistic gait speeds |
 | `b459575` | Camera steps from real chest motion capture (CMU) |
 | `1d25baf` | Realistic weapon light and the night test map |
+| `963839c` | (other agent) Animated rifle grip, chest-bone mount, crouch pose, reference flashlight profile |
+| (this commit) | Gun mechanics: real-ballistics recoil, hold sway, rolling-shutter bodycam muzzle flash, barrel fire with server checks |
 
 ## In progress / next
 
@@ -147,9 +159,11 @@ The burned-in overlay:
    - It also needs GASP's collision channels (Traversable, Mouse, Obstacle), its gameplay tags and its DDCvar console variables.
    - Not migrated yet. Paused because another agent is working on the body and hands; agree who owns the character before migrating.
    - Plan: reparent the GASP character Blueprint onto `ALFBodycamCharacter`, or make a thin Blueprint child. Add a "ChestBone" camera mode that attaches to `spine_05`, drops the procedural layers to 0.2, and hides the head.
-2. **Gun mechanics (next big task, requested 2026-12-06)**. The goal is perfect realism, with no crosshair, using data from real firearms and real bodycam footage:
-   - swaying aim from real hold-tremor data
-   - accurate recoil (impulse, muzzle rise, recovery) per weapon
-   - a real muzzle flash: its duration versus the camera frame rate and rolling shutter, plus the exposure response
-   - what bodycams actually record during gunfire
+2. **Gun mechanics: first version done (2026-12-07).** Next:
+   - fix the 16° rifle-pose offset (hands owner)
+   - get a measured AR-15 muzzle-rise figure: our 1.5° is an estimate, and the coordinator's Mantis 0.15° is unverified
+   - add gunshot audio with bodycam microphone clipping
+   - add Glock and 870 profiles (Gemini numbers are in the README)
+   - add bullet impacts and decals
+   - GASP note: GASP's animation Blueprint has no rifle layer. Bringing in its body means either a layered upper-body rifle pose on top of GASP locomotion, or keeping the current Manny and `ABP_TP_Rifle`. Decide with the hands owner.
 3. Later: the Bluebird motel blockout, rain and wetness, audio (bodycam mic clipping and AGC), and practical lights.
