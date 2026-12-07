@@ -1,0 +1,347 @@
+# LIVE FEED - materials for the indoor shooting range, the paper target, bullet holes and gun smoke, plus DA_GunSmoke.
+# Safe to re-run.
+# Run: UnrealEditor-Cmd.exe LiveFeed.uproject -run=pythonscript -script=Scripts/create_range_assets.py
+import unreal
+
+RANGE = "/Game/LiveFeed/Range"
+WEAPON = "/Game/LiveFeed/Weapon"
+
+MEL = unreal.MaterialEditingLibrary
+EAL = unreal.EditorAssetLibrary
+tools = unreal.AssetToolsHelpers.get_asset_tools()
+
+
+def folder(path):
+    if not EAL.does_directory_exist(path):
+        EAL.make_directory(path)
+
+
+def new_material(path_dir, name):
+    path = f"{path_dir}/{name}"
+    if EAL.does_asset_exist(path):
+        mat = EAL.load_asset(path)
+        MEL.delete_all_material_expressions(mat)
+    else:
+        mat = tools.create_asset(name, path_dir, unreal.Material, unreal.MaterialFactoryNew())
+    return mat
+
+
+def custom(mat, code, inputs, out_type, x=-300, y=0, desc=""):
+    c = MEL.create_material_expression(mat, unreal.MaterialExpressionCustom, x, y)
+    c.set_editor_property("code", code)
+    c.set_editor_property("output_type", out_type)
+    c.set_editor_property("description", desc)
+    ins = []
+    for n in inputs:
+        ci = unreal.CustomInput()
+        ci.set_editor_property("input_name", n)
+        ins.append(ci)
+    c.set_editor_property("inputs", ins)
+    return c
+
+
+def scalar(mat, name, default, x, y, group="Range"):
+    p = MEL.create_material_expression(mat, unreal.MaterialExpressionScalarParameter, x, y)
+    p.set_editor_property("parameter_name", name)
+    p.set_editor_property("default_value", default)
+    p.set_editor_property("group", group)
+    return p
+
+
+def vector(mat, name, rgb, x, y, group="Range"):
+    p = MEL.create_material_expression(mat, unreal.MaterialExpressionVectorParameter, x, y)
+    p.set_editor_property("parameter_name", name)
+    p.set_editor_property("default_value", unreal.LinearColor(rgb[0], rgb[1], rgb[2], 1.0))
+    p.set_editor_property("group", group)
+    return p
+
+
+def finish(mat, path):
+    MEL.recompile_material(mat)
+    EAL.save_loaded_asset(mat)
+    unreal.log(f"RANGEASSETS: built {path}")
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Surfaces: one master with world-space value noise (no textures needed) and optional block seams.
+
+SURFACE_HLSL = r"""
+float3 q = WP / max(Scale, 1.0);
+float total = 0.0;
+float amp = 0.5;
+for (int o = 0; o < 4; o++)
+{
+    float3 i0 = floor(q);
+    float3 f = frac(q);
+    f = f * f * (3.0 - 2.0 * f);
+    float3 k = float3(127.1, 311.7, 74.7);
+    float h000 = frac(sin(dot(i0, k)) * 43758.5453);
+    float h100 = frac(sin(dot(i0 + float3(1,0,0), k)) * 43758.5453);
+    float h010 = frac(sin(dot(i0 + float3(0,1,0), k)) * 43758.5453);
+    float h110 = frac(sin(dot(i0 + float3(1,1,0), k)) * 43758.5453);
+    float h001 = frac(sin(dot(i0 + float3(0,0,1), k)) * 43758.5453);
+    float h101 = frac(sin(dot(i0 + float3(1,0,1), k)) * 43758.5453);
+    float h011 = frac(sin(dot(i0 + float3(0,1,1), k)) * 43758.5453);
+    float h111 = frac(sin(dot(i0 + float3(1,1,1), k)) * 43758.5453);
+    float a = lerp(lerp(h000, h100, f.x), lerp(h010, h110, f.x), f.y);
+    float b = lerp(lerp(h001, h101, f.x), lerp(h011, h111, f.x), f.y);
+    total += amp * lerp(a, b, f.z);
+    q *= 2.07;
+    amp *= 0.5;
+}
+float g = 1.0 + Amount * (total - 0.47) * 2.0;
+float3 col = Color * g;
+if (Blocks > 0.5)
+{
+    // Painted concrete block: 20 cm courses, 40 cm blocks, running bond.
+    float row = WP.z / 20.0;
+    float rowi = floor(row);
+    float along = (WP.x + WP.y) / 40.0 + 0.5 * fmod(abs(rowi), 2.0);
+    float seam = min(min(frac(row), 1.0 - frac(row)) * 20.0, min(frac(along), 1.0 - frac(along)) * 40.0);
+    col *= lerp(0.72, 1.0, saturate(seam / 0.6));
+}
+return col;
+"""
+
+
+def build_surface_master():
+    path = f"{RANGE}/M_RangeSurface"
+    mat = new_material(RANGE, "M_RangeSurface")
+    c = custom(mat, SURFACE_HLSL, ["WP", "Color", "Scale", "Amount", "Blocks"], unreal.CustomMaterialOutputType.CMOT_FLOAT3, desc="RangeSurface")
+    wp = MEL.create_material_expression(mat, unreal.MaterialExpressionWorldPosition, -700, -200)
+    MEL.connect_material_expressions(wp, "", c, "WP")
+    MEL.connect_material_expressions(vector(mat, "Color", (0.5, 0.5, 0.5), -700, -100), "", c, "Color")
+    MEL.connect_material_expressions(scalar(mat, "NoiseScale", 20.0, -700, 0), "", c, "Scale")
+    MEL.connect_material_expressions(scalar(mat, "NoiseAmount", 0.15, -700, 80), "", c, "Amount")
+    MEL.connect_material_expressions(scalar(mat, "Blocks", 0.0, -700, 160), "", c, "Blocks")
+    MEL.connect_material_property(c, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    MEL.connect_material_property(scalar(mat, "Roughness", 0.8, -300, 200), "", unreal.MaterialProperty.MP_ROUGHNESS)
+    MEL.connect_material_property(scalar(mat, "Metallic", 0.0, -300, 280), "", unreal.MaterialProperty.MP_METALLIC)
+    finish(mat, path)
+    return mat
+
+
+SURFACES = {
+    # name: (colour, roughness, metallic, noise scale cm, noise amount, blocks)
+    "MI_Range_Concrete": ((0.34, 0.33, 0.31), 0.85, 0.0, 18.0, 0.22, 0.0),   # sealed concrete floor
+    "MI_Range_Wall":     ((0.55, 0.54, 0.50), 0.8, 0.0, 30.0, 0.06, 1.0),    # painted block walls
+    "MI_Range_Baffle":   ((0.12, 0.12, 0.13), 0.9, 0.0, 12.0, 0.12, 0.0),    # rubber-faced lane baffles
+    "MI_Range_Steel":    ((0.32, 0.32, 0.33), 0.45, 1.0, 40.0, 0.18, 0.0),   # steel deflector plate
+    "MI_Range_Berm":     ((0.06, 0.06, 0.06), 0.95, 0.0, 4.0, 0.35, 0.0),    # rubber granulate trap
+    "MI_Range_Ceiling":  ((0.62, 0.62, 0.60), 0.9, 0.0, 6.0, 0.08, 0.0),     # acoustic ceiling
+    "MI_Range_Wood":     ((0.42, 0.30, 0.18), 0.75, 0.0, 6.0, 0.25, 0.0),    # target stands
+    "MI_Range_Cardboard": ((0.48, 0.38, 0.26), 0.9, 0.0, 3.0, 0.12, 0.0),    # target backer
+    "MI_Range_Bench":    ((0.20, 0.22, 0.24), 0.6, 0.0, 15.0, 0.1, 0.0),     # firing-line shelf
+    "MI_Range_Paint":    ((0.75, 0.62, 0.10), 0.6, 0.0, 30.0, 0.05, 0.0),    # yellow floor lines
+}
+
+
+def build_surface_instances(master):
+    for name, (col, rough, metal, scale, amount, blocks) in SURFACES.items():
+        path = f"{RANGE}/{name}"
+        if EAL.does_asset_exist(path):
+            mi = EAL.load_asset(path)
+        else:
+            mi = tools.create_asset(name, RANGE, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+        MEL.set_material_instance_parent(mi, master)
+        MEL.set_material_instance_vector_parameter_value(mi, "Color", unreal.LinearColor(col[0], col[1], col[2], 1.0))
+        MEL.set_material_instance_scalar_parameter_value(mi, "Roughness", rough)
+        MEL.set_material_instance_scalar_parameter_value(mi, "Metallic", metal)
+        MEL.set_material_instance_scalar_parameter_value(mi, "NoiseScale", scale)
+        MEL.set_material_instance_scalar_parameter_value(mi, "NoiseAmount", amount)
+        MEL.set_material_instance_scalar_parameter_value(mi, "Blocks", blocks)
+        EAL.save_loaded_asset(mi)
+        unreal.log(f"RANGEASSETS: built {path}")
+
+
+def build_fixture():
+    # Overhead strip light diffuser. "Emissive" is driven by ALFRangeManager (0 in night mode).
+    path = f"{RANGE}/M_RangeFixture"
+    mat = new_material(RANGE, "M_RangeFixture")
+    col = vector(mat, "Color", (1.0, 0.96, 0.9), -600, 0)
+    em = scalar(mat, "Emissive", 40.0, -600, 120)
+    mul = MEL.create_material_expression(mat, unreal.MaterialExpressionMultiply, -300, 60)
+    MEL.connect_material_expressions(col, "", mul, "A")
+    MEL.connect_material_expressions(em, "", mul, "B")
+    MEL.connect_material_property(mul, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    MEL.connect_material_property(col, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    MEL.connect_material_property(scalar(mat, "Roughness", 0.5, -300, 200), "", unreal.MaterialProperty.MP_ROUGHNESS)
+    finish(mat, path)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Paper target: generic silhouette with scoring zones, drawn from the cube's local position (no UV dependence).
+# Same shapes as LFRangeTarget.cpp (cm from the paper centre, X right, Y up). Paper 58 x 88 cm.
+
+TARGET_HLSL = r"""
+float2 p = float2(L.y * 0.58, L.z * 0.88);
+float3 paper = float3(0.80, 0.78, 0.72);
+float3 ink = float3(0.09, 0.11, 0.15);
+float3 lineCol = float3(0.62, 0.64, 0.66);
+float2 hc = (p - float2(0.0, 27.0)) / float2(8.5, 11.0);
+bool head = dot(hc, hc) <= 1.0;
+bool neck = abs(p.x) < 5.0 && p.y > 13.0 && p.y < 18.0;
+bool torso = false;
+if (p.y >= -44.0 && p.y <= 15.0)
+{
+    float hw = lerp(19.0, 21.0, (p.y + 44.0) / 59.0);
+    float ax = abs(p.x);
+    if (ax <= hw)
+    {
+        float cx = hw - 8.0;
+        torso = !(ax > cx && p.y > 7.0 && (ax - cx) * (ax - cx) + (p.y - 7.0) * (p.y - 7.0) > 64.0);
+    }
+}
+bool sil = head || neck || torso;
+float3 c = sil ? ink : paper;
+float4 rings[3] = { float4(0.0, -2.0, 7.5, 11.0), float4(0.0, -4.0, 13.0, 20.0), float4(0.0, -6.0, 17.5, 30.0) };
+for (int i = 0; i < 3; i++)
+{
+    float2 d = (p - rings[i].xy) / rings[i].zw;
+    float e = length(d);
+    float px = 0.28 / min(rings[i].z, rings[i].w);
+    if (sil && abs(e - 1.0) < px) c = lineCol;
+}
+bool boxV = abs(abs(p.x) - 4.5) < 0.28 && p.y > 23.0 && p.y < 31.0;
+bool boxH = (abs(p.y - 23.0) < 0.28 || abs(p.y - 31.0) < 0.28) && abs(p.x) < 4.5;
+if (sil && (boxV || boxH)) c = lineCol;
+// Thin printed border.
+if ((abs(abs(p.x) - 27.0) < 0.15 && abs(p.y) < 42.0) || (abs(abs(p.y) - 42.0) < 0.15 && abs(p.x) < 27.0)) c = ink * 2.0;
+return c;
+"""
+
+
+def build_target():
+    path = f"{RANGE}/M_RangeTarget"
+    mat = new_material(RANGE, "M_RangeTarget")
+    c = custom(mat, TARGET_HLSL, ["L"], unreal.CustomMaterialOutputType.CMOT_FLOAT3, desc="RangeTarget")
+    wp = MEL.create_material_expression(mat, unreal.MaterialExpressionWorldPosition, -900, 0)
+    tp = MEL.create_material_expression(mat, unreal.MaterialExpressionTransformPosition, -650, 0)
+    tp.set_editor_property("transform_source_type", unreal.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_WORLD)
+    tp.set_editor_property("transform_type", unreal.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_LOCAL)
+    MEL.connect_material_expressions(wp, "", tp, "")
+    MEL.connect_material_expressions(tp, "", c, "L")
+    MEL.connect_material_property(c, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    MEL.connect_material_property(scalar(mat, "Roughness", 0.92, -300, 200), "", unreal.MaterialProperty.MP_ROUGHNESS)
+    finish(mat, path)
+
+
+def build_hole():
+    path = f"{RANGE}/M_BulletHole"
+    mat = new_material(RANGE, "M_BulletHole")
+    mat.set_editor_property("used_with_instanced_static_meshes", True)
+    MEL.connect_material_property(vector(mat, "Color", (0.16, 0.12, 0.08), -300, 0), "", unreal.MaterialProperty.MP_BASE_COLOR)  # the cardboard backer seen through the hole
+    MEL.connect_material_property(scalar(mat, "Roughness", 1.0, -300, 120), "", unreal.MaterialProperty.MP_ROUGHNESS)
+    finish(mat, path)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Gun smoke: lit translucent card. Each card's opacity rides in its instance Z scale (a flat card has no use for it):
+# opacity = |instance Z axis| / 100. The noise drifts with the card's position. Soft fade against geometry.
+
+SMOKE_HLSL = r"""
+float2 c = UV - 0.5;
+float r = length(c) * 2.0;
+float soft = saturate(1.0 - r);
+soft = soft * soft * (3.0 - 2.0 * soft);
+float2 q = UV * 3.0 + float2(P.x + P.y, P.z) * 0.02;
+float n = 0.0;
+float a = 0.5;
+for (int o = 0; o < 4; o++)
+{
+    float2 i0 = floor(q);
+    float2 f = frac(q);
+    f = f * f * (3.0 - 2.0 * f);
+    float2 k = float2(127.1, 311.7);
+    float h00 = frac(sin(dot(i0, k)) * 43758.5453);
+    float h10 = frac(sin(dot(i0 + float2(1, 0), k)) * 43758.5453);
+    float h01 = frac(sin(dot(i0 + float2(0, 1), k)) * 43758.5453);
+    float h11 = frac(sin(dot(i0 + float2(1, 1), k)) * 43758.5453);
+    n += a * lerp(lerp(h00, h10, f.x), lerp(h01, h11, f.x), f.y);
+    q *= 2.1;
+    a *= 0.5;
+}
+float wisp = saturate((n - 0.22) * 1.9);
+float alpha = saturate(length(Z) / 100.0);
+return alpha * soft * lerp(1.0, wisp, 0.7);
+"""
+
+
+def build_smoke():
+    path = f"{WEAPON}/M_GunSmoke"
+    mat = new_material(WEAPON, "M_GunSmoke")
+    mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
+    mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
+    mat.set_editor_property("translucency_lighting_mode", unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
+    mat.set_editor_property("two_sided", True)
+    mat.set_editor_property("used_with_instanced_static_meshes", True)
+    c = custom(mat, SMOKE_HLSL, ["UV", "P", "Z"], unreal.CustomMaterialOutputType.CMOT_FLOAT1, desc="SmokeDensity")
+    uv = MEL.create_material_expression(mat, unreal.MaterialExpressionTextureCoordinate, -800, -100)
+    MEL.connect_material_expressions(uv, "", c, "UV")
+    origin = MEL.create_material_expression(mat, unreal.MaterialExpressionConstant3Vector, -1100, 0)
+    origin.set_editor_property("constant", unreal.LinearColor(0.0, 0.0, 0.0, 0.0))
+    pos = MEL.create_material_expression(mat, unreal.MaterialExpressionTransformPosition, -800, 0)
+    pos.set_editor_property("transform_source_type", unreal.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_INSTANCE)
+    pos.set_editor_property("transform_type", unreal.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_WORLD)
+    MEL.connect_material_expressions(origin, "", pos, "")
+    MEL.connect_material_expressions(pos, "", c, "P")
+    up = MEL.create_material_expression(mat, unreal.MaterialExpressionConstant3Vector, -1100, 120)
+    up.set_editor_property("constant", unreal.LinearColor(0.0, 0.0, 1.0, 0.0))
+    zax = MEL.create_material_expression(mat, unreal.MaterialExpressionTransform, -800, 120)
+    zax.set_editor_property("transform_source_type", unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_INSTANCE)
+    zax.set_editor_property("transform_type", unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD)
+    MEL.connect_material_expressions(up, "", zax, "")
+    MEL.connect_material_expressions(zax, "", c, "Z")
+    fade = MEL.create_material_expression(mat, unreal.MaterialExpressionDepthFade, 50, 60)
+    MEL.connect_material_expressions(c, "", fade, "Opacity")
+    MEL.connect_material_expressions(scalar(mat, "SoftFade", 25.0, -150, 200, "Smoke"), "", fade, "FadeDistance")
+    MEL.connect_material_property(fade, "", unreal.MaterialProperty.MP_OPACITY)
+    MEL.connect_material_property(vector(mat, "SmokeColor", (0.72, 0.72, 0.70), -150, -150, "Smoke"), "", unreal.MaterialProperty.MP_BASE_COLOR)
+    zero = MEL.create_material_expression(mat, unreal.MaterialExpressionConstant, -150, 300)
+    zero.set_editor_property("r", 0.0)
+    MEL.connect_material_property(zero, "", unreal.MaterialProperty.MP_SPECULAR)
+    one = MEL.create_material_expression(mat, unreal.MaterialExpressionConstant, -150, 360)
+    one.set_editor_property("r", 1.0)
+    MEL.connect_material_property(one, "", unreal.MaterialProperty.MP_ROUGHNESS)
+    finish(mat, path)
+
+
+def build_uniform():
+    # Duty uniform for the officer's body (arms in shot): dark navy fabric, used on skeletal meshes.
+    folder("/Game/LiveFeed/Bodycam")
+    path = "/Game/LiveFeed/Bodycam/M_Uniform"
+    mat = new_material("/Game/LiveFeed/Bodycam", "M_Uniform")
+    mat.set_editor_property("used_with_skeletal_mesh", True)
+    MEL.connect_material_property(vector(mat, "Color", (0.025, 0.03, 0.045), -300, 0, "Uniform"), "", unreal.MaterialProperty.MP_BASE_COLOR)
+    MEL.connect_material_property(scalar(mat, "Roughness", 0.85, -300, 120, "Uniform"), "", unreal.MaterialProperty.MP_ROUGHNESS)
+    finish(mat, path)
+    mi_path = "/Game/LiveFeed/Bodycam/MI_Uniform_Navy"
+    if EAL.does_asset_exist(mi_path):
+        mi = EAL.load_asset(mi_path)
+    else:
+        mi = tools.create_asset("MI_Uniform_Navy", "/Game/LiveFeed/Bodycam", unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+    MEL.set_material_instance_parent(mi, mat)
+    EAL.save_loaded_asset(mi)
+
+
+def build_smoke_settings():
+    path = f"{WEAPON}/DA_GunSmoke"
+    if not EAL.does_asset_exist(path):
+        factory = unreal.DataAssetFactory()
+        factory.set_editor_property("data_asset_class", unreal.LFGunSmokeSettings)
+        tools.create_asset("DA_GunSmoke", WEAPON, unreal.LFGunSmokeSettings, factory)
+        unreal.log(f"RANGEASSETS: built {path}")
+    EAL.save_asset(path)
+
+
+folder(RANGE)
+folder(WEAPON)
+master = build_surface_master()
+build_surface_instances(master)
+build_fixture()
+build_target()
+build_hole()
+build_smoke()
+build_smoke_settings()
+build_uniform()
+unreal.log("RANGEASSETS: done")

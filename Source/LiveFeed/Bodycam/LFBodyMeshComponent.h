@@ -23,10 +23,10 @@ private:
 	struct FArm
 	{
 		int32 Upper = INDEX_NONE, Lower = INDEX_NONE, Hand = INDEX_NONE;
-		TArray<int32> UpperOnly, LowerOnly, HandChildren;
+		TArray<int32> UpperOnly, LowerOnly, HandChildren, LowerTwist;
 	};
 	void BuildArm(FArm& Arm, const TCHAR* Side);
-	void SolveArm(TArray<FTransform>& Pose, const FArm& Arm, const FTransform& HandTarget, const FVector& Outward) const;
+	void SolveArm(TArray<FTransform>& Pose, const FArm& Arm, const FTransform& HandTarget, const FVector& Outward, const class ULFBodycamSettings& S) const;
 	void ApplyHandgunIK(TArray<FTransform>& Pose, const class ALFBodycamCharacter& Character);
 	FArm ArmL, ArmR;
 	int32 ClavicleL = INDEX_NONE, ClavicleR = INDEX_NONE;

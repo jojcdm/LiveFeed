@@ -176,31 +176,90 @@ void ULFBodyMeshComponent::BuildArm(FArm& Arm, const TCHAR* Side)
 	for (int32 i = 0; i < Skeleton.GetNum(); ++i)
 	{
 		if (Skeleton.BoneIsChildOf(i, Arm.Hand)) Arm.HandChildren.Add(i);
-		else if (i != Arm.Hand && Skeleton.BoneIsChildOf(i, Arm.Lower)) Arm.LowerOnly.Add(i);
+		else if (i != Arm.Hand && Skeleton.BoneIsChildOf(i, Arm.Lower))
+		{
+			Arm.LowerOnly.Add(i);
+			if (Skeleton.GetBoneName(i).ToString().Contains(TEXT("twist")))
+			{
+				Arm.LowerTwist.Add(i);
+			}
+		}
 		else if (i != Arm.Lower && i != Arm.Hand && Skeleton.BoneIsChildOf(i, Arm.Upper)) Arm.UpperOnly.Add(i);
 	}
 }
 
-void ULFBodyMeshComponent::SolveArm(TArray<FTransform>& Pose, const FArm& Arm, const FTransform& HandTarget, const FVector& Outward) const
+namespace LFArm
+{
+	/** Scale along whichever local axis of the bone points down the segment (the mannequin's arm bones run along X). */
+	FVector AlongBoneScale(const FTransform& Bone, const FVector& SegmentDir, float K)
+	{
+		const FVector Local = Bone.GetRotation().UnrotateVector(SegmentDir).GetAbs();
+		FVector Scale(1.f);
+		Scale[Local.X >= Local.Y && Local.X >= Local.Z ? 0 : (Local.Y >= Local.Z ? 1 : 2)] = K;
+		return Scale;
+	}
+}
+
+void ULFBodyMeshComponent::SolveArm(TArray<FTransform>& Pose, const FArm& Arm, const FTransform& HandTarget, const FVector& Outward, const ULFBodycamSettings& S) const
 {
 	if (Arm.Upper == INDEX_NONE)
 	{
 		return;
 	}
 	const FTransform U0 = Pose[Arm.Upper], L0 = Pose[Arm.Lower], H0 = Pose[Arm.Hand];
+	// Officer-length arms: lengthen both segments before solving, so the IK uses the real reach.
+	const float K = FMath::Clamp(S.ArmLengthScale, 0.8f, 1.3f);
 	FTransform U = U0, L = L0, H = H0;
-	// Elbows hang down and a little out, as in a two-handed isosceles hold.
-	const FVector Pole = 0.5f * (U0.GetLocation() + HandTarget.GetLocation()) + FVector(0.f, 0.f, -30.f) + Outward * 18.f;
+	L.SetLocation(U0.GetLocation() + (L0.GetLocation() - U0.GetLocation()) * K);
+	H.SetLocation(L.GetLocation() + (H0.GetLocation() - L0.GetLocation()) * K);
+	const FTransform L1 = L, H1 = H;
+	// Elbows sit down and a little out, as in a two-handed isosceles hold with a soft bend.
+	const FVector Pole = 0.5f * (U0.GetLocation() + HandTarget.GetLocation()) + FVector(0.f, 0.f, -S.ElbowPoleDownCm) + Outward * S.ElbowPoleOutCm;
 	AnimationCore::SolveTwoBoneIK(U, L, H, Pole, HandTarget.GetLocation(), false, 1.0, 1.0);
 	H.SetRotation(HandTarget.GetRotation());
-	Pose[Arm.Upper] = U;
-	Pose[Arm.Lower] = L;
-	Pose[Arm.Hand] = H;
-	// Twist bones and fingers ride along with their segment.
-	const FTransform DU = U0.Inverse() * U, DL = L0.Inverse() * L, DH = H0.Inverse() * H;
-	for (int32 i : Arm.UpperOnly) Pose[i] = Pose[i] * DU;
-	for (int32 i : Arm.LowerOnly) Pose[i] = Pose[i] * DL;
-	for (int32 i : Arm.HandChildren) Pose[i] = Pose[i] * DH;
+	// Rigid deltas of each segment (the stretch is added afterwards, along the bone).
+	const FTransform DU = U0.Inverse() * FTransform(U.GetRotation(), U.GetLocation());
+	const FTransform DL = L1.Inverse() * FTransform(L.GetRotation(), L.GetLocation());
+	const FTransform DH = H1.Inverse() * FTransform(H.GetRotation(), H.GetLocation());
+	const FVector UpperDir = (L.GetLocation() - U.GetLocation()).GetSafeNormal();
+	const FVector LowerDir = (H.GetLocation() - L.GetLocation()).GetSafeNormal();
+	Pose[Arm.Upper] = FTransform(U.GetRotation(), U.GetLocation(), LFArm::AlongBoneScale(U, UpperDir, K));
+	Pose[Arm.Lower] = FTransform(L.GetRotation(), L.GetLocation(), LFArm::AlongBoneScale(L, LowerDir, K));
+	Pose[Arm.Hand] = FTransform(H.GetRotation(), H.GetLocation());
+	// Twist bones ride with their segment and stretch with it; fingers ride with the hand.
+	for (int32 i : Arm.UpperOnly)
+	{
+		FTransform B = Pose[i] * DU;
+		B.SetLocation(U.GetLocation() + (B.GetLocation() - U.GetLocation()) * K);
+		B.SetScale3D(LFArm::AlongBoneScale(B, UpperDir, K));
+		Pose[i] = B;
+	}
+	for (int32 i : Arm.LowerOnly)
+	{
+		FTransform B = FTransform(Pose[i].GetRotation(), U0.GetLocation() + (Pose[i].GetLocation() - U0.GetLocation()) * K) * DL;
+		B.SetScale3D(LFArm::AlongBoneScale(B, LowerDir, K));
+		Pose[i] = B;
+	}
+	for (int32 i : Arm.HandChildren)
+	{
+		const FTransform Rel = Pose[i].GetRelativeTransform(H0);
+		Pose[i] = Rel * Pose[Arm.Hand];
+	}
+	// The hand's roll about the forearm is shared out along the forearm twist bones, more of it near the wrist.
+	if (Arm.LowerTwist.Num() && S.ForearmTwistShare > 0.f)
+	{
+		const FQuat Ride = (H1 * DL).GetRotation();
+		const FQuat Delta = H.GetRotation() * Ride.Inverse();
+		FQuat Swing, Twist;
+		Delta.ToSwingTwist(LowerDir, Swing, Twist);
+		const float Angle = Twist.GetTwistAngle(LowerDir);
+		const float Len = FMath::Max(FVector::Dist(L.GetLocation(), H.GetLocation()), 1.f);
+		for (int32 i : Arm.LowerTwist)
+		{
+			const float Along = FMath::Clamp(FVector::Dist(Pose[i].GetLocation(), L.GetLocation()) / Len, 0.f, 1.f);
+			Pose[i].SetRotation(FQuat(LowerDir, Angle * Along * S.ForearmTwistShare) * Pose[i].GetRotation());
+		}
+	}
 }
 
 void ULFBodyMeshComponent::ApplyHandgunIK(TArray<FTransform>& Pose, const ALFBodycamCharacter& Character)
@@ -245,6 +304,7 @@ void ULFBodyMeshComponent::ApplyHandgunIK(TArray<FTransform>& Pose, const ALFBod
 		Roll(ClavicleR, ArmR.Upper, ClavicleRBones);
 	}
 	const FVector Across = (Pose[ArmR.Upper].GetLocation() - Pose[ArmL.Upper].GetLocation()).GetSafeNormal2D();
-	SolveArm(Pose, ArmR, HandR, Across);
-	SolveArm(Pose, ArmL, HandL, -Across);
+	const ULFBodycamSettings& S = *Character.GetBodycamSettings();
+	SolveArm(Pose, ArmR, HandR, Across, S);
+	SolveArm(Pose, ArmL, HandL, -Across, S);
 }

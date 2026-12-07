@@ -1,0 +1,271 @@
+// LIVE FEED - gun smoke: muzzle jet, buoyant cloud, ejection-port puff, hot-barrel wisp and indoor haze.
+//
+// Physics-based estimates (no measured source): propellant smoke leaves the muzzle as a short jet (3-6 m/s) that air
+// drag stops within ~0.1 s; the warm cloud then rises slowly (0.1-0.3 m/s), drifts with the air, spreads (size ~ sqrt t)
+// and thins out over 2-4 s indoors. Rapid fire leaves a faint haze that drifts and slowly clears.
+//
+// The puffs are simulated on the CPU (a few hundred at most) and drawn as lit, camera-facing translucent cards in one
+// instanced mesh, sorted back to front each frame. Lit (not unlit) so smoke shows in the weapon light and range lights
+// and barely in darkness. The material fades softly where a card meets geometry. Spawned in the same frame as the shot.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Engine/DataAsset.h"
+#include "GameFramework/Actor.h"
+#include "Subsystems/WorldSubsystem.h"
+#include "LFGunSmoke.generated.h"
+
+class UInstancedStaticMeshComponent;
+class UMaterialInstanceDynamic;
+
+/** Every gun-smoke number, as a data asset (DA_GunSmoke). All values are estimates [E]; tune by eye. */
+UCLASS(BlueprintType)
+class LIVEFEED_API ULFGunSmokeSettings : public UDataAsset
+{
+	GENERATED_BODY()
+
+public:
+	// --- Muzzle jet ---
+	UPROPERTY(EditAnywhere, Category="Muzzle Jet", meta=(ClampMin="0", ClampMax="20"))
+	int32 JetPuffs = 5;
+
+	UPROPERTY(EditAnywhere, Category="Muzzle Jet", meta=(Units="cm/s"))
+	float JetSpeedMin = 300.f;
+
+	UPROPERTY(EditAnywhere, Category="Muzzle Jet", meta=(Units="cm/s"))
+	float JetSpeedMax = 600.f;
+
+	/** Half-angle of the jet cone around the bore. */
+	UPROPERTY(EditAnywhere, Category="Muzzle Jet", meta=(ClampMin="0", ClampMax="60"))
+	float JetConeDeg = 10.f;
+
+	/** Drag time constant of the jet: speed falls to e^-1 in this time (0.03 s -> ~4% left at 0.1 s). */
+	UPROPERTY(EditAnywhere, Category="Muzzle Jet", meta=(Units="s"))
+	float JetDragSeconds = 0.03f;
+
+	UPROPERTY(EditAnywhere, Category="Muzzle Jet", meta=(Units="cm"))
+	float JetStartSizeCm = 5.f;
+
+	/** Peak opacity of one puff card (its soft, noisy edge averages far less). A shot's plume reads at about 0.05-0.15. */
+	UPROPERTY(EditAnywhere, Category="Muzzle Jet", meta=(ClampMin="0", ClampMax="1"))
+	float PuffOpacity = 0.35f;
+
+	// --- Cloud ---
+	/** Rise speed of the warm cloud (0.1-0.3 m/s). */
+	UPROPERTY(EditAnywhere, Category="Cloud", meta=(Units="cm/s"))
+	float RiseSpeed = 18.f;
+
+	/** How fast a puff takes up the rise speed and the air current once the jet has stopped. */
+	UPROPERTY(EditAnywhere, Category="Cloud", meta=(Units="s"))
+	float BuoyancySeconds = 0.5f;
+
+	/** Slow random swirl added to each puff. */
+	UPROPERTY(EditAnywhere, Category="Cloud", meta=(Units="cm/s"))
+	float TurbulenceSpeed = 5.f;
+
+	UPROPERTY(EditAnywhere, Category="Cloud", meta=(Units="Hz"))
+	float TurbulenceHz = 0.6f;
+
+	/** Puff diameter grows as size0 + Growth * sqrt(age). */
+	UPROPERTY(EditAnywhere, Category="Cloud")
+	float GrowthCmPerSqrtSecond = 16.f;
+
+	UPROPERTY(EditAnywhere, Category="Cloud", meta=(Units="cm"))
+	float MaxPuffSizeCm = 60.f;
+
+	/** Lifetime indoors (still air), +/-25% per puff. */
+	UPROPERTY(EditAnywhere, Category="Cloud", meta=(Units="s"))
+	float LifeSecondsIndoor = 3.f;
+
+	/** Outdoors the smoke is torn up and gone sooner. */
+	UPROPERTY(EditAnywhere, Category="Cloud", meta=(ClampMin="0.1", ClampMax="1"))
+	float OutdoorLifeScale = 0.5f;
+
+	UPROPERTY(EditAnywhere, Category="Cloud", meta=(Units="s"))
+	float FadeInSeconds = 0.03f;
+
+	// --- Ejection port ---
+	UPROPERTY(EditAnywhere, Category="Ejection Port", meta=(ClampMin="0", ClampMax="10"))
+	int32 PortPuffs = 2;
+
+	UPROPERTY(EditAnywhere, Category="Ejection Port", meta=(Units="cm/s"))
+	float PortSpeed = 90.f;
+
+	UPROPERTY(EditAnywhere, Category="Ejection Port", meta=(ClampMin="0", ClampMax="1"))
+	float PortOpacity = 0.2f;
+
+	UPROPERTY(EditAnywhere, Category="Ejection Port", meta=(Units="cm"))
+	float PortStartSizeCm = 2.f;
+
+	// --- Hot-barrel wisp after the last shot ---
+	/** The wisp starts once no shot has followed for this long. */
+	UPROPERTY(EditAnywhere, Category="Wisp", meta=(Units="s"))
+	float WispDelay = 0.15f;
+
+	UPROPERTY(EditAnywhere, Category="Wisp", meta=(Units="s"))
+	float WispSeconds = 1.6f;
+
+	UPROPERTY(EditAnywhere, Category="Wisp")
+	float WispPuffsPerSecond = 10.f;
+
+	UPROPERTY(EditAnywhere, Category="Wisp", meta=(ClampMin="0", ClampMax="1"))
+	float WispOpacity = 0.12f;
+
+	UPROPERTY(EditAnywhere, Category="Wisp", meta=(Units="cm"))
+	float WispStartSizeCm = 1.2f;
+
+	UPROPERTY(EditAnywhere, Category="Wisp", meta=(Units="s"))
+	float WispLifeSeconds = 1.5f;
+
+	/** Slide locked open on an empty magazine: more smoke curls out of the open chamber too. */
+	UPROPERTY(EditAnywhere, Category="Wisp")
+	float SlideLockWispScale = 1.8f;
+
+	// --- Indoor haze ---
+	UPROPERTY(EditAnywhere, Category="Haze", meta=(ClampMin="0", ClampMax="5"))
+	int32 HazePuffsPerShot = 1;
+
+	UPROPERTY(EditAnywhere, Category="Haze", meta=(Units="cm"))
+	float HazeStartSizeCm = 50.f;
+
+	UPROPERTY(EditAnywhere, Category="Haze")
+	float HazeGrowthCmPerSqrtSecond = 40.f;
+
+	UPROPERTY(EditAnywhere, Category="Haze", meta=(Units="cm"))
+	float HazeMaxSizeCm = 300.f;
+
+	UPROPERTY(EditAnywhere, Category="Haze", meta=(ClampMin="0", ClampMax="1"))
+	float HazeOpacity = 0.06f;
+
+	UPROPERTY(EditAnywhere, Category="Haze", meta=(Units="s"))
+	float HazeLifeSeconds = 14.f;
+
+	/** Global cap on haze puffs: the oldest goes first. */
+	UPROPERTY(EditAnywhere, Category="Haze", meta=(ClampMin="0", ClampMax="200"))
+	int32 MaxHazePuffs = 40;
+
+	// --- Look and budget ---
+	UPROPERTY(EditAnywhere, Category="Look")
+	FLinearColor SmokeColor = FLinearColor(0.72f, 0.72f, 0.70f);
+
+	/** Soft-particle fade: cards fade out this close to the surface behind them. */
+	UPROPERTY(EditAnywhere, Category="Look", meta=(Units="cm"))
+	float SoftFadeCm = 25.f;
+
+	/** Global cap on all puffs: the oldest goes first. */
+	UPROPERTY(EditAnywhere, Category="Look", meta=(ClampMin="16", ClampMax="4000"))
+	int32 MaxPuffs = 600;
+};
+
+/** The smoke simulation itself, with no rendering (also used by the tests). Units: cm, s. */
+struct LIVEFEED_API FLFSmokeSim
+{
+	enum class EKind : uint8 { Plume, Haze };
+
+	struct FPuff
+	{
+		FVector Pos = FVector::ZeroVector;
+		FVector Vel = FVector::ZeroVector;
+		float Age = 0.f;
+		float Life = 1.f;
+		float Size0 = 1.f;
+		float Growth = 0.f;
+		float MaxSize = 1.f;
+		float Opacity = 0.f;
+		float DragSeconds = 0.05f;
+		float Seed = 0.f;
+		float Spin = 0.f;
+		EKind Kind = EKind::Plume;
+	};
+
+	void Configure(const ULFGunSmokeSettings& InSettings) { Settings = &InSettings; }
+	void SetAmbient(const FVector& InAirCmS, bool bInIndoor) { Air = InAirCmS; bIndoor = bInIndoor; }
+
+	/** One shot: the muzzle jet, the ejection-port puff and (indoors) a haze puff. */
+	void EmitShot(const FVector& Muzzle, const FVector& BoreDir, const FVector& Port, const FVector& PortDir);
+
+	/** One small, slow puff of the hot-barrel wisp. */
+	void EmitWisp(const FVector& Pos, const FVector& Dir, float Strength);
+
+	void Step(float Dt);
+	void Reset() { Puffs.Reset(); }
+
+	int32 Num() const { return Puffs.Num(); }
+	int32 NumHaze() const;
+	const TArray<FPuff>& GetPuffs() const { return Puffs; }
+
+	float SizeOf(const FPuff& P) const;
+	float AlphaOf(const FPuff& P) const;
+
+	FRandomStream Random{ 0x5307E };
+
+private:
+	FPuff& Add(EKind Kind);
+	const ULFGunSmokeSettings& S() const { return Settings ? *Settings : *GetDefault<ULFGunSmokeSettings>(); }
+	float LifeScale() const { return bIndoor ? 1.f : S().OutdoorLifeScale; }
+
+	const ULFGunSmokeSettings* Settings = nullptr;
+	TArray<FPuff> Puffs;
+	FVector Air = FVector::ZeroVector;
+	bool bIndoor = false;
+};
+
+/** Draws one world's smoke: one instanced card mesh, rebuilt each frame after everything else has moved. */
+UCLASS(NotPlaceable, Transient)
+class LIVEFEED_API ALFGunSmokeActor : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	ALFGunSmokeActor();
+
+	virtual void Tick(float DeltaSeconds) override;
+
+	void Init(const ULFGunSmokeSettings& InSettings);
+	FLFSmokeSim& GetSim() { return Sim; }
+
+	/** Rebuilds the cards now (also called after an emit so the smoke shows in the shot's own frame). */
+	void UpdateCards();
+
+private:
+	UPROPERTY(VisibleAnywhere, Category="Smoke")
+	TObjectPtr<UInstancedStaticMeshComponent> Cards;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> MID;
+
+	FLFSmokeSim Sim;
+	TArray<int32> Order;
+};
+
+/** Per-world access to the gun smoke. Spawns the smoke actor on first use; nothing on a dedicated server. */
+UCLASS()
+class LIVEFEED_API ULFGunSmokeSubsystem : public UWorldSubsystem
+{
+	GENERATED_BODY()
+
+public:
+	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
+
+	void EmitShot(const FVector& Muzzle, const FVector& BoreDir, const FVector& Port, const FVector& PortDir);
+	void EmitWisp(const FVector& Pos, const FVector& Dir, float Strength);
+	void SetAmbient(const FVector& AirCmS, bool bIndoor);
+
+	const ULFGunSmokeSettings& GetSettings();
+
+	/** The live simulation, or null when nothing has been emitted yet (or on a dedicated server). */
+	const FLFSmokeSim* GetSim() const;
+
+private:
+	ALFGunSmokeActor* GetActor();
+
+	UPROPERTY(Transient)
+	TObjectPtr<ALFGunSmokeActor> Actor;
+
+	UPROPERTY(Transient)
+	TObjectPtr<const ULFGunSmokeSettings> Settings;
+
+	FVector Air = FVector::ZeroVector;
+	bool bIndoor = false;
+};

@@ -20,6 +20,7 @@ public:
 	virtual void DrawHUD() override;
 
 private:
+	void DrawRangeReadout(const class ALFBodycamCharacter& Char);
 	void DrawOutlinedText(const FString& Text, float X, float Y, float Scale, bool bRightAlign, const FLinearColor& Color = FLinearColor(0.95f, 0.95f, 0.95f));
 	void DrawDot(const FVector2D& Center, float Radius, const FLinearColor& Color);
 	void DrawBox(float X, float Y, float W, float H, const FLinearColor& Color);

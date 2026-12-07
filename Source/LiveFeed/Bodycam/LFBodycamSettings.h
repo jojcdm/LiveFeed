@@ -489,6 +489,30 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="12"))
 	float AimShoulderProtractionCm = 6.f;
 
+	/** Upper arm and forearm length vs the mannequin. Mannequin 27.8 + 27.3 cm; ANSUR II male means are 33.6 + 26.9 cm
+	 *  (acromion-elbow, elbow-wrist), so a duty officer's arms are ~10% longer. Stretches along the bone only. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0.9", ClampMax="1.25"))
+	float ArmLengthScale = 1.10f;
+
+	/** How far the aimed arms extend: 1 = locked straight. A slight bend lets the elbows sit down and out. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0.85", ClampMax="1"))
+	float AimArmExtension = 0.93f;
+
+	/** Elbow pole: below and outside the shoulder-hand line (cm), as in an isosceles hold. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	float ElbowPoleDownCm = 60.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	float ElbowPoleOutCm = 14.f;
+
+	/** Share of the hand's roll about the forearm that the forearm twist bones take (stops candy-wrapper wrists). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="1"))
+	float ForearmTwistShare = 0.7f;
+
+	/** Dark duty uniform and gloves on the body instead of the mannequin's white plastic. Empty = keep the mannequin. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	TSoftObjectPtr<UMaterialInterface> UniformMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/LiveFeed/Bodycam/MI_Uniform_Navy.MI_Uniform_Navy")));
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0.05", ClampMax="2"))
 	float AimRaiseSeconds = 0.35f;
 

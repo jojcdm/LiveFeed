@@ -1,0 +1,153 @@
+"""Build /Game/LiveFeed/Maps/Lvl_Range: a 25 m, 6-lane indoor police range for checking gun mechanics.
+
+Layout (cm, +X is downrange, the firing line is X = 0):
+  - concrete floor, painted block side walls, acoustic ceiling at 3.2 m
+  - lane partitions and a shelf at the firing line, rubber-faced side and overhead baffles
+  - angled steel deflector and a rubber-granulate trap at the back (25-30 m)
+  - paper targets on stands at 3, 7, 15 and 25 m (and two more at 7 and 15 m in the outer lanes)
+  - 33 overhead strip lights (5000 K LED, about 400 lux at the firing line); L switches them off (night mode)
+The player starts in lane 3, 1.2 m behind the firing line, facing the 7 m target.
+
+Needs the C++ classes (LFRangeTarget, LFRangeManager) and Scripts/create_range_assets.py run first.
+Run: UnrealEditor-Cmd.exe LiveFeed.uproject -run=pythonscript -script=Scripts/create_range_map.py
+"""
+
+import unreal
+
+DST = "/Game/LiveFeed/Maps/Lvl_Range"
+R = "/Game/LiveFeed/Range"
+
+actors = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+levels = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
+EAL = unreal.EditorAssetLibrary
+
+CUBE = EAL.load_asset("/Engine/BasicShapes/Cube.Cube")
+
+
+def mat(name):
+    return EAL.load_asset(f"{R}/{name}")
+
+
+if EAL.does_asset_exist(DST):
+    unreal.EditorLoadingAndSavingUtils.load_map(DST)
+    for a in actors.get_all_level_actors():
+        if not isinstance(a, (unreal.WorldSettings, unreal.Brush)):
+            actors.destroy_actor(a)
+elif not levels.new_level(DST, False):
+    raise RuntimeError("could not create " + DST)
+
+
+# NB: unreal.Rotator's positional order is (roll, pitch, yaw): always pass keywords.
+def box(label, centre, size, material, rot=unreal.Rotator(roll=0.0, pitch=0.0, yaw=0.0), tags=None, shadow=True, collide=True):
+    a = actors.spawn_actor_from_class(unreal.StaticMeshActor, unreal.Vector(*centre), rot)
+    a.set_actor_label(label)
+    a.set_actor_scale3d(unreal.Vector(size[0] / 100.0, size[1] / 100.0, size[2] / 100.0))
+    smc = a.static_mesh_component
+    smc.set_static_mesh(CUBE)
+    smc.set_material(0, material)
+    smc.set_cast_shadow(shadow)
+    if not collide:
+        smc.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
+    if tags:
+        a.tags = [unreal.Name(t) for t in tags]
+    return a
+
+
+LENGTH_FRONT, LENGTH_BACK = -600.0, 3000.0
+HALF_W, HEIGHT = 450.0, 320.0
+LEN = LENGTH_BACK - LENGTH_FRONT
+MID_X = 0.5 * (LENGTH_FRONT + LENGTH_BACK)
+
+concrete, wall, baffle, steel = mat("MI_Range_Concrete"), mat("MI_Range_Wall"), mat("MI_Range_Baffle"), mat("MI_Range_Steel")
+berm, ceiling, bench, paint = mat("MI_Range_Berm"), mat("MI_Range_Ceiling"), mat("MI_Range_Bench"), mat("MI_Range_Paint")
+fixture_mat = EAL.load_asset(f"{R}/M_RangeFixture")
+
+# Shell.
+box("Floor", (MID_X, 0, -10), (LEN, 2 * HALF_W + 40, 20), concrete)
+box("Ceiling", (MID_X, 0, HEIGHT + 10), (LEN, 2 * HALF_W + 40, 20), ceiling)
+box("Wall_L", (MID_X, -HALF_W - 10, HEIGHT / 2), (LEN, 20, HEIGHT), wall)
+box("Wall_R", (MID_X, HALF_W + 10, HEIGHT / 2), (LEN, 20, HEIGHT), wall)
+box("Wall_Rear", (LENGTH_FRONT - 10, 0, HEIGHT / 2), (20, 2 * HALF_W, HEIGHT), wall)
+box("Wall_Back", (LENGTH_BACK + 10, 0, HEIGHT / 2), (20, 2 * HALF_W, HEIGHT), steel)
+
+# Floor paint: firing line, and thin distance marks at 3, 7, 15 and 25 m.
+box("Line_Firing", (0, 0, 0.3), (10, 2 * HALF_W, 0.6), paint, shadow=False, collide=False)
+for d in (3, 7, 15, 25):
+    box(f"Line_{d}m", (d * 100.0, 0, 0.3), (4, 2 * HALF_W, 0.6), paint, shadow=False, collide=False)
+
+# Firing line: partitions between the six 1.5 m lanes, a shelf in each lane.
+for y in (-300, -150, 0, 150, 300):
+    box(f"Partition_{y}", (-60, y, 95), (160, 6, 190), baffle)
+for i in range(6):
+    y = -375 + 150 * i
+    box(f"Shelf_{i + 1}", (-12, y, 98), (36, 138, 4), bench)
+
+# Side baffles: angled rubber-faced panels along both walls every 3 m.
+for x in range(300, 2700, 300):
+    for side in (-1, 1):
+        box(f"SideBaffle_{x}_{'L' if side < 0 else 'R'}", (x, side * (HALF_W - 35), 150), (90, 8, 260), baffle,
+            rot=unreal.Rotator(roll=0.0, pitch=0.0, yaw=side * 30.0))
+# Overhead baffles: angled panels across the range, so a high shot can't leave it.
+for x in range(500, 2600, 400):
+    box(f"OverheadBaffle_{x}", (x, 0, 265), (110, 2 * HALF_W - 20, 6), baffle, rot=unreal.Rotator(roll=0.0, pitch=-35.0, yaw=0.0))
+
+# Bullet trap: rubber granulate berm under an angled steel deflector.
+box("Deflector", (2780, 0, 160), (440, 2 * HALF_W - 4, 3), steel, rot=unreal.Rotator(roll=0.0, pitch=42.0, yaw=0.0))
+box("Berm", (2880, 0, 55), (240, 2 * HALF_W - 4, 110), berm)
+
+# Targets.
+targets = [(1, 7), (2, 3), (3, 7), (4, 15), (5, 25), (6, 15)]
+for lane, dist in targets:
+    y = -375 + 150 * (lane - 1)
+    t = actors.spawn_actor_from_class(unreal.LFRangeTarget, unreal.Vector(dist * 100.0, y, 0), unreal.Rotator(0, 0, 0))
+    t.set_actor_label(f"Target_L{lane}_{dist}m")
+    t.set_editor_property("distance_m", float(dist))
+
+# Overhead strip lights: 11 rows x 3, 5000 K LED. Each a 4500 lm rect light under a glowing diffuser.
+n = 0
+for x in range(-450, 2700, 300):
+    for y in (-300, 0, 300):
+        n += 1
+        box(f"Fixture_{n}", (x, y, HEIGHT - 3), (130, 18, 5), fixture_mat, tags=["RangeFixture"], shadow=False, collide=False)
+        lt = actors.spawn_actor_from_class(unreal.RectLight, unreal.Vector(x, y, HEIGHT - 8), unreal.Rotator(roll=0, pitch=-90, yaw=0))
+        lt.set_actor_label(f"RangeLight_{n}")
+        lt.tags = [unreal.Name("RangeLight")]
+        c = lt.get_component_by_class(unreal.RectLightComponent)
+        c.set_editor_property("mobility", unreal.ComponentMobility.MOVABLE)
+        c.set_editor_property("intensity_units", unreal.LightUnits.LUMENS)
+        c.set_intensity(4500.0)
+        c.set_editor_property("use_temperature", True)
+        c.set_editor_property("temperature", 5000.0)
+        c.set_editor_property("source_width", 120.0)
+        c.set_editor_property("source_height", 12.0)
+        c.set_editor_property("barn_door_angle", 70.0)
+        c.set_editor_property("attenuation_radius", 1400.0)
+        # Shadows only from the lights over the shooter and the near targets (cost).
+        c.set_editor_property("cast_shadows", -150 <= x <= 750)
+
+# Night mode keeps one dim green exit light at the rear wall.
+ex = actors.spawn_actor_from_class(unreal.PointLight, unreal.Vector(LENGTH_FRONT + 20, 300, 230), unreal.Rotator(0, 0, 0))
+ex.set_actor_label("NightLight_Exit")
+ex.tags = [unreal.Name("NightLight")]
+ec = ex.get_component_by_class(unreal.PointLightComponent)
+ec.set_editor_property("mobility", unreal.ComponentMobility.MOVABLE)
+ec.set_editor_property("intensity_units", unreal.LightUnits.LUMENS)
+ec.set_intensity(25.0)
+ec.set_light_color(unreal.LinearColor(0.2, 1.0, 0.3, 1.0))
+ec.set_editor_property("attenuation_radius", 600.0)
+
+# A little bounce so the corners aren't pure black (no sky indoors).
+sky = actors.spawn_actor_from_class(unreal.SkyLight, unreal.Vector(0, 0, 200))
+sky.set_actor_label("SkyLight_Fill")
+sc = sky.get_component_by_class(unreal.SkyLightComponent)
+sc.set_editor_property("mobility", unreal.ComponentMobility.MOVABLE)
+sc.set_editor_property("source_type", unreal.SkyLightSourceType.SLS_SPECIFIED_CUBEMAP)
+sc.set_intensity(0.0)
+
+mgr = actors.spawn_actor_from_class(unreal.LFRangeManager, unreal.Vector(0, 0, 0))
+mgr.set_actor_label("RangeManager")
+
+actors.spawn_actor_from_class(unreal.PlayerStart, unreal.Vector(-120, -75, 100), unreal.Rotator(0, 0, 0)).set_actor_label("PlayerStart")
+
+levels.save_current_level()
+unreal.log("RANGEMAP: saved %s (%d lights)" % (DST, n))

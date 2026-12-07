@@ -92,6 +92,14 @@ public:
 	/** Muzzle position and barrel direction right now (the bullet's real start point and heading). */
 	void GetMuzzle(FVector& OutOrigin, FVector& OutDirection) const;
 
+	/** Ejection port position and the direction cases and port smoke leave it. */
+	void GetEjectionPort(FVector& OutPos, FVector& OutDirection) const;
+
+	/** Range debug readout (F1): shots since the last reset and the time between the last two shots. */
+	bool IsRangeReadoutOn() const { return bRangeReadout; }
+	int32 GetShotCount() const { return ShotCount; }
+	float GetLastSplit() const { return LastSplit; }
+
 protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Bodycam")
 	TObjectPtr<ULFBodycamRigComponent> BodycamRig;
@@ -176,6 +184,9 @@ protected:
 	UFUNCTION(Server, Reliable)
 	void ServerSetAim(bool bAim, bool bCompressed);
 
+	UFUNCTION(Server, Reliable)
+	void ServerResetRange();
+
 private:
 	bool bAnimatedGrip = false;
 	bool bHandgun = false;
@@ -196,6 +207,11 @@ private:
 	void Input_Reload();
 	void Input_Holster();
 	void Input_Compressed();
+	void Input_RangeLights();
+	void Input_RangeReset();
+	void Input_RangeReadout();
+	void EmitGunSmoke();
+	void TickGunSmokeWisp(float DeltaSeconds);
 	void BuildInput();
 	void UpdateMovementSpeed();
 	void SetSprinting(bool bNew);
@@ -234,6 +250,17 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UInputAction> ReloadAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> HolsterAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> CompressedAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> RangeLightsAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> RangeResetAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> RangeReadoutAction;
+
+	// Range readout and gun-smoke wisp bookkeeping (local).
+	bool bRangeReadout = false;
+	int32 ShotCount = 0;
+	double LastShotTime = -1.0;
+	float LastSplit = 0.f;
+	double LastSmokeShotTime = -100.0;
+	float WispAccumulator = 0.f;
 
 	FVector2D LastMoveInput = FVector2D::ZeroVector;   // raw key/stick input
 	FVector2D SmoothedMove = FVector2D::ZeroVector;    // ramped input actually applied

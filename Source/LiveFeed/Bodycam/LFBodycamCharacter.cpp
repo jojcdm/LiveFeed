@@ -3,6 +3,9 @@
 #include "Bodycam/LFBodyMeshComponent.h"
 #include "Bodycam/LFBodycamRigComponent.h"
 #include "Bodycam/LFBodycamSettings.h"
+#include "Range/LFRangeManager.h"
+#include "Range/LFRangeTarget.h"
+#include "Weapon/LFGunSmoke.h"
 #include "Weapon/LFMuzzleFlashComponent.h"
 #include "Weapon/LFWeaponDynamicsComponent.h"
 #include "Weapon/LFWeaponProfile.h"
@@ -26,6 +29,7 @@
 #include "InputActionValue.h"
 #include "InputMappingContext.h"
 #include "InputModifiers.h"
+#include "EngineUtils.h"
 #include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
 
@@ -150,6 +154,17 @@ void ALFBodycamCharacter::BeginPlay()
 	}
 	// The handgun pose is computed in this actor's tick; the body's IK reads it, so tick first.
 	GetMesh()->AddTickPrerequisiteActor(this);
+	// Dark duty uniform and gloves instead of the mannequin's white plastic (the arms are in shot when armed).
+	if (IsArmed())
+	{
+		if (UMaterialInterface* Uniform = S->UniformMaterial.LoadSynchronous())
+		{
+			for (int32 i = 0; i < GetMesh()->GetNumMaterials(); ++i)
+			{
+				GetMesh()->SetMaterial(i, Uniform);
+			}
+		}
+	}
 	if (HasAuthority())
 	{
 		bFlashlightOn = S->bFlashlightStartsOn;
@@ -289,6 +304,7 @@ void ALFBodycamCharacter::Tick(float DeltaSeconds)
 	BodycamRig->SetWeaponDynamics(WeaponDynamics->GetAimDeviation(), -WeaponDynamics->GetWeaponOffset().GetLocation().X,
 		WeaponDynamics->GetCameraKick(), WeaponDynamics->GetCameraKickBackCm());
 	TickGunState(DeltaSeconds);
+	TickGunSmokeWisp(DeltaSeconds);
 	if (bHandgun)
 	{
 		UpdateHandgunPose(DeltaSeconds);
@@ -478,7 +494,75 @@ void ALFBodycamCharacter::HandleShot(const FLFShotInfo& Shot)
 	GetMuzzle(Origin, Direction);
 	PlayShotFX(Shot);
 	SpawnBrass();
+	EmitGunSmoke();
+	const double Now = GetWorld()->GetTimeSeconds();
+	LastSplit = LastShotTime >= 0.0 ? float(Now - LastShotTime) : 0.f;
+	LastShotTime = Now;
+	++ShotCount;
 	ServerFire(Origin, Direction);
+}
+
+void ALFBodycamCharacter::GetEjectionPort(FVector& OutPos, FVector& OutDirection) const
+{
+	FVector Muzzle, Bore;
+	GetMuzzle(Muzzle, Bore);
+	if (bHandgun)
+	{
+		// LF-9 mesh frame: +Y barrel, +Z up, -X right. The port is on the right of the slide, above the chamber.
+		const FTransform Xf = GunMesh()->GetComponentTransform();
+		OutPos = Xf.TransformPosition(FVector(-1.4f, 7.f, 10.5f));
+		OutDirection = Xf.TransformVectorNoScale(FVector(-1.f, 0.f, 0.6f)).GetSafeNormal();
+		return;
+	}
+	// Rifle: about 45 cm behind the muzzle, on the right.
+	const FVector Right = FVector::CrossProduct(FVector::UpVector, Bore).GetSafeNormal();
+	OutPos = Muzzle - Bore * 45.f + Right * 3.f;
+	OutDirection = (Right + FVector(0.f, 0.f, 0.5f)).GetSafeNormal();
+}
+
+void ALFBodycamCharacter::EmitGunSmoke()
+{
+	if (ULFGunSmokeSubsystem* Smoke = GetWorld()->GetSubsystem<ULFGunSmokeSubsystem>())
+	{
+		FVector Muzzle, Bore, Port, PortDir;
+		GetMuzzle(Muzzle, Bore);
+		GetEjectionPort(Port, PortDir);
+		Smoke->EmitShot(Muzzle, Bore, Port, PortDir);
+		LastSmokeShotTime = GetWorld()->GetTimeSeconds();
+		WispAccumulator = 0.f;
+	}
+}
+
+void ALFBodycamCharacter::TickGunSmokeWisp(float DeltaSeconds)
+{
+	// After the last shot of a string the hot barrel (and an open chamber at slide lock) keeps smoking a little.
+	ULFGunSmokeSubsystem* Smoke = GetWorld()->GetSubsystem<ULFGunSmokeSubsystem>();
+	if (!Smoke || !bGunVisible || GetNetMode() == NM_DedicatedServer)
+	{
+		return;
+	}
+	const ULFGunSmokeSettings& Set = Smoke->GetSettings();
+	const float Since = float(GetWorld()->GetTimeSeconds() - LastSmokeShotTime);
+	if (Since < Set.WispDelay || Since > Set.WispDelay + Set.WispSeconds)
+	{
+		return;
+	}
+	const bool bLocked = IsLocallyControlled() ? WeaponDynamics->IsSlideLocked() : false;
+	const float Fade = 1.f - (Since - Set.WispDelay) / FMath::Max(Set.WispSeconds, 0.01f);
+	const float Strength = Fade * (bLocked ? Set.SlideLockWispScale : 1.f);
+	WispAccumulator += Set.WispPuffsPerSecond * DeltaSeconds * (bLocked ? 1.5f : 1.f);
+	FVector Muzzle, Bore, Port, PortDir;
+	GetMuzzle(Muzzle, Bore);
+	GetEjectionPort(Port, PortDir);
+	while (WispAccumulator >= 1.f)
+	{
+		WispAccumulator -= 1.f;
+		Smoke->EmitWisp(Muzzle + Bore * 0.5f, Bore, Strength);
+		if (bLocked)
+		{
+			Smoke->EmitWisp(Port, PortDir, Strength * 0.8f);
+		}
+	}
 }
 
 void ALFBodycamCharacter::PlayShotFX(const FLFShotInfo& Shot)
@@ -563,6 +647,7 @@ void ALFBodycamCharacter::MulticastFireFX_Implementation(FVector_NetQuantize Imp
 		PlayShotFX(Shot);
 		RemoteSlideStart = GetWorld()->GetTimeSeconds();
 		SpawnBrass();
+		EmitGunSmoke();
 	}
 #if ENABLE_DRAW_DEBUG
 	if (bHit)
@@ -600,6 +685,9 @@ void ALFBodycamCharacter::BuildInput()
 	ReloadAction = MakeAction(this, TEXT("IA_Reload"), EInputActionValueType::Boolean);
 	HolsterAction = MakeAction(this, TEXT("IA_Holster"), EInputActionValueType::Boolean);
 	CompressedAction = MakeAction(this, TEXT("IA_CompressedReady"), EInputActionValueType::Boolean);
+	RangeLightsAction = MakeAction(this, TEXT("IA_RangeLights"), EInputActionValueType::Boolean);
+	RangeResetAction = MakeAction(this, TEXT("IA_RangeReset"), EInputActionValueType::Boolean);
+	RangeReadoutAction = MakeAction(this, TEXT("IA_RangeReadout"), EInputActionValueType::Boolean);
 
 	auto Swizzle = [this]() { return NewObject<UInputModifierSwizzleAxis>(MappingContext); };
 	auto Negate = [this](bool bX, bool bY)
@@ -644,6 +732,9 @@ void ALFBodycamCharacter::BuildInput()
 	MappingContext->MapKey(HolsterAction, EKeys::Gamepad_DPad_Down);
 	MappingContext->MapKey(CompressedAction, EKeys::V);
 	MappingContext->MapKey(CompressedAction, EKeys::Gamepad_DPad_Left);
+	MappingContext->MapKey(RangeLightsAction, EKeys::L);
+	MappingContext->MapKey(RangeResetAction, EKeys::T);
+	MappingContext->MapKey(RangeReadoutAction, EKeys::F1);
 }
 
 void ALFBodycamCharacter::PawnClientRestart()
@@ -705,6 +796,9 @@ void ALFBodycamCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 	EIC->BindAction(ReloadAction, ETriggerEvent::Started, this, &ALFBodycamCharacter::Input_Reload);
 	EIC->BindAction(HolsterAction, ETriggerEvent::Started, this, &ALFBodycamCharacter::Input_Holster);
 	EIC->BindAction(CompressedAction, ETriggerEvent::Started, this, &ALFBodycamCharacter::Input_Compressed);
+	EIC->BindAction(RangeLightsAction, ETriggerEvent::Started, this, &ALFBodycamCharacter::Input_RangeLights);
+	EIC->BindAction(RangeResetAction, ETriggerEvent::Started, this, &ALFBodycamCharacter::Input_RangeReset);
+	EIC->BindAction(RangeReadoutAction, ETriggerEvent::Started, this, &ALFBodycamCharacter::Input_RangeReadout);
 }
 
 void ALFBodycamCharacter::Input_Move(const FInputActionValue& Value)
@@ -836,6 +930,33 @@ void ALFBodycamCharacter::SetCompressed(bool bCompressed)
 void ALFBodycamCharacter::Input_AimStart() { SetAimHeld(true); }
 void ALFBodycamCharacter::Input_AimStop() { SetAimHeld(false); }
 void ALFBodycamCharacter::Input_Compressed() { SetCompressed(!bCompressedReady); }
+
+void ALFBodycamCharacter::Input_RangeLights()
+{
+	// Lighting is local: each player can check the dark on their own screen.
+	if (ALFRangeManager* Range = ALFRangeManager::Find(GetWorld()))
+	{
+		Range->ToggleNight();
+	}
+}
+
+void ALFBodycamCharacter::Input_RangeReset()
+{
+	ShotCount = 0;
+	LastShotTime = -1.0;
+	LastSplit = 0.f;
+	ServerResetRange();
+}
+
+void ALFBodycamCharacter::Input_RangeReadout() { bRangeReadout = !bRangeReadout; }
+
+void ALFBodycamCharacter::ServerResetRange_Implementation()
+{
+	for (TActorIterator<ALFRangeTarget> It(GetWorld()); It; ++It)
+	{
+		It->ClearHoles();
+	}
+}
 
 void ALFBodycamCharacter::Input_Reload()
 {
@@ -1006,7 +1127,7 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 		{
 			const FName GripSocket = S->RifleGripSocket;
 			const FVector Sh = Body->GetBoneLocation(UpperR), El = Body->GetBoneLocation(TEXT("lowerarm_r")), Wr = Body->GetBoneLocation(TEXT("hand_r"));
-			const float Reach = 0.98f * (FVector::Dist(Sh, El) + FVector::Dist(El, Wr) + FVector::Dist(Wr, Body->GetSocketLocation(GripSocket)));
+			const float Reach = S->AimArmExtension * (FVector::Dist(Sh, El) + FVector::Dist(El, Wr) + FVector::Dist(Wr, Body->GetSocketLocation(GripSocket)));
 			const FQuat GunPrev = FRotationMatrix::MakeFromYZ(AimSpring.Dir, Up).ToQuat();
 			const FVector W = Eye - GunPrev.RotateVector(S->PistolSightFromGrip) - Sh;
 			const float B = FVector::DotProduct(W, Look);

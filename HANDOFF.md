@@ -37,6 +37,9 @@ The first location is the **Bluebird Motor Inn**, a rainy, run-down motel at nig
 | H | Holster / draw the handgun |
 | V | Compressed ready (gun tucked to the chest) on/off |
 | F | Weapon light on/off |
+| L | Range only: range lights on/off (night mode) |
+| T | Range only: reset the targets (clears holes and the shot counter) |
+| F1 | Range only: debug readout (shots, last split, holes, group size, zone) |
 
 **Almost everything is tunable without code.** Open `Content/LiveFeed/Bodycam/DA_Bodycam`. Its sliders are grouped as follows:
 1. Mount
@@ -109,8 +112,32 @@ Motion layers, all summed per frame:
 - **How the pose works:** the character computes where the gun grip should be each frame. `LFBodyMeshComponent` solves both arms to it with two-bone IK and pushes the shoulders forward when aiming. The support hand rides on the gun except during the draw and reload.
 - **Network:** the server owns the ammo count and the gun state. It allows a shot up to 70° off the view for the handgun (low ready points down), 35° for the rifle.
 - **Screenshots:** `Saved/Handgun/` (low ready, aiming, mid-recoil, reload).
-- **Limits:** the mannequin's arms are too short for the spec's 55–65 cm sight distance, so the sight sits about 42 cm from the eye. One-handed mode has no key yet (`SetOneHanded`). No magazine mesh in the hand during reload. Other players don't see the slide lock. Sound is a placeholder.
+- **Arms (fixed 2026-12-07, before/after in `Saved/ArmFix/`):** the aimed arms were the mannequin's white plastic, 55 cm long, nearly locked straight, with the wrist twisted on its own. Now:
+  - the body wears a dark navy uniform (`MI_Uniform_Navy`, setting `UniformMaterial`)
+  - upper arm and forearm are 10% longer along the bone (`ArmLengthScale`, from ANSUR II male means of 33.6 + 26.9 cm vs the mannequin's 27.8 + 27.3)
+  - a soft elbow bend (`AimArmExtension` 0.93) with the elbows pulled down and out (`ElbowPoleDownCm` 60, `ElbowPoleOutCm` 14)
+  - 70% of the hand's roll goes into the forearm twist bones (`ForearmTwistShare`), so wrists no longer candy-wrap
+- **Limits:** with the bend, the sight sits about 44 cm from the eye (spec 55–65 cm; the muzzle is 64 cm from the eye). The chest lens is 27 cm below the eyes and 13 cm below the shoulders, so arms raised to eye level come into the frame from the sides and top, not from the lower edge; lowering the elbows further would need a lower lens or a lower hold. One-handed mode has no key yet (`SetOneHanded`). No magazine mesh in the hand during reload. Other players don't see the slide lock. Sound is a placeholder.
 - **Files of the hands agent touched:** `LFBodyMeshComponent.*` (arm IK), `LFBodycamSettings.h` (section 11 Handgun), `LFBodycamCharacter.*`, `LFBodycamRigComponent.cpp`.
+
+### Shooting range: `Lvl_Range` (the default map since 2026-12-07), `Source/LiveFeed/Range/`
+
+- Indoor police-style range, 25 m and 6 lanes of 1.5 m: concrete floor, painted block walls, lane partitions and shelves at the firing line, angled rubber-faced side and overhead baffles, and an angled steel deflector over a rubber trap at the back.
+- 33 overhead 5000 K LED strips (4500 lm each, about 400 lux). **L** turns them off for night mode, leaving a dim green exit light, so the weapon light, flash and exposure can be checked in the dark.
+- Paper targets on stands (`ALFRangeTarget`): a generic silhouette with scoring zones, 58 × 88 cm, at 3, 7, 15 and 25 m (and 7 m and 15 m in the outer lanes). The player starts in lane 3, facing the 7 m target.
+- A bullet that hits the paper leaves a 9 mm hole that stays until **T**. The server registers the hole from the shot's point damage and replicates it. Holes are too small to see from the firing line on a 720p bodycam, so use the **F1** readout for groups.
+- `ALFRangeManager` also sets the range ventilation for gun smoke: 0.3 m/s downrange (NIOSH asks 0.25–0.5 m/s at the firing line), indoors.
+- Rebuild with `Scripts/create_range_assets.py`, then `Scripts/create_range_map.py`.
+- Screenshots: `Saved/Range/`.
+
+### Gun smoke: `Source/LiveFeed/Weapon/LFGunSmoke.*`, tunables in `Content/LiveFeed/Weapon/DA_GunSmoke`
+
+- Every shot: a forward muzzle jet (3–6 m/s, stopped by drag within 0.1 s) that becomes a slow warm cloud rising at about 0.18 m/s, drifting with the air, spreading (size grows with √t) and thinning out over about 3 s indoors (half that outdoors). Plus a small puff from the ejection port.
+- After the last shot of a string, a hot-barrel wisp for 1.6 s, stronger at slide lock (it also curls out of the open chamber).
+- Indoors, each shot adds a large faint haze puff (14 s life, capped at 40). It drifts downrange with the ventilation and slowly clears. All puffs are capped at 600.
+- Drawn as lit translucent cards (one instanced mesh, sorted back to front) with a soft fade against walls. Smoke is faint under the range lights and glows in the weapon light at night. It appears in the shot's own frame; the flash stays a single frame.
+- Deviation from the brief: the puffs are simulated on the CPU, not as Niagara GPU sprites, because Niagara systems can't be built by script here. A few hundred puffs cost very little. The card opacity is carried in each card's Z scale, because per-instance custom data read as 0 in this translucent material.
+- All values are estimates. Screenshots: `Saved/GunSmoke/`.
 
 ### Weapon handling: `Source/LiveFeed/Weapon/` (full details and sources in its `README.md`)
 
@@ -119,7 +146,7 @@ Motion layers, all summed per frame:
 - Hold sway is band-limited noise (posture, breathing, tremor) plus a heartbeat. Moving raises it, crouching lowers it, and sprinting builds exertion.
 - Muzzle flash: 2.2 ms at 2200 K, as a 30 fps rolling-shutter bodycam captures it. The flash shows for one or two frames and lights only the rows that were exposing, then auto-exposure dips. 18% of shots get a secondary flash.
 - Semi-auto by default: one shot per click. Set `bSemiAuto` off in a weapon profile for full-auto at 800 rpm.
-- Tests: `Automation RunTests LiveFeed.Weapon` (12 tests, all passing: 6 rifle, 6 pistol).
+- Tests: `Automation RunTests LiveFeed` (15 tests, all passing: 6 rifle, 6 pistol, 2 smoke, 1 range bullet holes).
 - **Known issue (hands owner):** the animated rifle pose (`ABP_TP_Rifle`) points the barrel about 16° away from where you look. Shots go where the barrel points, so they land off view-centre. The rifle pose needs to shoulder or aim the gun along the control rotation.
 
 ### Real bodycam reference: `BWC_REFERENCE.md`
@@ -146,7 +173,8 @@ The burned-in overlay:
 
 ### Maps
 
-- `Content/LiveFeed/Maps/Lvl_TestNight` (startup and default) is the test arena at night. It has a dim moon, a 3800 K greenish fluorescent, a 2400 K sodium lamp and a dim corner. The player spawns facing a wall 5 m away. Rebuild it with `Scripts/create_night_test_map.py`.
+- `Content/LiveFeed/Maps/Lvl_Range` (startup and default) is the indoor shooting range described above.
+- `Content/LiveFeed/Maps/Lvl_TestNight` is the test arena at night. It has a dim moon, a 3800 K greenish fluorescent, a 2400 K sodium lamp and a dim corner. The player spawns facing a wall 5 m away. Rebuild it with `Scripts/create_night_test_map.py`.
 - `Content/FirstPerson/Lvl_FirstPerson` is the original daytime template map.
 
 ### Mocap data: `MocapData/`
@@ -161,6 +189,8 @@ The burned-in overlay:
 |---|---|
 | `Scripts/create_bodycam_assets.py` | Builds the lens material, the DA_Bodycam data asset and the streak bloom kernel |
 | `Scripts/create_night_test_map.py` | Builds the night map |
+| `Scripts/create_range_assets.py` | Builds the range, target, bullet-hole, smoke and uniform materials and DA_GunSmoke |
+| `Scripts/create_range_map.py` | Builds the shooting range map |
 | `Scripts/extract_cmu_chest_strides.py` | Builds the mocap step library |
 | `Scripts/fix_default_map_gamemode.py` | One-off template fix |
 
@@ -174,6 +204,9 @@ The burned-in overlay:
 - Movement had to feel weighty: input ramps in and out, there is real stride length, and motion is tied to footfalls rather than a sine wave.
 - Jack asked for sway that is **with the steps, less exaggerated, and not patterned**. That led to the real mocap strides.
 - Image clarity: render at 100% screen percentage with TSR. The bloom kernel must keep a 1.0 centre tap, or the whole image smears.
+- `unreal.Rotator`'s positional order is (roll, pitch, yaw). Always pass keywords.
+- A material used on an instanced mesh needs its "Used with Instanced Static Meshes" flag, or the game shows the default checkerboard.
+- Hidden test runs must take screenshots with an explicit size (`HighResShot 1280x720`). `HighResShot 1` in a minimized window crashes the renderer.
 - UE Python has no PIL. Textures are written as 16-bit PNG in pure Python, because HDR import through Interchange failed.
 
 ## Commit history (main)
@@ -191,7 +224,8 @@ The burned-in overlay:
 | `6f6920e` | Gun mechanics: real-ballistics recoil, hold sway, rolling-shutter bodycam muzzle flash, barrel fire with server checks |
 | `d3ec288` | Chest lens out of the left shoulder; gun follows vertical aim |
 | `8b6bb26` | Handgun model: pistol profile, slide and ammo, two-stage flip, tests |
-| (this commit) | Handgun states, arm IK, chest-cam aiming, reload, holster, brass |
+| `e0c8e5f` | Handgun states, arm IK, chest-cam aiming, reload, holster, brass |
+| (this commit) | Shooting range map, bullet holes, range keys and readout, aimed-arm fix, gun smoke |
 
 ## In progress / next
 

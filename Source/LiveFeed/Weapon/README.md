@@ -11,7 +11,9 @@ That barrel already carries the hold sway and any recoil left over from earlier 
 | `LFWeaponDynamicsComponent.*` | Fixed 1 kHz simulation: recoil force pulses into damped springs, plus band-limited hold sway, a heartbeat and exertion. |
 | `LFMuzzleFlashComponent.*` | The flash as a 30 fps rolling-shutter bodycam records it: point light, flame mesh and lens band. |
 | `Tests/LFWeaponDynamicsTests.cpp` | Rifle automation tests `LiveFeed.Weapon.*`. |
-| `Tests/LFPistolTests.cpp` | Pistol tests `LiveFeed.Weapon.Pistol.*`. All 12 weapon tests pass. |
+| `Tests/LFPistolTests.cpp` | Pistol tests `LiveFeed.Weapon.Pistol.*`. All 15 LiveFeed tests pass. |
+| `LFGunSmoke.*` | Gun smoke: muzzle jet, rising cloud, port puff, wisp and indoor haze (settings asset `DA_GunSmoke`). |
+| `Tests/LFSmokeTests.cpp` | Smoke tests `LiveFeed.Weapon.Smoke.*` and the range bullet-hole test `LiveFeed.Range.BulletHolesOnPaper`. |
 | `LFAimSpring.h` | Critically damped direction spring: how the aimed barrel catches up with the screen-centre trace. |
 
 ## How it works
@@ -101,3 +103,18 @@ The flip uses a two-stage model instead of the rifle's single spring. The force 
 | Reload | 2.2 s tactical, 2.6 s empty | E | Tactical keeps the partial magazine |
 | Flash | 1.8 ms, 5,000 lm, 2,300 K, 14 cm | Spec / E | 1 frame, small orange-white. Lumens estimated. A rolling shutter can still split it across 2 frames |
 | Server angle check | 70° (rifle 35°) | D | Widened because low ready points the muzzle 45° down |
+
+## Gun smoke (all estimates [E], tuned by eye)
+
+| Value | Used | Note / test result |
+|---|---|---|
+| Muzzle jet | 5 puffs, 3–6 m/s, 10° cone, drag time 0.03 s | Test: 3.3 m/s mean at the muzzle (port puffs included), 0.17 m/s forward left after 0.1 s |
+| Cloud rise | 0.18 m/s, taken up over 0.5 s | Test: 0.178 m/s at 1.5 s |
+| Swirl | 5 cm/s at 0.6 Hz | |
+| Growth | 5 cm + 16 cm/√s, max 60 cm | |
+| Lifetime | 3 s indoors (±25%), ×0.5 outdoors | |
+| Opacity | puff card peak 0.35 (soft noisy edge, thinner as it spreads), port 0.2, wisp 0.12, haze 0.06 | A shot's plume reads at roughly 0.05–0.15 |
+| Haze | 1 puff per shot indoors, 50 → 300 cm, 14 s, cap 40 | Test: 17 haze puffs after 17 shots, under both caps |
+| Wisp | after 0.15 s without a shot, 1.6 s, 10 puffs/s, ×1.8 at slide lock | |
+| Air current | 0.3 m/s downrange on the range | NIOSH range ventilation 50–100 ft/min (0.25–0.5 m/s) at the firing line [S] |
+| Budget | 600 puffs | |

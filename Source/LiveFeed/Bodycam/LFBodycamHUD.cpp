@@ -3,6 +3,10 @@
 #include "Bodycam/LFBodycamCharacter.h"
 #include "Bodycam/LFBodycamSettings.h"
 #include "CanvasItem.h"
+#include "Range/LFRangeManager.h"
+#include "Range/LFRangeTarget.h"
+#include "EngineUtils.h"
+#include "Engine/Engine.h"
 #include "Engine/Canvas.h"
 #include "Engine/Font.h"
 #include "Engine/Texture2D.h"
@@ -25,6 +29,10 @@ void ALFBodycamHUD::DrawHUD()
 
 	const ALFBodycamCharacter* Char = PlayerOwner ? Cast<ALFBodycamCharacter>(PlayerOwner->GetPawn()) : nullptr;
 	const ULFBodycamSettings* S = Char ? Char->GetBodycamSettings() : GetDefault<ULFBodycamSettings>();
+	if (Char && Char->IsRangeReadoutOn())
+	{
+		DrawRangeReadout(*Char);
+	}
 	if (!S->bShowOverlay)
 	{
 		return;
@@ -128,4 +136,46 @@ void ALFBodycamHUD::DrawBox(float X, float Y, float W, float H, const FLinearCol
 	FCanvasTileItem Tile(FVector2D(X, Y), FVector2D(W, H), Color);
 	Tile.BlendMode = SE_BLEND_Translucent;
 	Canvas->DrawItem(Tile);
+}
+
+void ALFBodycamHUD::DrawRangeReadout(const ALFBodycamCharacter& Char)
+{
+	// Plain debug text, deliberately unlike the burned-in bodycam overlay: small yellow on a dark box, bottom left.
+	const ALFRangeTarget* Target = nullptr;
+	for (TActorIterator<ALFRangeTarget> It(GetWorld()); It; ++It)
+	{
+		if (It->GetLastHitTime() >= 0.0 && (!Target || It->GetLastHitTime() > Target->GetLastHitTime()))
+		{
+			Target = *It;
+		}
+	}
+	TArray<FString> Lines;
+	Lines.Add(TEXT("RANGE DEBUG  (F1 hide, T reset, L lights)"));
+	Lines.Add(FString::Printf(TEXT("Shots %d   last split %.2f s"), Char.GetShotCount(), Char.GetLastSplit()));
+	if (Target && Target->GetHoles().Num() > 0)
+	{
+		const TArray<FVector2D>& Holes = Target->GetHoles();
+		Lines.Add(FString::Printf(TEXT("Target %.0f m   holes %d   group %.1f cm   last zone %d"), Target->DistanceM, Holes.Num(),
+			ALFRangeTarget::ExtremeSpread(Holes), ALFRangeTarget::ScoreAt(Holes.Last())));
+	}
+	else
+	{
+		Lines.Add(TEXT("Target -   no holes yet"));
+	}
+	const ALFRangeManager* Range = ALFRangeManager::Find(GetWorld());
+	Lines.Add(FString::Printf(TEXT("Lights %s"), Range ? (Range->IsNight() ? TEXT("night") : TEXT("range")) : TEXT("(no range)")));
+
+	UFont* Font = GEngine ? GEngine->GetSmallFont() : nullptr;
+	if (!Font)
+	{
+		return;
+	}
+	const float LineH = Font->GetMaxCharHeight() + 2.f;
+	const float X = 12.f, Y = Canvas->ClipY - 12.f - LineH * Lines.Num() - 8.f;
+	DrawBox(X - 6.f, Y - 4.f, 360.f, LineH * Lines.Num() + 8.f, FLinearColor(0.f, 0.f, 0.f, 0.65f));
+	for (int32 i = 0; i < Lines.Num(); ++i)
+	{
+		FCanvasTextItem Item(FVector2D(X, Y + i * LineH), FText::FromString(Lines[i]), Font, FLinearColor(1.f, 0.85f, 0.2f));
+		Canvas->DrawItem(Item);
+	}
 }
