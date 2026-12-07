@@ -4,12 +4,14 @@
 #include "Bodycam/LFBodycamSettings.h"
 #include "Engine/SkeletalMesh.h"
 #include "Components/CapsuleComponent.h"
+#include "Engine/SkeletalMeshSocket.h"
+#include "TwoBoneIK.h"
 
 void ULFBodyMeshComponent::FinalizeBoneTransform()
 {
 	const ALFBodycamCharacter* Character = Cast<ALFBodycamCharacter>(GetOwner());
 	USkeletalMesh* Mesh = GetSkeletalMeshAsset();
-	if (bNeedToFlipSpaceBaseBuffers && Character && Character->HasAnimatedGrip() && Mesh)
+	if (bNeedToFlipSpaceBaseBuffers && Character && Character->IsArmed() && Mesh)
 	{
 		if (CachedMesh.Get() != Mesh)
 		{
@@ -62,6 +64,23 @@ void ULFBodyMeshComponent::FinalizeBoneTransform()
 					}
 				}
 			}
+			BuildArm(ArmL, TEXT("l"));
+			BuildArm(ArmR, TEXT("r"));
+			ClavicleL = GetBoneIndex(TEXT("clavicle_l"));
+			ClavicleR = GetBoneIndex(TEXT("clavicle_r"));
+			ClavicleLBones.Reset();
+			ClavicleRBones.Reset();
+			for (int32 i = 0; i < Skeleton.GetNum(); ++i)
+			{
+				if (ClavicleL != INDEX_NONE && (i == ClavicleL || Skeleton.BoneIsChildOf(i, ClavicleL))) ClavicleLBones.Add(i);
+				if (ClavicleR != INDEX_NONE && (i == ClavicleR || Skeleton.BoneIsChildOf(i, ClavicleR))) ClavicleRBones.Add(i);
+			}
+			bGripSocketOnHand = false;
+			if (const USkeletalMeshSocket* Socket = Mesh->FindSocket(Character->GetBodycamSettings()->RifleGripSocket))
+			{
+				bGripSocketOnHand = Socket->BoneName == TEXT("hand_r");
+				GripSocketLocal = Socket->GetSocketLocalTransform();
+			}
 		}
 		TArray<FTransform>& Pose = GetEditableComponentSpaceTransforms();
 		const float TargetDrop = Character->bIsCrouched ?
@@ -72,18 +91,22 @@ void ULFBodyMeshComponent::FinalizeBoneTransform()
 		{
 			ApplyCrouch(Pose, CrouchDrop);
 		}
-		if (Pose.IsValidIndex(LeftShoulder) && Pose.IsValidIndex(RightShoulder))
+		if (Character->IsHandgun())
+		{
+			ApplyHandgunIK(Pose, *Character);
+		}
+		else if (Pose.IsValidIndex(LeftShoulder) && Pose.IsValidIndex(RightShoulder))
 		{
 			// Both shoulder joints lie on this axis. Applying the same rotation to
 			// both arms preserves their lengths and the support hand's grip.
 			// The arms carry the low-ready tilt plus the aim pitch, so the gun follows the view up and down.
-			// GetBaseAimRotation is the controller's pitch locally and the replicated pitch on other machines.
+			// GetAimRotation is the controller's pitch where there is one and the replicated pitch on other machines.
 			const FVector Pivot = Pose[LeftShoulder].GetLocation();
 			const FVector Axis = (Pose[RightShoulder].GetLocation() - Pivot).GetSafeNormal();
 			if (!Axis.IsNearlyZero())
 			{
 				const ULFBodycamSettings* S = Character->GetBodycamSettings();
-				const float AimPitch = FMath::Clamp(FRotator::NormalizeAxis(Character->GetBaseAimRotation().Pitch),
+				const float AimPitch = FMath::Clamp(FRotator::NormalizeAxis(Character->GetAimRotation().Pitch),
 					-S->ArmAimPitchLimit, S->ArmAimPitchLimit);
 				const FQuat Lower(Axis, FMath::DegreesToRadians(-(S->LowReadyPitch + AimPitch)));
 				for (int32 Index : ArmBones)
@@ -135,4 +158,93 @@ void ULFBodyMeshComponent::ApplyCrouch(TArray<FTransform>& Pose, float Drop) con
 		RotateSegment(Leg.ThighBones, OldHip, Hip, FQuat::FindBetweenVectors(OldKnee - OldHip, Knee - Hip));
 		RotateSegment(Leg.ShinBones, OldKnee, Knee, FQuat::FindBetweenVectors(Ankle - OldKnee, Ankle - Knee));
 	}
+}
+
+void ULFBodyMeshComponent::BuildArm(FArm& Arm, const TCHAR* Side)
+{
+	Arm = FArm();
+	Arm.Upper = GetBoneIndex(FName(*FString::Printf(TEXT("upperarm_%s"), Side)));
+	Arm.Lower = GetBoneIndex(FName(*FString::Printf(TEXT("lowerarm_%s"), Side)));
+	Arm.Hand = GetBoneIndex(FName(*FString::Printf(TEXT("hand_%s"), Side)));
+	const USkeletalMesh* Mesh = GetSkeletalMeshAsset();
+	if (!Mesh || Arm.Upper == INDEX_NONE || Arm.Lower == INDEX_NONE || Arm.Hand == INDEX_NONE)
+	{
+		Arm.Upper = INDEX_NONE;
+		return;
+	}
+	const FReferenceSkeleton& Skeleton = Mesh->GetRefSkeleton();
+	for (int32 i = 0; i < Skeleton.GetNum(); ++i)
+	{
+		if (Skeleton.BoneIsChildOf(i, Arm.Hand)) Arm.HandChildren.Add(i);
+		else if (i != Arm.Hand && Skeleton.BoneIsChildOf(i, Arm.Lower)) Arm.LowerOnly.Add(i);
+		else if (i != Arm.Lower && i != Arm.Hand && Skeleton.BoneIsChildOf(i, Arm.Upper)) Arm.UpperOnly.Add(i);
+	}
+}
+
+void ULFBodyMeshComponent::SolveArm(TArray<FTransform>& Pose, const FArm& Arm, const FTransform& HandTarget, const FVector& Outward) const
+{
+	if (Arm.Upper == INDEX_NONE)
+	{
+		return;
+	}
+	const FTransform U0 = Pose[Arm.Upper], L0 = Pose[Arm.Lower], H0 = Pose[Arm.Hand];
+	FTransform U = U0, L = L0, H = H0;
+	// Elbows hang down and a little out, as in a two-handed isosceles hold.
+	const FVector Pole = 0.5f * (U0.GetLocation() + HandTarget.GetLocation()) + FVector(0.f, 0.f, -30.f) + Outward * 18.f;
+	AnimationCore::SolveTwoBoneIK(U, L, H, Pole, HandTarget.GetLocation(), false, 1.0, 1.0);
+	H.SetRotation(HandTarget.GetRotation());
+	Pose[Arm.Upper] = U;
+	Pose[Arm.Lower] = L;
+	Pose[Arm.Hand] = H;
+	// Twist bones and fingers ride along with their segment.
+	const FTransform DU = U0.Inverse() * U, DL = L0.Inverse() * L, DH = H0.Inverse() * H;
+	for (int32 i : Arm.UpperOnly) Pose[i] = Pose[i] * DU;
+	for (int32 i : Arm.LowerOnly) Pose[i] = Pose[i] * DL;
+	for (int32 i : Arm.HandChildren) Pose[i] = Pose[i] * DH;
+}
+
+void ULFBodyMeshComponent::ApplyHandgunIK(TArray<FTransform>& Pose, const ALFBodycamCharacter& Character)
+{
+	FTransform GripWorld;
+	FVector SupportWorld;
+	float OnGun = 1.f;
+	if (!bGripSocketOnHand || ArmL.Upper == INDEX_NONE || ArmR.Upper == INDEX_NONE
+		|| !Character.GetHandgunIK(GripWorld, SupportWorld, OnGun))
+	{
+		return;
+	}
+	const FTransform& ToWorld = GetComponentTransform();
+	// The gun sits on the HandGrip_R socket: hand = socket^-1 * grip.
+	const FTransform GripCS = GripWorld.GetRelativeTransform(ToWorld);
+	const FTransform HandR = GripSocketLocal.Inverse() * GripCS;
+	// The support hand keeps its animated grip on the gun (relative to the gun hand), or goes to its own target.
+	const FTransform SupportOnGun = (Pose[ArmL.Hand].GetRelativeTransform(Pose[ArmR.Hand])) * HandR;
+	FTransform HandL = SupportOnGun;
+	if (OnGun < 1.f)
+	{
+		HandL.SetLocation(FMath::Lerp(ToWorld.InverseTransformPosition(SupportWorld), SupportOnGun.GetLocation(), OnGun));
+	}
+	// Isosceles: the shoulders roll forward as the arms push out.
+	const float Protract = Character.GetBodycamSettings()->AimShoulderProtractionCm * Character.GetAimAlpha();
+	if (Protract > 0.01f)
+	{
+		const FVector Fwd = ToWorld.InverseTransformVectorNoScale(Character.GetActorForwardVector()).GetSafeNormal();
+		auto Roll = [&Pose, &Fwd, Protract](int32 Clavicle, int32 Upper, const TArray<int32>& Bones)
+		{
+			if (Clavicle == INDEX_NONE || Upper == INDEX_NONE) return;
+			const FVector Pivot = Pose[Clavicle].GetLocation();
+			const FVector Tip = Pose[Upper].GetLocation() - Pivot;
+			const FQuat Q = FQuat::FindBetweenVectors(Tip, Tip + Fwd * Protract);
+			for (int32 i : Bones)
+			{
+				Pose[i].SetLocation(Pivot + Q.RotateVector(Pose[i].GetLocation() - Pivot));
+				Pose[i].SetRotation(Q * Pose[i].GetRotation());
+			}
+		};
+		Roll(ClavicleL, ArmL.Upper, ClavicleLBones);
+		Roll(ClavicleR, ArmR.Upper, ClavicleRBones);
+	}
+	const FVector Across = (Pose[ArmR.Upper].GetLocation() - Pose[ArmL.Upper].GetLocation()).GetSafeNormal2D();
+	SolveArm(Pose, ArmR, HandR, Across);
+	SolveArm(Pose, ArmL, HandL, -Across);
 }

@@ -450,6 +450,110 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="10 Assets")
 	TSoftObjectPtr<USkeletalMesh> RifleMesh;
 
+	// ---------- Handgun (LF-9 duty pistol). Positions: cm from the midpoint between the shoulders, X forward along the
+	// body's facing, Y right, Z up. The arms reach each pose by two-bone IK. Spec: Docs/Handgun_Spec.md ----------
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	TSoftObjectPtr<USkeletalMesh> PistolMesh = TSoftObjectPtr<USkeletalMesh>(
+		FSoftObjectPath(TEXT("/Game/Weapons/Pistol/Meshes/SKM_Pistol.SKM_Pistol")));
+
+	/** Two-handed pistol upper body; the arms are then placed by IK. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	TSoftClassPtr<UAnimInstance> PistolBodyAnimClass = TSoftClassPtr<UAnimInstance>(
+		FSoftObjectPath(TEXT("/Game/Variant_Shooter/Anims/ABP_TP_Pistol.ABP_TP_Pistol_C")));
+
+	/** Component-space spine_04 in the pistol idle (identity = use the unarmed calibration pose). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	FTransform PistolNeutralChest = FTransform::Identity;
+
+	/** Lens position trim while holding the pistol (centre chest). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	FVector PistolMountTrim = FVector(0.f, 0.f, 1.f);
+
+	/** Eye point relative to the head bone, in the body's facing frame. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	FVector EyeOffsetFromHead = FVector(10.f, 0.f, 7.f);
+
+	/** Aim (hold right mouse / left trigger): the sights sit this far in front of the eyes, at eye level. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="30", ClampMax="80"))
+	float AimSightDistanceCm = 60.f;
+
+	/** Rear sight relative to the grip, cm, in the gun's frame (Y = barrel, Z = up), at PistolMeshScale. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	FVector PistolSightFromGrip = FVector(0.f, -3.4f, 10.2f);
+
+	/** The template pistol mesh is 242 mm long; a full-size duty 9 mm is 202 mm. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0.5", ClampMax="1.5"))
+	float PistolMeshScale = 0.835f;
+
+	/** Shoulders roll forward this far when the arms push out to aim (isosceles). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="12"))
+	float AimShoulderProtractionCm = 6.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0.05", ClampMax="2"))
+	float AimRaiseSeconds = 0.35f;
+
+	/** How fast the arms bring the barrel onto the point under screen centre (rad/s; 25 = settled in ~0.23 s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="2", ClampMax="100"))
+	float AimConvergeOmega = 25.f;
+
+	/** Camera up-tilt while aiming (replaces MountPitchBias). The aimed gun sits ~30 deg above the chest lens, so it
+	 *  already shows near the top of the frame; lowering this pushes it out of the top. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(UIMin="-10", UIMax="10"))
+	float AimMountPitchBias = 6.f;
+
+	/** Low ready (default with the gun out): grip position, muzzle pitch, yaw, and how much of the look pitch it follows. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	FVector LowReadyGrip = FVector(30.f, 12.f, -44.f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(UIMin="-80", UIMax="0"))
+	float HandgunLowReadyPitch = -45.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(UIMin="-30", UIMax="30"))
+	float HandgunLowReadyYaw = -6.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="1"))
+	float LowReadyPitchFollow = 0.5f;
+
+	/** Compressed / high ready (V toggles): gun close to the chest, below the lens's line of sight. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	FVector CompressedGrip = FVector(22.f, 4.f, -32.f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(UIMin="-60", UIMax="20"))
+	float CompressedPitch = -8.f;
+
+	/** Reload: the gun comes in close to the lens, muzzle up, magazine well turned toward the support hand. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	FVector ReloadGrip = FVector(26.f, 2.f, -20.f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	FRotator ReloadRotation = FRotator(25.f, -10.f, -35.f);
+
+	/** Holster on the right hip, the support hand's magazine pouch on the left front of the belt, and the
+	 *  "hand to chest" point the support hand waits at during the draw. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	FVector HolsterGrip = FVector(0.f, 21.f, -62.f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	FVector MagPouch = FVector(8.f, -12.f, -58.f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	FVector SupportHandChest = FVector(14.f, -2.f, -30.f);
+
+	/** Draw (H, holstered) and holster (H, drawn) durations. Spec: draw 1.2-1.8 s. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0.5", ClampMax="4"))
+	float DrawSeconds = 1.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0.5", ClampMax="4"))
+	float HolsterSeconds = 1.3f;
+
+	/** Weapon light aim relative to the pistol bore (it is mounted on the dust cover, parallel to the barrel). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	FVector PistolLightOffset = FVector(-1.f, 0.f, -3.f);
+
+	/** Fired-case ejection, cm/s in the gun's frame: right, up, back (9 mm: roughly 3-4 m/s to the right). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	FVector BrassEjectVelocity = FVector(340.f, 220.f, -80.f);
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="10 Assets")
 	TSoftObjectPtr<UTexture2D> BloomKernel;
 };

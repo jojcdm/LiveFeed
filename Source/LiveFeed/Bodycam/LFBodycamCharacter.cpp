@@ -9,6 +9,11 @@
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/PoseableMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Components/SpotLightComponent.h"
 #include "DrawDebugHelpers.h"
 #include "EnhancedInputComponent.h"
@@ -71,6 +76,11 @@ ALFBodycamCharacter::ALFBodycamCharacter(const FObjectInitializer& Initializer)
 	RifleMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	RifleMesh->CastShadow = true;
 
+	PistolMesh = CreateDefaultSubobject<UPoseableMeshComponent>(TEXT("PistolMesh"));
+	PistolMesh->SetupAttachment(WeaponMount);
+	PistolMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	PistolMesh->CastShadow = true;
+
 	Flashlight = CreateDefaultSubobject<USpotLightComponent>(TEXT("Flashlight"));
 	Flashlight->SetupAttachment(WeaponMount);
 	Flashlight->SetIntensityUnits(ELightUnits::Candelas);
@@ -88,7 +98,7 @@ ALFBodycamCharacter::ALFBodycamCharacter(const FObjectInitializer& Initializer)
 	WeaponDynamics = CreateDefaultSubobject<ULFWeaponDynamicsComponent>(TEXT("WeaponDynamics"));
 
 	MuzzleFlash = CreateDefaultSubobject<ULFMuzzleFlashComponent>(TEXT("MuzzleFlash"));
-	MuzzleFlash->SetupAttachment(RifleMesh);
+	MuzzleFlash->SetupAttachment(WeaponMount);
 
 	SettingsAsset = TSoftObjectPtr<ULFBodycamSettings>(FSoftObjectPath(TEXT("/Game/LiveFeed/Bodycam/DA_Bodycam.DA_Bodycam")));
 }
@@ -112,7 +122,14 @@ void ALFBodycamCharacter::BeginPlay()
 	{
 		GetMesh()->SetSkeletalMesh(Body);
 	}
-	if (USkeletalMesh* Rifle = S->RifleMesh.LoadSynchronous())
+	bHandgun = false;
+	if (StartingWeapon == ELFWeaponKind::Pistol)
+	{
+		SetupPistol();
+	}
+	PistolMesh->SetVisibility(bHandgun);
+	USkeletalMesh* Rifle = bHandgun ? nullptr : S->RifleMesh.LoadSynchronous();
+	if (Rifle)
 	{
 		RifleMesh->SetSkeletalMesh(Rifle);
 		if (GetMesh()->DoesSocketExist(S->RifleGripSocket))
@@ -127,10 +144,12 @@ void ALFBodycamCharacter::BeginPlay()
 			}
 		}
 	}
-	if (!bAnimatedGrip)
+	if (!IsArmed())
 	{
 		GetMesh()->SetAnimInstanceClass(S->BodyAnimClass.LoadSynchronous());
 	}
+	// The handgun pose is computed in this actor's tick; the body's IK reads it, so tick first.
+	GetMesh()->AddTickPrerequisiteActor(this);
 	if (HasAuthority())
 	{
 		bFlashlightOn = S->bFlashlightStartsOn;
@@ -138,43 +157,65 @@ void ALFBodycamCharacter::BeginPlay()
 	ApplyFlashlightSettings();
 	AttachMuzzleFlash();
 
-	if (ULFWeaponProfile* Profile = WeaponProfile.LoadSynchronous())
+	if (ULFWeaponProfile* Profile = (bHandgun ? PistolProfile : WeaponProfile).LoadSynchronous())
 	{
 		WeaponDynamics->SetProfile(Profile);
+	}
+	else if (bHandgun)
+	{
+		WeaponDynamics->SetProfile(NewObject<ULFPistolProfile>(this, TEXT("DefaultPistolProfile")));
 	}
 	else
 	{
 		WeaponDynamics->SetProfile(NewObject<ULFWeaponProfile>(this, TEXT("DefaultWeaponProfile")));
 	}
 	WeaponDynamics->SetSeed(int32(FPlatformTime::Cycles() & 0x7fffffff));
+	ServerRoundsLoaded = WeaponDynamics->GetRoundsLoaded();
+	ServerMagRounds = WeaponDynamics->GetRoundsInMagazine();
+	ServerSpareMags.Init(WeaponDynamics->GetProfile().MagazineCapacity, WeaponDynamics->GetProfile().SpareMagazines);
 	WeaponDynamics->OnShot.AddUObject(this, &ALFBodycamCharacter::HandleShot);
 
 	Super::BeginPlay();
 	UpdateMovementSpeed();
 }
 
+USkinnedMeshComponent* ALFBodycamCharacter::GunMesh() const
+{
+	return bHandgun ? static_cast<USkinnedMeshComponent*>(PistolMesh) : static_cast<USkinnedMeshComponent*>(RifleMesh);
+}
+
 void ALFBodycamCharacter::AttachMuzzleFlash()
 {
-	if (RifleMesh->GetSkinnedAsset() && RifleMesh->DoesSocketExist(TEXT("Muzzle")))
+	USkinnedMeshComponent* Gun = GunMesh();
+	const bool bSocket = Gun->GetSkinnedAsset() && Gun->DoesSocketExist(TEXT("Muzzle"));
+	if (bSocket)
 	{
-		MuzzleFlash->AttachToComponent(RifleMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale, TEXT("Muzzle"));
+		MuzzleFlash->AttachToComponent(Gun, FAttachmentTransformRules::SnapToTargetNotIncludingScale, TEXT("Muzzle"));
 	}
-	// Flash points along the bore (rifle mesh +Y), whatever the socket's own orientation.
-	const FVector Barrel = RifleMesh->GetComponentTransform().TransformVectorNoScale(FVector(0.f, 1.f, 0.f));
+	else
+	{
+		MuzzleFlash->AttachToComponent(Gun, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+		MuzzleFlash->SetRelativeLocation(FVector(0.f, bHandgun ? 18.f : 50.f, 0.f));
+	}
+	// Flash points along the bore (gun mesh +Y), whatever the socket's own orientation.
+	const FVector Barrel = Gun->GetComponentTransform().TransformVectorNoScale(FVector(0.f, 1.f, 0.f));
 	MuzzleFlash->SetWorldRotation(Barrel.Rotation());
-	if (!RifleMesh->DoesSocketExist(TEXT("Muzzle")))
-	{
-		MuzzleFlash->SetRelativeLocation(FVector(0.f, 50.f, 0.f));
-	}
 }
 
 void ALFBodycamCharacter::GetMuzzle(FVector& OutOrigin, FVector& OutDirection) const
 {
-	const FTransform& Rifle = RifleMesh->GetComponentTransform();
-	OutDirection = Rifle.TransformVectorNoScale(FVector(0.f, 1.f, 0.f)).GetSafeNormal();
-	OutOrigin = RifleMesh->GetSkinnedAsset() && RifleMesh->DoesSocketExist(TEXT("Muzzle"))
-		? RifleMesh->GetSocketLocation(TEXT("Muzzle"))
-		: Rifle.GetLocation() + OutDirection * 50.f;
+	const USkinnedMeshComponent* Gun = GunMesh();
+	const FTransform& GunXf = Gun->GetComponentTransform();
+	OutDirection = GunXf.TransformVectorNoScale(FVector(0.f, 1.f, 0.f)).GetSafeNormal();
+	OutOrigin = Gun->GetSkinnedAsset() && Gun->DoesSocketExist(TEXT("Muzzle"))
+		? Gun->GetSocketLocation(TEXT("Muzzle"))
+		: GunXf.GetLocation() + OutDirection * (bHandgun ? 18.f : 50.f);
+}
+
+FRotator ALFBodycamCharacter::GetAimRotation() const
+{
+	// Never GetBaseAimRotation() for a controlled pawn: for a player it returns the camera itself.
+	return Controller ? Controller->GetControlRotation() : GetBaseAimRotation();
 }
 
 void ALFBodycamCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -183,6 +224,10 @@ void ALFBodycamCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 	DOREPLIFETIME_CONDITION(ALFBodycamCharacter, bIsSprinting, COND_SkipOwner);
 	DOREPLIFETIME_CONDITION(ALFBodycamCharacter, LeanAxis, COND_SkipOwner);
 	DOREPLIFETIME_CONDITION(ALFBodycamCharacter, bFlashlightOn, COND_SkipOwner);
+	DOREPLIFETIME_CONDITION(ALFBodycamCharacter, GunState, COND_SkipOwner);
+	DOREPLIFETIME_CONDITION(ALFBodycamCharacter, bAimHeld, COND_SkipOwner);
+	DOREPLIFETIME_CONDITION(ALFBodycamCharacter, bCompressedReady, COND_SkipOwner);
+	DOREPLIFETIME_CONDITION(ALFBodycamCharacter, bReloadTactical, COND_SkipOwner);
 }
 
 void ALFBodycamCharacter::Tick(float DeltaSeconds)
@@ -192,9 +237,9 @@ void ALFBodycamCharacter::Tick(float DeltaSeconds)
 	const ULFBodycamSettings* Settings = GetBodycamSettings();
 	const bool bChestMount = Settings->MountMode == ELFBodycamMountMode::ChestBone
 		&& GetMesh()->GetAnimInstance() && GetMesh()->GetBoneIndex(Settings->ChestBone) != INDEX_NONE;
-	GetMesh()->SetVisibility(bAnimatedGrip || bChestMount || Settings->bShowBody);
+	GetMesh()->SetVisibility(IsArmed() || bChestMount || Settings->bShowBody);
 	const FName Head(TEXT("head"));
-	const bool bHideHead = (bChestMount || bAnimatedGrip) && IsLocallyControlled() && GetNetMode() != NM_DedicatedServer;
+	const bool bHideHead = (bChestMount || IsArmed()) && IsLocallyControlled() && GetNetMode() != NM_DedicatedServer;
 	if (GetMesh()->IsBoneHiddenByName(Head) != bHideHead)
 	{
 		if (bHideHead)
@@ -240,8 +285,19 @@ void ALFBodycamCharacter::Tick(float DeltaSeconds)
 
 	// Hold sway + recoil (simulated in WeaponDynamics' own tick) drive the rifle and the chest camera.
 	WeaponDynamics->SetHoldState(GetVelocity().Size2D(), bIsCrouched, bIsSprinting);
+	WeaponDynamics->SetAiming(bHandgun && AimAlpha > 0.9f);
 	BodycamRig->SetWeaponDynamics(WeaponDynamics->GetAimDeviation(), -WeaponDynamics->GetWeaponOffset().GetLocation().X,
 		WeaponDynamics->GetCameraKick(), WeaponDynamics->GetCameraKickBackCm());
+	TickGunState(DeltaSeconds);
+	if (bHandgun)
+	{
+		UpdateHandgunPose(DeltaSeconds);
+		UpdatePistolBones();
+	}
+	if (Flashlight->IsVisible() != (bFlashlightOn && bGunVisible))
+	{
+		SetFlashlightVisible(bFlashlightOn);
+	}
 	float BandTop, BandBottom, BandStrength;
 	MuzzleFlash->GetBand(BandTop, BandBottom, BandStrength);
 	BodycamRig->SetFlashBand(BandTop, BandBottom, BandStrength);
@@ -303,18 +359,21 @@ void ALFBodycamCharacter::ApplyFlashlightSettings()
 	const FTransform Align(S->RifleOffset.GetRotation());
 	const FTransform LowReady(FRotator(S->LowReadyPitch, S->LowReadyYaw, 0.f), S->RifleOffset.GetLocation());
 	RifleMesh->SetRelativeTransform(bAnimatedGrip ? FTransform::Identity : Align * LowReady);
-
+	PistolMesh->SetRelativeTransform(FTransform(FQuat::Identity, FVector::ZeroVector, FVector(S->PistolMeshScale)));
 
 	// Weapon light: just in front of the muzzle (never behind rifle geometry), following the weapon mount,
 	// which already lags the camera a little, so the beam drifts in frame like a real bodycam.
-	const FRotator BeamRot(S->FlashlightPitch, bAnimatedGrip ? 90.f : S->LowReadyYaw * 0.5f, 0.f);
-	FVector MuzzleLoc = bAnimatedGrip ? FVector(0.f, 50.f, 0.f) : S->RifleOffset.GetLocation() + FVector(50.f, 0.f, -10.f);
-	if (RifleMesh->GetSkinnedAsset() && RifleMesh->DoesSocketExist(TEXT("Muzzle")))
+	// The pistol light sits on the dust cover, parallel to the bore.
+	const bool bGripFrame = bAnimatedGrip || bHandgun;
+	const FRotator BeamRot(bHandgun ? 0.f : S->FlashlightPitch, bGripFrame ? 90.f : S->LowReadyYaw * 0.5f, 0.f);
+	FVector MuzzleLoc = bGripFrame ? FVector(0.f, bHandgun ? 18.f : 50.f, 0.f) : S->RifleOffset.GetLocation() + FVector(50.f, 0.f, -10.f);
+	USkinnedMeshComponent* Gun = GunMesh();
+	if (Gun->GetSkinnedAsset() && Gun->DoesSocketExist(TEXT("Muzzle")))
 	{
-		const FTransform SocketInMesh = RifleMesh->GetSocketTransform(TEXT("Muzzle"), RTS_Component);
-		MuzzleLoc = RifleMesh->GetRelativeTransform().TransformPosition(SocketInMesh.GetLocation());
+		const FTransform SocketInMesh = Gun->GetSocketTransform(TEXT("Muzzle"), RTS_Component);
+		MuzzleLoc = Gun->GetRelativeTransform().TransformPosition(SocketInMesh.GetLocation());
 	}
-	const FVector LightLoc = MuzzleLoc + BeamRot.RotateVector(S->FlashlightMuzzleOffset);
+	const FVector LightLoc = MuzzleLoc + BeamRot.RotateVector(bHandgun ? S->PistolLightOffset : S->FlashlightMuzzleOffset);
 
 	// The renderer squares the cosine ramp between the inner and outer cones.
 	// Integrating that ramp keeps the total flux consistent when tuning the rim.
@@ -351,8 +410,9 @@ void ALFBodycamCharacter::ApplyFlashlightSettings()
 
 void ALFBodycamCharacter::SetFlashlightVisible(bool bOn)
 {
-	Flashlight->SetVisibility(bOn);
-	FlashlightSpill->SetVisibility(bOn);
+	// The light is on the gun: none while it is in the holster.
+	Flashlight->SetVisibility(bOn && bGunVisible);
+	FlashlightSpill->SetVisibility(bOn && bGunVisible);
 }
 
 void ALFBodycamCharacter::OnRep_FlashlightOn()
@@ -401,6 +461,10 @@ void ALFBodycamCharacter::FireOnce()
 	{
 		return;
 	}
+	if (GunState != ELFGunState::Ready || !bGunVisible)
+	{
+		return;
+	}
 	if (WeaponDynamics->TryFire())
 	{
 		bTriggerReset = false;
@@ -413,6 +477,7 @@ void ALFBodycamCharacter::HandleShot(const FLFShotInfo& Shot)
 	FVector Origin, Direction;
 	GetMuzzle(Origin, Direction);
 	PlayShotFX(Shot);
+	SpawnBrass();
 	ServerFire(Origin, Direction);
 }
 
@@ -432,18 +497,29 @@ void ALFBodycamCharacter::ServerFire_Implementation(FVector_NetQuantize Origin, 
 	const UWorld* World = GetWorld();
 	const double Now = World->GetTimeSeconds();
 	const ULFWeaponProfile& Profile = WeaponDynamics->GetProfile();
-	if (Now + 0.02 < ServerNextShotTime)
+	if (Now + 0.02 < ServerNextShotTime || GunState != ELFGunState::Ready)
 	{
 		return;
 	}
-	ServerNextShotTime = Now + 60.0 / FMath::Max(Profile.CyclicRateRPM, 1.f);
+	ServerNextShotTime = Now + FMath::Max(60.0 / FMath::Max(Profile.CyclicRateRPM, 1.f), Profile.SlideCycleMs * 0.001);
+
+	// Server-side ammunition: a round must be chambered. The slide (or bolt) then strips the next one.
+	if (ServerRoundsLoaded - ServerMagRounds <= 0)
+	{
+		return;
+	}
+	--ServerRoundsLoaded;
+	if (ServerMagRounds > 0)
+	{
+		--ServerMagRounds;
+	}
 
 	FVector ServerMuzzle, ServerBarrel;
 	GetMuzzle(ServerMuzzle, ServerBarrel);
 	const FVector Dir = FVector(Direction).GetSafeNormal();
-	const FVector Look = GetControlRotation().Vector();
+	const FVector Look = GetAimRotation().Vector();   // low ready points ~45 deg below the view
 	if (FVector::DistSquared(FVector(Origin), ServerMuzzle) > FMath::Square(75.f) || Dir.IsNearlyZero()
-		|| FVector::DotProduct(Dir, Look) < FMath::Cos(FMath::DegreesToRadians(35.f)))
+		|| FVector::DotProduct(Dir, Look) < FMath::Cos(FMath::DegreesToRadians(bHandgun ? 70.f : 35.f)))
 	{
 		UE_LOG(LogTemp, Warning, TEXT("LIVE FEED: rejected shot (origin %.0f cm from muzzle, %.1f deg from view)"),
 			FVector::Dist(FVector(Origin), ServerMuzzle), FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Dir, Look), -1.f, 1.f))));
@@ -485,6 +561,8 @@ void ALFBodycamCharacter::MulticastFireFX_Implementation(FVector_NetQuantize Imp
 		Shot.bSecondaryFlash = FMath::FRand() < P.SecondaryFlashChance;
 		Shot.SecondaryFlashScale = P.SecondaryFlashScale;
 		PlayShotFX(Shot);
+		RemoteSlideStart = GetWorld()->GetTimeSeconds();
+		SpawnBrass();
 	}
 #if ENABLE_DRAW_DEBUG
 	if (bHit)
@@ -518,6 +596,10 @@ void ALFBodycamCharacter::BuildInput()
 	LeanRightAction = MakeAction(this, TEXT("IA_LeanRight"), EInputActionValueType::Boolean);
 	FireAction = MakeAction(this, TEXT("IA_Fire"), EInputActionValueType::Boolean);
 	FlashlightAction = MakeAction(this, TEXT("IA_Flashlight"), EInputActionValueType::Boolean);
+	AimAction = MakeAction(this, TEXT("IA_Aim"), EInputActionValueType::Boolean);
+	ReloadAction = MakeAction(this, TEXT("IA_Reload"), EInputActionValueType::Boolean);
+	HolsterAction = MakeAction(this, TEXT("IA_Holster"), EInputActionValueType::Boolean);
+	CompressedAction = MakeAction(this, TEXT("IA_CompressedReady"), EInputActionValueType::Boolean);
 
 	auto Swizzle = [this]() { return NewObject<UInputModifierSwizzleAxis>(MappingContext); };
 	auto Negate = [this](bool bX, bool bY)
@@ -554,6 +636,14 @@ void ALFBodycamCharacter::BuildInput()
 	MappingContext->MapKey(FireAction, EKeys::Gamepad_RightTrigger);
 	MappingContext->MapKey(FlashlightAction, EKeys::F);
 	MappingContext->MapKey(FlashlightAction, EKeys::Gamepad_DPad_Up);
+	MappingContext->MapKey(AimAction, EKeys::RightMouseButton);
+	MappingContext->MapKey(AimAction, EKeys::Gamepad_LeftTrigger);
+	MappingContext->MapKey(ReloadAction, EKeys::R);
+	MappingContext->MapKey(ReloadAction, EKeys::Gamepad_FaceButton_Left);
+	MappingContext->MapKey(HolsterAction, EKeys::H);
+	MappingContext->MapKey(HolsterAction, EKeys::Gamepad_DPad_Down);
+	MappingContext->MapKey(CompressedAction, EKeys::V);
+	MappingContext->MapKey(CompressedAction, EKeys::Gamepad_DPad_Left);
 }
 
 void ALFBodycamCharacter::PawnClientRestart()
@@ -610,6 +700,11 @@ void ALFBodycamCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 	EIC->BindAction(FireAction, ETriggerEvent::Started, this, &ALFBodycamCharacter::Input_FireStart);
 	EIC->BindAction(FireAction, ETriggerEvent::Completed, this, &ALFBodycamCharacter::Input_FireStop);
 	EIC->BindAction(FlashlightAction, ETriggerEvent::Started, this, &ALFBodycamCharacter::Input_Flashlight);
+	EIC->BindAction(AimAction, ETriggerEvent::Started, this, &ALFBodycamCharacter::Input_AimStart);
+	EIC->BindAction(AimAction, ETriggerEvent::Completed, this, &ALFBodycamCharacter::Input_AimStop);
+	EIC->BindAction(ReloadAction, ETriggerEvent::Started, this, &ALFBodycamCharacter::Input_Reload);
+	EIC->BindAction(HolsterAction, ETriggerEvent::Started, this, &ALFBodycamCharacter::Input_Holster);
+	EIC->BindAction(CompressedAction, ETriggerEvent::Started, this, &ALFBodycamCharacter::Input_Compressed);
 }
 
 void ALFBodycamCharacter::Input_Move(const FInputActionValue& Value)
@@ -649,3 +744,462 @@ void ALFBodycamCharacter::Input_LeanLeft(const FInputActionValue& Value) { LeanL
 void ALFBodycamCharacter::Input_LeanRight(const FInputActionValue& Value) { LeanRightHeld = Value.Get<bool>() ? 1.f : 0.f; }
 void ALFBodycamCharacter::Input_FireStart() { bFireHeld = true; }
 void ALFBodycamCharacter::Input_FireStop() { bFireHeld = false; bTriggerReset = true; }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Handgun: states, pose, slide, brass
+// ---------------------------------------------------------------------------------------------------------------------
+
+void ALFBodycamCharacter::SetupPistol()
+{
+	const ULFBodycamSettings* S = GetBodycamSettings();
+	USkeletalMesh* Pistol = S->PistolMesh.LoadSynchronous();
+	UClass* Anim = S->PistolBodyAnimClass.LoadSynchronous();
+	if (!Pistol || !Anim || !GetMesh()->DoesSocketExist(S->RifleGripSocket))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("LIVE FEED: pistol mesh, pistol animation or %s socket missing; using the rifle."), *S->RifleGripSocket.ToString());
+		return;
+	}
+	if (!WeaponMount->AttachToComponent(GetMesh(), FAttachmentTransformRules::SnapToTargetNotIncludingScale, S->RifleGripSocket))
+	{
+		return;
+	}
+	PistolMesh->SetSkinnedAssetAndUpdate(Pistol);
+	PistolMesh->SetRelativeTransform(FTransform(FQuat::Identity, FVector::ZeroVector, FVector(S->PistolMeshScale)));
+	GetMesh()->SetAnimInstanceClass(Anim);
+	bHandgun = true;
+	if (PistolMesh->GetBoneIndex(TEXT("Slide")) != INDEX_NONE)
+	{
+		SlideRestLocation = PistolMesh->GetBoneLocationByName(TEXT("Slide"), EBoneSpaces::ComponentSpace);
+	}
+	if (HasAuthority())
+	{
+		GunState = ELFGunState::Ready;
+	}
+}
+
+void ALFBodycamCharacter::SetGunState(ELFGunState NewState)
+{
+	GunState = NewState;
+	GunStateTime = 0.f;
+	bReloadApplied = false;
+	if (!HasAuthority())
+	{
+		ServerSetGunState(NewState, bReloadTactical);
+	}
+}
+
+void ALFBodycamCharacter::ServerSetGunState_Implementation(ELFGunState NewState, bool bTactical)
+{
+	// Accept only transitions a player can start; the timeline itself finishes them on every machine.
+	const bool bOk = (NewState == ELFGunState::Reloading && GunState == ELFGunState::Ready)
+		|| (NewState == ELFGunState::Holstering && GunState == ELFGunState::Ready && bHandgun)
+		|| (NewState == ELFGunState::Drawing && GunState == ELFGunState::Holstered && bHandgun);
+	if (bOk)
+	{
+		bReloadTactical = bTactical;
+		GunState = NewState;
+		GunStateTime = 0.f;
+		bReloadApplied = false;
+	}
+}
+
+void ALFBodycamCharacter::OnRep_GunState()
+{
+	GunStateTime = 0.f;
+	bReloadApplied = false;
+}
+
+void ALFBodycamCharacter::ServerSetAim_Implementation(bool bAim, bool bCompressed)
+{
+	bAimHeld = bAim;
+	bCompressedReady = bCompressed;
+}
+
+void ALFBodycamCharacter::SetAimHeld(bool bAim)
+{
+	bAimHeld = bAim;
+	if (!HasAuthority())
+	{
+		ServerSetAim(bAimHeld, bCompressedReady);
+	}
+}
+
+void ALFBodycamCharacter::SetCompressed(bool bCompressed)
+{
+	bCompressedReady = bCompressed;
+	if (!HasAuthority())
+	{
+		ServerSetAim(bAimHeld, bCompressedReady);
+	}
+}
+
+void ALFBodycamCharacter::Input_AimStart() { SetAimHeld(true); }
+void ALFBodycamCharacter::Input_AimStop() { SetAimHeld(false); }
+void ALFBodycamCharacter::Input_Compressed() { SetCompressed(!bCompressedReady); }
+
+void ALFBodycamCharacter::Input_Reload()
+{
+	if (GunState == ELFGunState::Ready && WeaponDynamics->CanReload())
+	{
+		bReloadTactical = WeaponDynamics->IsTacticalReload();
+		SetGunState(ELFGunState::Reloading);
+	}
+}
+
+void ALFBodycamCharacter::Input_Holster()
+{
+	if (!bHandgun)
+	{
+		return;
+	}
+	if (GunState == ELFGunState::Ready)
+	{
+		SetGunState(ELFGunState::Holstering);
+	}
+	else if (GunState == ELFGunState::Holstered)
+	{
+		SetGunState(ELFGunState::Drawing);
+	}
+}
+
+void ALFBodycamCharacter::ServerAmmoReload(bool bTactical)
+{
+	// Mirror of ULFWeaponDynamicsComponent::Reload for validation.
+	int32 Best = INDEX_NONE;
+	for (int32 i = 0; i < ServerSpareMags.Num(); ++i)
+	{
+		if (Best == INDEX_NONE || ServerSpareMags[i] > ServerSpareMags[Best]) { Best = i; }
+	}
+	if (Best == INDEX_NONE || ServerSpareMags[Best] <= ServerMagRounds)
+	{
+		return;
+	}
+	int32 Chamber = ServerRoundsLoaded - ServerMagRounds;
+	const int32 NewMag = ServerSpareMags[Best];
+	ServerSpareMags.RemoveAt(Best);
+	if (ServerMagRounds > 0)
+	{
+		ServerSpareMags.Add(ServerMagRounds);
+	}
+	ServerMagRounds = NewMag;
+	if (Chamber <= 0 && ServerMagRounds > 0)
+	{
+		--ServerMagRounds;
+		Chamber = 1;
+	}
+	ServerRoundsLoaded = ServerMagRounds + Chamber;
+}
+
+void ALFBodycamCharacter::TickGunState(float DeltaSeconds)
+{
+	const ULFBodycamSettings* S = GetBodycamSettings();
+	const ULFWeaponProfile& P = WeaponDynamics->GetProfile();
+	GunStateTime += DeltaSeconds;
+	switch (GunState)
+	{
+	case ELFGunState::Drawing:
+		if (GunStateTime >= S->DrawSeconds) { GunState = ELFGunState::Ready; GunStateTime = 0.f; }
+		break;
+	case ELFGunState::Holstering:
+		if (GunStateTime >= S->HolsterSeconds) { GunState = ELFGunState::Holstered; GunStateTime = 0.f; }
+		break;
+	case ELFGunState::Reloading:
+	{
+		const float Duration = bReloadTactical ? P.TacticalReloadSeconds : P.EmptyReloadSeconds;
+		if (!bReloadApplied && GunStateTime >= 0.75f * Duration)
+		{
+			// Magazine seated (and, from slide lock, the slide released).
+			bReloadApplied = true;
+			if (IsLocallyControlled())
+			{
+				WeaponDynamics->Reload();
+			}
+			if (HasAuthority())
+			{
+				ServerAmmoReload(bReloadTactical);
+			}
+		}
+		if (GunStateTime >= Duration) { GunState = ELFGunState::Ready; GunStateTime = 0.f; }
+		break;
+	}
+	default:
+		break;
+	}
+}
+
+namespace LFHandgun
+{
+	struct FPose
+	{
+		FVector Loc = FVector::ZeroVector;   // grip, body frame
+		FQuat Rot = FQuat::Identity;         // gun frame (Y = barrel, Z = up), body frame
+	};
+
+	FQuat GunQuat(const FRotator& BarrelRot)
+	{
+		const FRotationMatrix M(BarrelRot);
+		return FRotationMatrix::MakeFromYZ(M.GetUnitAxis(EAxis::X), M.GetUnitAxis(EAxis::Z)).ToQuat();
+	}
+
+	FPose Make(const FVector& Loc, const FRotator& BarrelRot)
+	{
+		return FPose{ Loc, GunQuat(BarrelRot) };
+	}
+
+	FPose Blend(const FPose& A, const FPose& B, float T)
+	{
+		T = FMath::Clamp(T, 0.f, 1.f);
+		return FPose{ FMath::Lerp(A.Loc, B.Loc, T), FQuat::Slerp(A.Rot, B.Rot, T).GetNormalized() };
+	}
+
+	float Phase(float X, float A, float B)
+	{
+		return FMath::SmoothStep(0.f, 1.f, FMath::Clamp((X - A) / FMath::Max(B - A, 1e-4f), 0.f, 1.f));
+	}
+}
+
+void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
+{
+	using namespace LFHandgun;
+	const ULFBodycamSettings* S = GetBodycamSettings();
+	USkeletalMeshComponent* Body = GetMesh();
+	const FName UpperL(TEXT("upperarm_l")), UpperR(TEXT("upperarm_r")), HeadBone(TEXT("head"));
+	if (Body->GetBoneIndex(UpperL) == INDEX_NONE || Body->GetBoneIndex(UpperR) == INDEX_NONE || Body->GetBoneIndex(HeadBone) == INDEX_NONE)
+	{
+		bHandgunPoseValid = false;
+		return;
+	}
+
+	const FRotator Aim = GetAimRotation();
+	const float AimPitch = FMath::Clamp(FRotator::NormalizeAxis(Aim.Pitch), -80.f, 80.f);
+	const FQuat BodyQ = FRotator(0.f, GetActorRotation().Yaw, 0.f).Quaternion();
+	const FTransform BodyFrame(BodyQ, 0.5f * (Body->GetBoneLocation(UpperL) + Body->GetBoneLocation(UpperR)));
+
+	// Raise to aim / compressed ready: eased ramps of AimRaiseSeconds.
+	const bool bCanAim = GunState == ELFGunState::Ready;
+	AimRaw = FMath::FInterpConstantTo(AimRaw, bAimHeld && bCanAim ? 1.f : 0.f, DeltaSeconds, 1.f / FMath::Max(S->AimRaiseSeconds, 0.05f));
+	AimAlpha = FMath::SmoothStep(0.f, 1.f, AimRaw);
+	CompressedRaw = FMath::FInterpConstantTo(CompressedRaw, bCompressedReady ? 1.f : 0.f, DeltaSeconds, 1.f / 0.3f);
+
+	// Low ready: muzzle ~45 deg down, gun low right; the barrel only partly follows the look pitch.
+	const float LowFollow = AimPitch * S->LowReadyPitchFollow;
+	const FPose Low = Make(FRotator(LowFollow, 0.f, 0.f).RotateVector(S->LowReadyGrip),
+		FRotator(S->HandgunLowReadyPitch + LowFollow, S->HandgunLowReadyYaw, 0.f));
+	const float CompFollow = AimPitch * 0.8f;
+	const FPose Comp = Make(FRotator(CompFollow * 0.5f, 0.f, 0.f).RotateVector(S->CompressedGrip),
+		FRotator(S->CompressedPitch + CompFollow, 0.f, 0.f));
+
+	// Aimed: sights at eye level AimSightDistanceCm ahead of the eyes; the barrel converges (with lag) on the point
+	// under screen centre. The chest camera sits well below the eyes, so the sights never line up with it.
+	FPose Aimed = Low;
+	{
+		const FVector Eye = Body->GetBoneLocation(HeadBone) + BodyQ.RotateVector(S->EyeOffsetFromHead);
+		const FVector Look = Aim.Vector();
+		const FVector Up = FRotationMatrix(Aim).GetUnitAxis(EAxis::Z);
+		if (!bAimSpringValid || AimRaw <= 0.f)
+		{
+			AimSpring.Reset(Look);
+			bAimSpringValid = true;
+		}
+		// The sights go out along the eye line as far as the arms reach (nearly locked), at most AimSightDistanceCm.
+		float SightDistance = S->AimSightDistanceCm;
+		{
+			const FName GripSocket = S->RifleGripSocket;
+			const FVector Sh = Body->GetBoneLocation(UpperR), El = Body->GetBoneLocation(TEXT("lowerarm_r")), Wr = Body->GetBoneLocation(TEXT("hand_r"));
+			const float Reach = 0.98f * (FVector::Dist(Sh, El) + FVector::Dist(El, Wr) + FVector::Dist(Wr, Body->GetSocketLocation(GripSocket)));
+			const FQuat GunPrev = FRotationMatrix::MakeFromYZ(AimSpring.Dir, Up).ToQuat();
+			const FVector W = Eye - GunPrev.RotateVector(S->PistolSightFromGrip) - Sh;
+			const float B = FVector::DotProduct(W, Look);
+			const float Disc = B * B - (W.SizeSquared() - Reach * Reach);
+			if (Disc >= 0.f)
+			{
+				SightDistance = FMath::Clamp(-B + FMath::Sqrt(Disc), 25.f, S->AimSightDistanceCm);
+			}
+			AimSightUsed = SightDistance;
+		}
+		const FVector Sight = Eye + Look * SightDistance;
+		FVector AimPoint = Eye + Look * 5000.f;
+		if (BodycamCamera)
+		{
+			const FVector CamLoc = BodycamCamera->GetComponentLocation();
+			const FVector End = CamLoc + BodycamCamera->GetForwardVector() * 5000.f;
+			FHitResult Hit;
+			FCollisionQueryParams Params(SCENE_QUERY_STAT(LFAimPoint), false, this);
+			AimPoint = GetWorld()->LineTraceSingleByChannel(Hit, CamLoc, End, ECC_Visibility, Params) ? Hit.ImpactPoint : End;
+		}
+		const FVector Barrel = AimSpring.Step(AimPoint - Sight, DeltaSeconds, S->AimConvergeOmega);
+		const FQuat GunW = FRotationMatrix::MakeFromYZ(Barrel, Up).ToQuat();
+		const FVector GripW = Sight - GunW.RotateVector(S->PistolSightFromGrip);
+		Aimed = FPose{ BodyFrame.InverseTransformPosition(GripW), BodyQ.Inverse() * GunW };
+	}
+	const FPose Ready = Blend(Blend(Low, Comp, FMath::SmoothStep(0.f, 1.f, CompressedRaw)), Aimed, AimAlpha);
+	const FPose ReloadPose = Make(S->ReloadGrip, S->ReloadRotation);
+	const FPose Holster = Make(S->HolsterGrip, FRotator(-88.f, 0.f, 0.f));
+	const FPose Cleared = Make(S->HolsterGrip + FVector(0.f, 0.f, 14.f), FRotator(-88.f, 0.f, 0.f));
+	const FPose Chest = Make(S->SupportHandChest + FVector(4.f, 7.f, 2.f), FRotator(-15.f, 0.f, 0.f));
+
+	FPose Out = Ready;
+	float OnGun = 1.f;
+	FVector Support = S->SupportHandChest;
+	bGunVisible = true;
+	bMagazineVisible = true;
+	const ULFWeaponProfile& P = WeaponDynamics->GetProfile();
+	switch (GunState)
+	{
+	case ELFGunState::Holstered:
+		Out = Holster;
+		OnGun = 0.f;
+		Support = S->MagPouch;
+		bGunVisible = false;
+		break;
+	case ELFGunState::Drawing:
+	{
+		// Hand to the holster, grip and clear, rotate the muzzle forward at the chest (support hand meets it), push out.
+		const float U = GunStateTime / FMath::Max(S->DrawSeconds, 0.1f);
+		bGunVisible = U >= 0.22f;
+		Out = Blend(Holster, Cleared, Phase(U, 0.22f, 0.35f));
+		Out = Blend(Out, Chest, Phase(U, 0.35f, 0.65f));
+		Out = Blend(Out, Ready, Phase(U, 0.65f, 1.f));
+		OnGun = Phase(U, 0.5f, 0.7f);
+		Support = FMath::Lerp(S->MagPouch, S->SupportHandChest, Phase(U, 0.1f, 0.45f));
+		break;
+	}
+	case ELFGunState::Holstering:
+	{
+		const float U = GunStateTime / FMath::Max(S->HolsterSeconds, 0.1f);
+		Out = Blend(Ready, Chest, Phase(U, 0.f, 0.35f));
+		Out = Blend(Out, Cleared, Phase(U, 0.35f, 0.65f));
+		Out = Blend(Out, Holster, Phase(U, 0.65f, 0.8f));
+		bGunVisible = U < 0.8f;
+		OnGun = 1.f - Phase(U, 0.3f, 0.45f);
+		Support = FMath::Lerp(S->SupportHandChest, S->MagPouch, Phase(U, 0.45f, 0.9f));
+		break;
+	}
+	case ELFGunState::Reloading:
+	{
+		// Gun in close to the lens; the support hand strips/drops the magazine, goes to the pouch and seats a new one.
+		const float D = bReloadTactical ? P.TacticalReloadSeconds : P.EmptyReloadSeconds;
+		const float U = GunStateTime / FMath::Max(D, 0.1f);
+		Out = Blend(Ready, ReloadPose, Phase(U, 0.f, 0.15f) * (1.f - Phase(U, 0.85f, 1.f)));
+		OnGun = FMath::Clamp(1.f - Phase(U, 0.15f, 0.3f) + Phase(U, 0.45f, 0.62f), 0.f, 1.f);
+		Support = S->MagPouch;
+		bMagazineVisible = U < 0.2f || U >= 0.6f;
+		break;
+	}
+	default:
+		break;
+	}
+
+	// Hold sway and recoil rotate the gun about the grip (the wrist); a shot pushes it back along the barrel.
+	FTransform Grip(BodyQ * Out.Rot, BodyFrame.TransformPosition(Out.Loc));
+	const FRotator Dev = WeaponDynamics->GetAimDeviation();
+	const FRotator BarrelRot = Grip.GetRotation().GetAxisY().Rotation();
+	const FRotator Deviated(BarrelRot.Pitch + Dev.Pitch, BarrelRot.Yaw + Dev.Yaw, 0.f);
+	const FQuat Delta = Deviated.Quaternion() * BarrelRot.Quaternion().Inverse();
+	Grip.SetRotation((Delta * Grip.GetRotation()).GetNormalized());
+	Grip.AddToTranslation(-Deviated.Vector() * (-WeaponDynamics->GetWeaponOffset().GetLocation().X));
+
+	HandgunGrip = Grip;
+	SupportHandTarget = BodyFrame.TransformPosition(Support);
+	SupportOnGun = OnGun;
+	bHandgunPoseValid = true;
+	PistolMesh->SetVisibility(bGunVisible);
+}
+
+bool ALFBodycamCharacter::GetHandgunIK(FTransform& OutGrip, FVector& OutSupportHand, float& OutSupportOnGun) const
+{
+	if (!bHandgun || !bHandgunPoseValid)
+	{
+		return false;
+	}
+	OutGrip = HandgunGrip;
+	OutSupportHand = SupportHandTarget;
+	OutSupportOnGun = SupportOnGun;
+	return true;
+}
+
+void ALFBodycamCharacter::UpdatePistolBones()
+{
+	if (!PistolMesh->GetSkinnedAsset())
+	{
+		return;
+	}
+	const ULFWeaponProfile& P = WeaponDynamics->GetProfile();
+	float SlideCm = 0.f;
+	if (IsLocallyControlled())
+	{
+		SlideCm = WeaponDynamics->GetSlideOffsetCm();
+	}
+	else if (P.SlideCycleMs > 0.f)
+	{
+		// Other players' pistols: one cosmetic slide cycle per multicast shot.
+		const double Age = GetWorld()->GetTimeSeconds() - RemoteSlideStart;
+		const double Cycle = P.SlideCycleMs * 0.001, Rear = Cycle * P.SlideRearwardFraction;
+		SlideCm = Age < 0.0 || Age >= Cycle ? 0.f
+			: Age < Rear ? P.SlideTravelCm * float(FMath::SmoothStep(0.0, 1.0, Age / Rear))
+			: P.SlideTravelCm * float(1.0 - FMath::SmoothStep(0.0, 1.0, (Age - Rear) / (Cycle - Rear)));
+	}
+	if (PistolMesh->GetBoneIndex(TEXT("Slide")) != INDEX_NONE)
+	{
+		// Bone space is the unscaled mesh: convert the real travel.
+		const float Scale = FMath::Max(PistolMesh->GetRelativeScale3D().Y, 0.01f);
+		PistolMesh->SetBoneLocationByName(TEXT("Slide"), SlideRestLocation + SlideBackAxis * (SlideCm / Scale), EBoneSpaces::ComponentSpace);
+	}
+	if (PistolMesh->GetBoneIndex(TEXT("Magazine")) != INDEX_NONE)
+	{
+		PistolMesh->SetBoneScaleByName(TEXT("Magazine"), FVector(bMagazineVisible ? 1.f : 0.001f), EBoneSpaces::ComponentSpace);
+	}
+}
+
+void ALFBodycamCharacter::SpawnBrass()
+{
+	if (!bHandgun || GetNetMode() == NM_DedicatedServer || !GetWorld())
+	{
+		return;
+	}
+	static UStaticMesh* Cylinder = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	static UMaterialInterface* BaseMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+	if (!Cylinder)
+	{
+		return;
+	}
+	// Ejection port: right side of the slide, behind the muzzle. Gun frame: +Y barrel, +Z up, -X right.
+	const ULFBodycamSettings* S = GetBodycamSettings();
+	const FTransform Gun = PistolMesh->GetComponentTransform();
+	const FVector Port = Gun.TransformPosition(FVector(-1.5f, 3.f, 3.f));
+	const FVector Velocity = Gun.TransformVectorNoScale(FVector(-S->BrassEjectVelocity.X, S->BrassEjectVelocity.Z, S->BrassEjectVelocity.Y))
+		+ GetVelocity();
+
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	AActor* Brass = GetWorld()->SpawnActor<AActor>(AActor::StaticClass(), FTransform(Port), Params);
+	if (!Brass)
+	{
+		return;
+	}
+	UStaticMeshComponent* Case = NewObject<UStaticMeshComponent>(Brass, TEXT("Case"));
+	Case->SetMobility(EComponentMobility::Movable);
+	Case->SetStaticMesh(Cylinder);
+	// 9x19 mm case: 9.9 mm across, 19.2 mm long (engine cylinder is 100 cm). Lies across the bore, mouth forward.
+	Case->SetWorldScale3D(FVector(0.0099f, 0.0099f, 0.0192f));
+	Case->SetWorldLocationAndRotation(Port, (Gun.GetRotation() * FRotator(90.f, 0.f, 0.f).Quaternion()));
+	if (BaseMat)
+	{
+		UMaterialInstanceDynamic* Mid = UMaterialInstanceDynamic::Create(BaseMat, Case);
+		Mid->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.62f, 0.42f, 0.14f));
+		Case->SetMaterial(0, Mid);
+	}
+	Case->SetCollisionProfileName(TEXT("PhysicsActor"));
+	Case->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+	Case->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+	Case->SetCollisionResponseToChannel(ECC_Visibility, ECR_Ignore);
+	Case->SetCastShadow(true);
+	Case->BodyInstance.bUseCCD = true;
+	Brass->SetRootComponent(Case);
+	Case->RegisterComponent();
+	Case->SetSimulatePhysics(true);
+	Case->SetMassOverrideInKg(NAME_None, 0.004f, true);
+	Case->SetPhysicsLinearVelocity(Velocity);
+	Case->SetPhysicsAngularVelocityInDegrees(Gun.TransformVectorNoScale(FVector(0.f, 0.f, FMath::FRandRange(900.f, 1800.f))));
+	Brass->SetLifeSpan(6.f);
+}

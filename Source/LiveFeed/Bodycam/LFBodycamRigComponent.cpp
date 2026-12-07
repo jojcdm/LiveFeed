@@ -310,9 +310,12 @@ bool ULFBodycamRigComponent::GetChestMount(const ALFBodycamCharacter& Character,
 	const FTransform StandingMesh(Character.GetBaseRotationOffset(), Character.GetClass()->GetDefaultObject<ACharacter>()->GetMesh()->GetRelativeLocation(), Body->GetRelativeScale3D());
 	// The armed graph blends the rifle upper body over locomotion. Its neutral
 	// chest differs from either source clip in isolation.
-	const FTransform& NeutralChest = Character.HasAnimatedGrip() && CachedBone == TEXT("spine_04")
-		? S->ArmedNeutralChest : ReferenceChest;
-	const FVector LensOffset = Character.HasAnimatedGrip() ? S->MountOffset + S->ArmedMountTrim : S->MountOffset;
+	const bool bSpine04 = CachedBone == TEXT("spine_04");
+	const bool bPistolChest = Character.IsHandgun() && bSpine04 && !S->PistolNeutralChest.Equals(FTransform::Identity);
+	const FTransform& NeutralChest = Character.HasAnimatedGrip() && bSpine04 ? S->ArmedNeutralChest
+		: bPistolChest ? S->PistolNeutralChest : ReferenceChest;
+	const FVector LensOffset = Character.HasAnimatedGrip() ? S->MountOffset + S->ArmedMountTrim
+		: Character.IsHandgun() ? S->MountOffset + S->PistolMountTrim : S->MountOffset;
 	const FVector LensInChest = NeutralChest.InverseTransformPosition(StandingMesh.InverseTransformPosition(LensOffset));
 	const FTransform& Pose = Body->GetComponentSpaceTransforms()[ChestIndex];
 	Location = Body->GetRelativeTransform().TransformPosition(Pose.TransformPosition(LensInChest));
@@ -510,7 +513,7 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 			? Char->GetClass()->GetDefaultObject<ACharacter>()->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight()
 				- Char->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight() : 0.f;
 		Loc = ChestLocation;
-		if (!Char->HasAnimatedGrip())
+		if (!Char->IsArmed())
 		{
 			Loc.Z += CrouchOffsetZ - CrouchTravel;
 		}
@@ -523,7 +526,9 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 			Loc += LeanRotation.RotateVector(Lever) - Lever;
 		}
 		// The animation has no torso twist: add the recorded chest yaw so walking swings the view like real footage.
-		Rot = FRotator(BodyPitch + S->MountPitchBias + LookSpring.Offset.X + RecoilSpring.Offset.X + WeaponCameraKick.Pitch
+		// Aiming the handgun, the chest comes forward over the gun: less lens up-tilt, so the gun shows high in frame.
+		const float PitchBias = FMath::Lerp(S->MountPitchBias, S->AimMountPitchBias, Char->GetAimAlpha());
+		Rot = FRotator(BodyPitch + PitchBias + LookSpring.Offset.X + RecoilSpring.Offset.X + WeaponCameraKick.Pitch
 				+ ChestRotation.Pitch * S->ChestRotationFollow,
 			LookSpring.Offset.Y + RecoilSpring.Offset.Y + WeaponCameraKick.Yaw + MocapTwist * MocapWeight * S->ChestTwistFromMocap,
 			LeanRotation.Roll + ChestRotation.Roll * S->ChestRotationFollow + StrideRoll + IdleSway.Y);
@@ -546,7 +551,7 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 	}
 
 	// Only the legacy floating mount needs a procedural transform.
-	if (Char && !Char->HasAnimatedGrip())
+	if (Char && !Char->IsArmed())
 	{
 		if (USceneComponent* WeaponMount = Char->GetWeaponMount())
 		{

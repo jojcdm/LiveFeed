@@ -31,7 +31,11 @@ The first location is the **Bluebird Motor Inn**, a rainy, run-down motel at nig
 | Shift | Sprint |
 | C or Ctrl | Crouch |
 | Q / E | Lean |
-| Left mouse | Fire (recoil only for now) |
+| Left mouse | Fire (only when the gun is up and ready) |
+| Right mouse (hold) | Aim the handgun: arms out to eye level |
+| R | Reload (tactical if rounds are left, slide-lock reload if empty) |
+| H | Holster / draw the handgun |
+| V | Compressed ready (gun tucked to the chest) on/off |
 | F | Weapon light on/off |
 
 **Almost everything is tunable without code.** Open `Content/LiveFeed/Bodycam/DA_Bodycam`. Its sliders are grouped as follows:
@@ -91,8 +95,22 @@ Motion layers, all summed per frame:
   - The lens sits centre-chest (`ArmedMountTrim` 0,0,1). The old trim (-4,-12,8) put it inside the left shoulder, because the rifle stance turns the chest about 17°. That was the dark curved mass with thin lines in the view (the shoulder mesh cut by the near plane).
   - The arms, and so the gun, now rotate about the shoulder line by the aim pitch, clamped to ±`ArmAimPitchLimit` (70°), on top of `LowReadyPitch` (`LFBodyMeshComponent.cpp`). It uses `GetBaseAimRotation` there, which is safe because it is the body mesh, not the camera. Measured muzzle pitch: −41° looking −35°, +15° looking +25°.
   - `ABP_TP_Rifle` has an `AO_Rifle` aim offset fed from the control pitch, but it has no visible effect on the arms in this setup. If it is ever made to work, remove the procedural pitch so it isn't applied twice.
-  - There is no aim-down-sight yet. It waits for the coordinator's handgun spec.
+  - Aiming is real chest-cam aiming (Jack's choice): the sights never line up with the lens. See *Handgun* below.
 - **Another agent is currently working on hands-on-gun and the body mesh** (`LFBodyMeshComponent.*`, plus edits to the character, rig and settings). Coordinate before touching those files.
+
+### Handgun (the starting weapon, 2026-12-07). Spec: `Docs/Handgun_Spec.md`
+
+- **The gun:** "LF-9 duty pistol", original and unbranded. 9 mm, 17+1, 2 spare magazines, 0.945 kg loaded, 11.5 g lighter per round fired. Mesh `SKM_Pistol` scaled to 0.835 (202 mm). `StartingWeapon` on the character picks Pistol or Rifle; the rifle path still works.
+- **Ammo:** 124 gr (8.04 g) at 350 m/s gives 3.16 N·s free-recoil impulse.
+- **Slide:** 30 mm travel, 46 ms cycle, case ejected to the right (a physics brass actor), slide locks back on empty. No shot until the slide is back in battery and the trigger has reset (server checks too).
+- **Flip:** 6° calm, 12° stressed (heart rate), 20° one-handed. Peak at about 70 ms. Return 0.12 s / 0.4 s / 1.7 s. ±25% shot-to-shot, about 7° strong-side tilt, 0.6° side spread. Fast shooting stacks. Camera recoil is nearly 0.
+- **Sway:** tremor bands at 2.6/8.8 Hz vertical and 4.1/9.4 Hz sideways, postural and breathing about 1.5–2× the rifle's. Extra sway right after raising the gun settles over about 2 s.
+- **States:** holstered → draw (1.5 s from the lower right) → low ready (muzzle 45° down, gun at the bottom-right edge, half follows look pitch) → aim on right mouse (0.35 s raise; arms out, gun small near the top centre, barrel converges on screen centre with a short lag) → reload (gun brought up close to the lens) → holster.
+- **How the pose works:** the character computes where the gun grip should be each frame. `LFBodyMeshComponent` solves both arms to it with two-bone IK and pushes the shoulders forward when aiming. The support hand rides on the gun except during the draw and reload.
+- **Network:** the server owns the ammo count and the gun state. It allows a shot up to 70° off the view for the handgun (low ready points down), 35° for the rifle.
+- **Screenshots:** `Saved/Handgun/` (low ready, aiming, mid-recoil, reload).
+- **Limits:** the mannequin's arms are too short for the spec's 55–65 cm sight distance, so the sight sits about 42 cm from the eye. One-handed mode has no key yet (`SetOneHanded`). No magazine mesh in the hand during reload. Other players don't see the slide lock. Sound is a placeholder.
+- **Files of the hands agent touched:** `LFBodyMeshComponent.*` (arm IK), `LFBodycamSettings.h` (section 11 Handgun), `LFBodycamCharacter.*`, `LFBodycamRigComponent.cpp`.
 
 ### Weapon handling: `Source/LiveFeed/Weapon/` (full details and sources in its `README.md`)
 
@@ -101,7 +119,7 @@ Motion layers, all summed per frame:
 - Hold sway is band-limited noise (posture, breathing, tremor) plus a heartbeat. Moving raises it, crouching lowers it, and sprinting builds exertion.
 - Muzzle flash: 2.2 ms at 2200 K, as a 30 fps rolling-shutter bodycam captures it. The flash shows for one or two frames and lights only the rows that were exposing, then auto-exposure dips. 18% of shots get a secondary flash.
 - Semi-auto by default: one shot per click. Set `bSemiAuto` off in a weapon profile for full-auto at 800 rpm.
-- Tests: `Automation RunTests LiveFeed.Weapon` (6 tests, all passing).
+- Tests: `Automation RunTests LiveFeed.Weapon` (12 tests, all passing: 6 rifle, 6 pistol).
 - **Known issue (hands owner):** the animated rifle pose (`ABP_TP_Rifle`) points the barrel about 16° away from where you look. Shots go where the barrel points, so they land off view-centre. The rifle pose needs to shoulder or aim the gun along the control rotation.
 
 ### Real bodycam reference: `BWC_REFERENCE.md`
@@ -170,7 +188,10 @@ The burned-in overlay:
 | `b459575` | Camera steps from real chest motion capture (CMU) |
 | `1d25baf` | Realistic weapon light and the night test map |
 | `963839c` | (other agent) Animated rifle grip, chest-bone mount, crouch pose, reference flashlight profile |
-| (this commit) | Gun mechanics: real-ballistics recoil, hold sway, rolling-shutter bodycam muzzle flash, barrel fire with server checks |
+| `6f6920e` | Gun mechanics: real-ballistics recoil, hold sway, rolling-shutter bodycam muzzle flash, barrel fire with server checks |
+| `d3ec288` | Chest lens out of the left shoulder; gun follows vertical aim |
+| `8b6bb26` | Handgun model: pistol profile, slide and ammo, two-stage flip, tests |
+| (this commit) | Handgun states, arm IK, chest-cam aiming, reload, holster, brass |
 
 ## In progress / next
 
@@ -186,7 +207,7 @@ The burned-in overlay:
    - re-check exposure and saturation against `BWC_REFERENCE.md` once the motel map has street and practical lights
    - get a measured AR-15 muzzle-rise figure: our 1.5° is an estimate, and the coordinator's Mantis 0.15° is unverified
    - add gunshot audio with bodycam microphone clipping
-   - add Glock and 870 profiles (Gemini numbers are in the README)
+   - add a shotgun profile (Gemini numbers are in the README)
    - add bullet impacts and decals
    - GASP note: GASP's animation Blueprint has no rifle layer. Bringing in its body means either a layered upper-body rifle pose on top of GASP locomotion, or keeping the current Manny and `ABP_TP_Rifle`. Decide with the hands owner.
 3. Later: the Bluebird motel blockout, rain and wetness, audio (bodycam mic clipping and AGC), and practical lights.

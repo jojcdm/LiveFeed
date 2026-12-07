@@ -18,6 +18,21 @@ private:
 		TArray<int32> ThighBones, ShinBones;
 	};
 	void ApplyCrouch(TArray<FTransform>& Pose, float Drop) const;
+
+	/** One arm for the handgun IK: shoulder, elbow and hand joints plus the bones each one carries along. */
+	struct FArm
+	{
+		int32 Upper = INDEX_NONE, Lower = INDEX_NONE, Hand = INDEX_NONE;
+		TArray<int32> UpperOnly, LowerOnly, HandChildren;
+	};
+	void BuildArm(FArm& Arm, const TCHAR* Side);
+	void SolveArm(TArray<FTransform>& Pose, const FArm& Arm, const FTransform& HandTarget, const FVector& Outward) const;
+	void ApplyHandgunIK(TArray<FTransform>& Pose, const class ALFBodycamCharacter& Character);
+	FArm ArmL, ArmR;
+	int32 ClavicleL = INDEX_NONE, ClavicleR = INDEX_NONE;
+	TArray<int32> ClavicleLBones, ClavicleRBones;   // clavicle and everything it carries
+	FTransform GripSocketLocal = FTransform::Identity;
+	bool bGripSocketOnHand = false;
 	TArray<FLeg> Legs;
 	TArray<int32> UpperBody;
 	float CrouchDrop = 0.f;

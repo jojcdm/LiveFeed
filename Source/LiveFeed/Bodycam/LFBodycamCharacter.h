@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
+#include "Weapon/LFAimSpring.h"
 #include "LFBodycamCharacter.generated.h"
 
 class ULFBodycamRigComponent;
@@ -12,10 +13,30 @@ struct FLFShotInfo;
 class ULFBodycamSettings;
 class UCameraComponent;
 class USkeletalMeshComponent;
+class USkinnedMeshComponent;
+class UPoseableMeshComponent;
 class USpotLightComponent;
 class UInputAction;
 class UInputMappingContext;
 struct FInputActionValue;
+
+UENUM(BlueprintType)
+enum class ELFWeaponKind : uint8
+{
+	Pistol,
+	Rifle
+};
+
+/** What the gun hand is doing. Aiming and compressed ready are separate flags on top of Ready. */
+UENUM(BlueprintType)
+enum class ELFGunState : uint8
+{
+	Holstered,
+	Drawing,
+	Ready,
+	Reloading,
+	Holstering
+};
 
 UCLASS()
 class LIVEFEED_API ALFBodycamCharacter : public ACharacter
@@ -34,7 +55,20 @@ public:
 	virtual void OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
+	/** Rifle held by the rifle animation (hand socket); the rig adds sway and recoil about the grip. */
 	bool HasAnimatedGrip() const { return bAnimatedGrip; }
+	/** Pistol: the arms are placed by IK on the pose this character computes every frame. */
+	bool IsHandgun() const { return bHandgun; }
+	/** Either armed body (shown in the chest cam, head hidden, crouch pose). */
+	bool IsArmed() const { return bAnimatedGrip || bHandgun; }
+	/** Where the player is looking: control rotation where there is a controller, else the replicated view. */
+	FRotator GetAimRotation() const;
+	/** 0 = low/compressed ready, 1 = fully raised to aim. */
+	float GetAimAlpha() const { return bHandgun ? AimAlpha : 0.f; }
+	ELFGunState GetGunState() const { return GunState; }
+	/** Handgun IK targets for this frame (world): the HandGrip_R socket transform the gun should be at, the support
+	 *  hand's target when off the gun, and how much the support hand is on the gun (1 = two-handed grip). */
+	bool GetHandgunIK(FTransform& OutGrip, FVector& OutSupportHand, float& OutSupportOnGun) const;
 	bool IsSprinting() const { return bIsSprinting; }
 	float GetLeanAxis() const { return LeanAxis; }
 	USceneComponent* GetWeaponMount() const { return WeaponMount; }
@@ -43,9 +77,17 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Bodycam")
 	TSoftObjectPtr<ULFBodycamSettings> SettingsAsset;
 
-	/** Real-gun handling data. Empty = built-in M4-type carbine with M855 (see Source/LiveFeed/Weapon/README.md). */
+	/** Real-gun handling data for the rifle. Empty = built-in M4-type carbine with M855 (see Source/LiveFeed/Weapon/README.md). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Weapon")
 	TSoftObjectPtr<ULFWeaponProfile> WeaponProfile;
+
+	/** Handgun data. Empty = built-in LF-9 duty pistol, 9 mm 124 gr (Docs/Handgun_Spec.md). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Weapon")
+	TSoftObjectPtr<ULFWeaponProfile> PistolProfile;
+
+	/** The gun the officer carries. The pistol is the default; the rifle path is kept intact. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Weapon")
+	ELFWeaponKind StartingWeapon = ELFWeaponKind::Pistol;
 
 	/** Muzzle position and barrel direction right now (the bullet's real start point and heading). */
 	void GetMuzzle(FVector& OutOrigin, FVector& OutDirection) const;
@@ -62,6 +104,10 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Weapon")
 	TObjectPtr<USkeletalMeshComponent> RifleMesh;
+
+	/** The pistol: a poseable mesh so the slide and magazine bones can move. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Weapon")
+	TObjectPtr<UPoseableMeshComponent> PistolMesh;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Weapon")
 	TObjectPtr<USpotLightComponent> Flashlight;
@@ -109,8 +155,47 @@ protected:
 	UFUNCTION(NetMulticast, Unreliable)
 	void MulticastFireFX(FVector_NetQuantize Impact, bool bHit);
 
+	UPROPERTY(ReplicatedUsing=OnRep_GunState, BlueprintReadOnly, Category="Weapon")
+	ELFGunState GunState = ELFGunState::Ready;
+
+	UPROPERTY(Replicated, BlueprintReadOnly, Category="Weapon")
+	bool bAimHeld = false;
+
+	UPROPERTY(Replicated, BlueprintReadOnly, Category="Weapon")
+	bool bCompressedReady = false;
+
+	UPROPERTY(Replicated, BlueprintReadOnly, Category="Weapon")
+	bool bReloadTactical = false;
+
+	UFUNCTION()
+	void OnRep_GunState();
+
+	UFUNCTION(Server, Reliable)
+	void ServerSetGunState(ELFGunState NewState, bool bTactical);
+
+	UFUNCTION(Server, Reliable)
+	void ServerSetAim(bool bAim, bool bCompressed);
+
 private:
 	bool bAnimatedGrip = false;
+	bool bHandgun = false;
+
+	USkinnedMeshComponent* GunMesh() const;
+	void SetupPistol();
+	void SetGunState(ELFGunState NewState);
+	void TickGunState(float DeltaSeconds);
+	void UpdateHandgunPose(float DeltaSeconds);
+	void UpdatePistolBones();
+	void SpawnBrass();
+	void ServerAmmoReload(bool bTactical);
+	void SetAimHeld(bool bAim);
+	void SetCompressed(bool bCompressed);
+
+	void Input_AimStart();
+	void Input_AimStop();
+	void Input_Reload();
+	void Input_Holster();
+	void Input_Compressed();
 	void BuildInput();
 	void UpdateMovementSpeed();
 	void SetSprinting(bool bNew);
@@ -145,6 +230,10 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UInputAction> LeanRightAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> FireAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> FlashlightAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> AimAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> ReloadAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> HolsterAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> CompressedAction;
 
 	FVector2D LastMoveInput = FVector2D::ZeroVector;   // raw key/stick input
 	FVector2D SmoothedMove = FVector2D::ZeroVector;    // ramped input actually applied
@@ -154,4 +243,32 @@ private:
 	bool bFireHeld = false;
 	bool bTriggerReset = true;   // semi-auto: one shot per trigger press
 	double ServerNextShotTime = 0.0;
+
+	// Gun state timeline (runs on every machine from the replicated state).
+	float GunStateTime = 0.f;
+	bool bReloadApplied = false;
+	float AimAlpha = 0.f;          // eased raise to aim
+	float AimRaw = 0.f;            // linear ramp behind AimAlpha
+	float CompressedRaw = 0.f;
+	FLFAimSpring AimSpring;        // barrel onto the point under screen centre
+	bool bAimSpringValid = false;
+	float AimSightUsed = 0.f;      // sights' distance in front of the eyes this frame (arm reach limited)
+
+	// Handgun IK output for the body mesh (world space), and the gun's visibility.
+	FTransform HandgunGrip = FTransform::Identity;
+	FVector SupportHandTarget = FVector::ZeroVector;
+	float SupportOnGun = 1.f;
+	bool bHandgunPoseValid = false;
+	bool bGunVisible = true;
+	bool bMagazineVisible = true;
+
+	// Pistol mesh bones.
+	FVector SlideRestLocation = FVector::ZeroVector;
+	FVector SlideBackAxis = FVector(0.f, -1.f, 0.f);
+	double RemoteSlideStart = -100.0;   // other players' pistols: slide cycle from the multicast
+
+	// Server-side ammunition (validation only).
+	int32 ServerRoundsLoaded = 0;
+	TArray<int32> ServerSpareMags;
+	int32 ServerMagRounds = 0;
 };

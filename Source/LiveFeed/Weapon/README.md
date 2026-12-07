@@ -10,7 +10,9 @@ That barrel already carries the hold sway and any recoil left over from earlier 
 | `LFWeaponProfile.*` | Data asset holding all the numbers below. With no asset set, the built-in defaults are an M4-type carbine firing M855. |
 | `LFWeaponDynamicsComponent.*` | Fixed 1 kHz simulation: recoil force pulses into damped springs, plus band-limited hold sway, a heartbeat and exertion. |
 | `LFMuzzleFlashComponent.*` | The flash as a 30 fps rolling-shutter bodycam records it: point light, flame mesh and lens band. |
-| `Tests/LFWeaponDynamicsTests.cpp` | Automation tests `LiveFeed.Weapon.*`. All 6 pass. |
+| `Tests/LFWeaponDynamicsTests.cpp` | Rifle automation tests `LiveFeed.Weapon.*`. |
+| `Tests/LFPistolTests.cpp` | Pistol tests `LiveFeed.Weapon.Pistol.*`. All 12 weapon tests pass. |
+| `LFAimSpring.h` | Critically damped direction spring: how the aimed barrel catches up with the screen-centre trace. |
 
 ## How it works
 
@@ -68,3 +70,34 @@ Key: **S** means sourced. **D** means derived from sourced values. **E** means a
 | Exposure pump | −0.6 EV, about 0.3 s recovery | E | Gemini gives 200–400 ms from 8 analysed videos |
 
 The Gemini dossier is in `%USERPROFILE%\ai-handoff\2026-12-06_gun-mechanics\results\01-...md`. Some of its citations could not be checked: treat its "S" values as secondary sources.
+
+## Handgun: "LF-9 duty pistol" (`ULFPistolProfile`, the starting weapon)
+
+Key as above, plus **Spec** = taken from the coordinator's handgun spec (`Docs/Handgun_Spec.md`), which was built from the handgun data Jack supplied.
+
+The flip uses a two-stage model instead of the rifle's single spring. The force pulses drive a passive spring until the peak, and its frequency is solved so the peak lands at `PeakMs`. After the peak, a critically damped return (the shooter pulling the gun back down) reaches 10% of the peak at `ReturnMs`.
+
+| Value | Used | Status | Note / test result |
+|---|---|---|---|
+| Bullet | 124 gr (8.04 g) at 350 m/s | Spec | |
+| Powder, gas factor β | 0.667 g, 1.5 | E | Picked so the impulse lands on the spec's 3.15 N·s |
+| Free-recoil impulse | 3.16 N·s, 3.35 m/s, 5.3 J | D | Test `Impulse` |
+| Pistol mass | 0.945 kg loaded, −11.5 g per round | Spec | Flip scales with the current mass |
+| Capacity | 17+1, 2 spare magazines | Spec / E | Spare count is my choice |
+| Slide | 30 mm, 46 ms cycle | Spec | Under 50 ms. Test `SlideGatesFire`: no shot before battery |
+| Force pulses | 0 ms 40%, 16 ms 66%, 44 ms −6% | E | Shapes the 60–80 ms peak; no measured pulse timing |
+| Flip peak | 6.00° at 69 ms | Spec | Test `FlipPeakAndReturn` |
+| Return to 10% | 122 ms calm, 396 ms stressed, 1.6 s one-handed | Spec | Same test |
+| Stressed / one-handed rise | 12.0° / 20.0° | Spec | Stress follows heart rate |
+| Shot-to-shot spread | ±25% | Spec | |
+| Strong-side tilt / side spread | 0.74 yaw bias (about 7° tilt), 0.6° | Spec / E | The sign (to the right) is an estimate |
+| Rearward travel | 1.5 cm | E | |
+| Camera kick | 2.5% of rise, no linear shove | Spec ("about 0") | |
+| Sway bands | 2.6 / 8.8 Hz pitch, 4.1 / 9.4 Hz yaw | Spec | Magnitudes (0.3–0.75 mrad) are estimates |
+| Postural / breathing | 2.0 / 1.4 mrad | Spec ×1.5–2 rifle | |
+| Settling after raising | ×1.8, settles over 2 s | Spec / E | Test `Settling`: 0.05 left after 2 s |
+| One-handed sway | ×2 | Spec | No key binding yet |
+| Aim convergence | ω 25 rad/s, 0.35 s raise | Spec / E | Test `AimConvergence`: 15 cm miss at 67 ms, 0 at 0.5 s; same at 30 and 144 fps |
+| Reload | 2.2 s tactical, 2.6 s empty | E | Tactical keeps the partial magazine |
+| Flash | 1.8 ms, 5,000 lm, 2,300 K, 14 cm | Spec / E | 1 frame, small orange-white. Lumens estimated. A rolling shutter can still split it across 2 frames |
+| Server angle check | 70° (rifle 35°) | D | Widened because low ready points the muzzle 45° down |
