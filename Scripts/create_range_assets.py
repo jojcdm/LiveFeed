@@ -301,12 +301,14 @@ if (Thread > 0.5)
 {
     // Barrel thread (2026-12-08): a card stretched along one segment of the strand (local X along, Y across, the plane
     // spans -50..50). Smooth gaussian profile across, soft ends so neighbouring cards blend into one continuous line,
-    // and a slow density variation along it (P is the card's own position, so it differs from segment to segment).
+    // and a slow density variation along it.
     float along = L.x / 50.0;
     float across = L.y / 50.0;
     float prof = exp(-across * across * 5.0) * saturate(1.0 - across * across);
     float ends = saturate((1.0 - abs(along)) * 2.5);
-    float tex = 0.65 + 0.7 * sn.N(P * 0.35 + float3(0.0, 0.0, t * 2.0));
+    // Texture along the strand from each pixel's own world position (WP), so it flows continuously from card to card
+    // (2026-12-08: it was sampled at the card's centre, one flat value per card, which stepped along the line).
+    float tex = 0.65 + 0.7 * sn.N(WP * 0.35 + float3(0.0, 0.0, t * 2.0));
     return alpha * prof * ends * tex * nearFade;
 }
 return alpha * dens * nearFade;
@@ -323,7 +325,12 @@ def build_smoke():
     mat.set_editor_property("translucency_lighting_mode", unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
     mat.set_editor_property("two_sided", True)
     mat.set_editor_property("used_with_instanced_static_meshes", True)
-    c = custom(mat, SMOKE_HLSL, ["UV", "P", "Z", "T", "D", "Thread", "L"], unreal.CustomMaterialOutputType.CMOT_FLOAT1, desc="SmokeDensity")
+    # Responsive AA (2026-12-08): the cards move and fade every frame but write no velocity, so TSR used to blend them
+    # with stale history (smeared, crawling edges); this makes it trust the current frame where the smoke is.
+    mat.set_editor_property("enable_responsive_aa", True)
+    c = custom(mat, SMOKE_HLSL, ["UV", "P", "Z", "T", "D", "Thread", "L", "WP"], unreal.CustomMaterialOutputType.CMOT_FLOAT1, desc="SmokeDensity")
+    wp = MEL.create_material_expression(mat, unreal.MaterialExpressionWorldPosition, -1100, 560)
+    MEL.connect_material_expressions(wp, "", c, "WP")
     MEL.connect_material_expressions(scalar(mat, "Thread", 0.0, -1100, 400, "Smoke"), "", c, "Thread")
     lp = MEL.create_material_expression(mat, unreal.MaterialExpressionLocalPosition, -1100, 480)
     MEL.connect_material_expressions(lp, "", c, "L")
@@ -676,6 +683,78 @@ def build_brass():
 
 folder(RANGE)
 folder(WEAPON)
+
+# ---------------------------------------------------------------------------------------------------------------
+# Bullet marks (LFBallistics): one deferred decal, set per material by C++ through a dynamic instance. Hole = the dark
+# hole, Rim = the chipped / powdered / bare-metal ring around it, Jag = how ragged the edge is, Cracks = glass (radial
+# and ring cracks), Metal = a bright metallic ring (sheet metal, lead splash on steel). Radii are fractions of the half
+# size. The decal's Y axis lies along the bullet's path, so a stretched decal (ricochet) streaks the right way.
+
+DECAL_HLSL = r"""
+float2 c = (UV - 0.5) * 2.0;
+float r = length(c);
+float a = atan2(c.y, c.x);
+float bins = 9.0;
+float k = floor((a / 6.2831853 + 0.5) * bins);
+float h1 = frac(sin(k * 12.9898 + Seed * 78.233) * 43758.5453);
+float h2 = frac(sin((k + 1.0) * 12.9898 + Seed * 78.233) * 43758.5453);
+float f = frac((a / 6.2831853 + 0.5) * bins);
+float jag = 1.0 + Jag * (lerp(h1, h2, f * f * (3.0 - 2.0 * f)) - 0.5);
+float hole = 1.0 - smoothstep(Hole * jag - 0.03, Hole * jag + 0.03, r);
+float rim = (1.0 - smoothstep(Rim * jag * 0.85, Rim * jag, r)) * (1.0 - hole);
+float op = max(hole, rim * RimOpacity);
+float3 col = lerp(RimColor, HoleColor, hole);
+if (Cracks > 0.0)
+{
+    float spokes = pow(abs(cos(a * 3.5 + Seed)), 300.0) + pow(abs(cos(a * 5.5 + Seed * 1.7)), 300.0);
+    float radial = saturate(spokes) * saturate(1.0 - r) * step(Rim, r);
+    float ring = exp(-pow((r - 0.55) * 40.0, 2.0)) * 0.7;
+    float cr = saturate(radial + ring) * Cracks;
+    col = lerp(col, RimColor, cr * (1.0 - hole));
+    op = max(op, cr * 0.8);
+}
+return float4(col, op * step(r, 1.0));
+"""
+
+
+def build_impact_decal():
+    path = f"{WEAPON}/M_ImpactDecal"
+    mat = new_material(WEAPON, "M_ImpactDecal")
+    mat.set_editor_property("material_domain", unreal.MaterialDomain.MD_DEFERRED_DECAL)
+    mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
+    ins = ["UV", "Hole", "Rim", "HoleColor", "RimColor", "RimOpacity", "Jag", "Cracks", "Seed"]
+    c = custom(mat, DECAL_HLSL, ins, unreal.CustomMaterialOutputType.CMOT_FLOAT4, desc="BulletMark")
+    uv = MEL.create_material_expression(mat, unreal.MaterialExpressionTextureCoordinate, -800, -200)
+    MEL.connect_material_expressions(uv, "", c, "UV")
+    y = -100
+    for name, default in (("Hole", 0.3), ("Rim", 0.7), ("RimOpacity", 0.8), ("Jag", 0.4), ("Cracks", 0.0), ("Seed", 0.0)):
+        MEL.connect_material_expressions(scalar(mat, name, default, -800, y, "Decal"), "", c, name)
+        y += 80
+    MEL.connect_material_expressions(vector(mat, "HoleColor", (0.03, 0.03, 0.03), -800, y, "Decal"), "", c, "HoleColor")
+    MEL.connect_material_expressions(vector(mat, "RimColor", (0.6, 0.6, 0.58), -800, y + 100, "Decal"), "", c, "RimColor")
+    rgb = MEL.create_material_expression(mat, unreal.MaterialExpressionComponentMask, 100, -100)
+    for ch, on in (("r", True), ("g", True), ("b", True), ("a", False)):
+        rgb.set_editor_property(ch, on)
+    MEL.connect_material_expressions(c, "", rgb, "")
+    alpha = MEL.create_material_expression(mat, unreal.MaterialExpressionComponentMask, 100, 50)
+    for ch, on in (("r", False), ("g", False), ("b", False), ("a", True)):
+        alpha.set_editor_property(ch, on)
+    MEL.connect_material_expressions(c, "", alpha, "")
+    MEL.connect_material_property(rgb, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    MEL.connect_material_property(alpha, "", unreal.MaterialProperty.MP_OPACITY)
+    metal = scalar(mat, "Metal", 0.0, 100, 200, "Decal")
+    MEL.connect_material_property(metal, "", unreal.MaterialProperty.MP_METALLIC)
+    rough = MEL.create_material_expression(mat, unreal.MaterialExpressionLinearInterpolate, 300, 260)
+    c1 = MEL.create_material_expression(mat, unreal.MaterialExpressionConstant, 100, 280)
+    c1.set_editor_property("r", 0.95)
+    c2 = MEL.create_material_expression(mat, unreal.MaterialExpressionConstant, 100, 340)
+    c2.set_editor_property("r", 0.35)
+    MEL.connect_material_expressions(c1, "", rough, "A")
+    MEL.connect_material_expressions(c2, "", rough, "B")
+    MEL.connect_material_expressions(metal, "", rough, "Alpha")
+    MEL.connect_material_property(rough, "", unreal.MaterialProperty.MP_ROUGHNESS)
+    finish(mat, path)
+
 master = build_surface_master()
 build_surface_instances(master)
 build_fixture()
@@ -688,4 +767,5 @@ build_laser_dot()
 build_duty_pistol()
 build_lf9_material()
 build_brass()
+build_impact_decal()
 unreal.log("RANGEASSETS: done")

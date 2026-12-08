@@ -10,7 +10,7 @@
 //
 // 2026-12-08 (reference videos): a wide, faint bloom around the muzzle (~0.6 m across by 0.3 s); a thin barrel thread
 // after the shot (a strand of nodes rising 10-20 cm/s, laminar then curled by small eddies, drawn as thin cards along
-// it, 2-4 s depending on barrel heat); indoor haze gathers in a layer under the ceiling (found by an enclosure probe
+// it; shortened the same day to ~1-2 s after player feedback); indoor haze gathers in a layer under the ceiling (found by an enclosure probe
 // unless the level says indoor/outdoor); two-sided foliage shading so smoke also glows when lit from behind.
 
 #pragma once
@@ -32,8 +32,13 @@ enum class ELFImpactSurface : uint8
 	Steel,    // the deflector and steel plates: a spark flash and a little dust
 	Rubber,   // baffles and the berm: a small dark puff
 	Paper,    // a paper target: a few fibres
-	Wood,     // target stands
-	None      // nothing to show (people)
+	Wood,     // target stands, doors: brown dust and splinters
+	Drywall,  // a white cloud of gypsum powder
+	Glass,    // a glitter of fine glass, almost no dust
+	SheetMetal, // car bodies, thin steel: a small spark and a little paint dust
+	Concrete, // a hard grey puff with chips (the same as Dust, a little stronger)
+	Flesh,    // a faint mist
+	None      // nothing to show
 };
 
 /** Every gun-smoke number, as a data asset (DA_GunSmoke). All values are estimates [E]; tune by eye. */
@@ -140,14 +145,15 @@ public:
 	UPROPERTY(EditAnywhere, Category="Cloud", meta=(Units="cm"))
 	float MaxPuffSizeCm = 28.f;
 
-	/** Lifetime indoors (still air), +/-25% per puff. 2026-12-08: 2.3 -> 3.5 s (reference: the cloud is still there
-	 *  after 2 s outdoors and lingers indoors; the haze below carries it further). */
+	/** Lifetime indoors (still air), +/-25% per puff. 2026-12-08: 2.3 -> 3.5 s (reference: the cloud lingers indoors),
+	 *  then 3.5 -> 2.5 s the same day after player feedback that the smoke lingers too long (the faint haze below still
+	 *  carries a string's smoke further). */
 	UPROPERTY(EditAnywhere, Category="Cloud", meta=(Units="s"))
-	float LifeSecondsIndoor = 3.5f;
+	float LifeSecondsIndoor = 2.5f;
 
-	/** Outdoors the smoke is torn up and gone sooner (3.5 x 0.6 = ~2.1 s: thins out over 1.5-2.5 s). */
+	/** Outdoors the smoke is torn up and gone sooner: 2.5 x 0.55 = ~1.4 s (1-1.5 s, player feedback 2026-12-08). */
 	UPROPERTY(EditAnywhere, Category="Cloud", meta=(ClampMin="0.1", ClampMax="1"))
-	float OutdoorLifeScale = 0.6f;
+	float OutdoorLifeScale = 0.55f;
 
 	UPROPERTY(EditAnywhere, Category="Cloud", meta=(Units="s"))
 	float FadeInSeconds = 0.03f;
@@ -170,8 +176,10 @@ public:
 	UPROPERTY(EditAnywhere, Category="Wisp", meta=(Units="s"))
 	float WispDelay = 0.1f;
 
+	/** 2026-12-08 (player feedback: the trail lingered): 0.8 -> 0.3 s, life 0.9 -> 0.7 s, so the wisp is gone ~1.2 s
+	 *  after the shot. */
 	UPROPERTY(EditAnywhere, Category="Wisp", meta=(Units="s"))
-	float WispSeconds = 0.8f;
+	float WispSeconds = 0.3f;
 
 	UPROPERTY(EditAnywhere, Category="Wisp")
 	float WispPuffsPerSecond = 14.f;
@@ -183,7 +191,7 @@ public:
 	float WispStartSizeCm = 0.8f;
 
 	UPROPERTY(EditAnywhere, Category="Wisp", meta=(Units="s"))
-	float WispLifeSeconds = 0.9f;
+	float WispLifeSeconds = 0.7f;
 
 	/** Slide locked open on an empty magazine: more smoke curls out of the open chamber too. */
 	UPROPERTY(EditAnywhere, Category="Wisp")
@@ -196,12 +204,14 @@ public:
 	UPROPERTY(EditAnywhere, Category="Thread", meta=(Units="cm/s"))
 	float ThreadRiseSpeed = 14.f;
 
-	/** How long the barrel keeps threading after one shot; grows to ThreadSecondsMax after a fast string. */
+	/** How long the barrel keeps threading after one shot; grows to ThreadSecondsMax after a fast string. 2026-12-08
+	 *  (player feedback "the smoke trail lingers for too long"): 2-4 s -> 0.25-0.9 s, and each point of it lives 0.8 s
+	 *  (was 2.6), so the trail is gone ~1.2 s after a single shot and within ~1.9 s after a string (it was 4.7-6.7 s). */
 	UPROPERTY(EditAnywhere, Category="Thread", meta=(Units="s"))
-	float ThreadSecondsMin = 2.f;
+	float ThreadSecondsMin = 0.25f;
 
 	UPROPERTY(EditAnywhere, Category="Thread", meta=(Units="s"))
-	float ThreadSecondsMax = 4.f;
+	float ThreadSecondsMax = 0.9f;
 
 	/** Barrel heat in shots (each shot adds 1, cooling with this time constant) that gives the longest, densest thread. */
 	UPROPERTY(EditAnywhere, Category="Thread")
@@ -212,7 +222,7 @@ public:
 
 	/** Each point of the strand lives this long (indoors) before it has thinned away. */
 	UPROPERTY(EditAnywhere, Category="Thread", meta=(Units="s"))
-	float ThreadLifeSeconds = 2.6f;
+	float ThreadLifeSeconds = 0.8f;
 
 	UPROPERTY(EditAnywhere, Category="Thread")
 	float ThreadNodesPerSecond = 30.f;
@@ -518,6 +528,8 @@ public:
 private:
 	ALFGunSmokeActor* GetActor();
 	ALFGunSmokeActor* GetDustActor();
+	/** Pale powder (drywall gypsum, glass): its own cards in a near-white colour. */
+	ALFGunSmokeActor* GetPowderActor();
 	ALFGunSmokeActor* SpawnSmokeActor(const FLinearColor& Color);
 	/** Re-probes the enclosure around a shot (at most once a second unless the shooter moved 3 m). */
 	void RefreshEnclosure(const FVector& At);
@@ -533,6 +545,9 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<ALFGunSmokeActor> DustActor;
+
+	UPROPERTY(Transient)
+	TObjectPtr<ALFGunSmokeActor> PowderActor;
 
 	UPROPERTY(Transient)
 	TObjectPtr<const ULFGunSmokeSettings> Settings;

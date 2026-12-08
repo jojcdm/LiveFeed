@@ -42,6 +42,11 @@ public:
 	void SetSettings(ULFBodycamSettings* InSettings);
 	const ULFBodycamSettings* GetSettings() const;
 
+	/** Distance to what the camera looks at (cm), as the exposure meter uses it, and the metering mask in use. */
+	float GetMeterViewDistanceCm() const { return MeterViewDistanceCm; }
+	const UTexture2D* GetMeterMask() const { return MeterMask; }
+	void SetMeterViewDistanceForTest(float Cm) { MeterViewDistanceCm = Cm; UpdateMeterMask(); }
+
 	void AddLookDelta(float YawDegrees, float PitchDegrees);
 	void AddRecoil();
 
@@ -76,6 +81,19 @@ protected:
 	/** Footage look (sensor noise and low-bitrate compression), after the lens pass. */
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> FootageMID;
+
+	/** Centre-weighted metering masks, one per weight step (built on demand), and the one in use. */
+	UPROPERTY(Transient)
+	TMap<int32, TObjectPtr<UTexture2D>> MeterMasks;
+	UPROPERTY(Transient)
+	TObjectPtr<UTexture2D> MeterMask;
+	FVector2f MeterMaskKey = FVector2f::ZeroVector;
+	float MeterViewDistanceCm = 1.0e5f;
+	float MeterFarBlend = 1.f;   // 0 = near-surface metering, 1 = distant subject
+	void ApplyMeterWindow(FPostProcessSettings& PP) const;
+	/** Picks the mask for the distance the camera looks at (traced each tick). */
+	void UpdateMeterMask();
+	UTexture2D* BuildMeterMask(float Weight) const;
 
 	/** Camera turn rate (deg/s, smoothed): fast motion starves the simulated encoder. */
 	float CamTurnRate = 0.f;

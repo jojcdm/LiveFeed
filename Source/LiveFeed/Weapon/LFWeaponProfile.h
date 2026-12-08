@@ -82,6 +82,22 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Ballistics", meta=(ClampMin="0.3", ClampMax="10"))
 	float FirearmMassKg = 3.63f;        // Colt LE6920 + loaded 30-rd magazine
 
+	// The bullet in flight and in targets (LFBallistics). Drag coefficient is the plain Cd at the bullet's usual speed
+	// (not a G1 ballistic coefficient).
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Ballistics", meta=(ClampMin="2", ClampMax="20"))
+	float BulletDiameterMm = 5.70f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Ballistics", meta=(ClampMin="0.05", ClampMax="1"))
+	float DragCoefficient = 0.25f;      // pointed boat-tail at Mach 2-2.7
+
+	/** Penetration resistance multiplier from the core: 1 = lead core FMJ, below 1 = steel penetrator / AP. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Ballistics", meta=(ClampMin="0.1", ClampMax="3"))
+	float CoreHardness = 0.85f;         // M855 steel tip
+
+	/** Extra resistance in soft tissue from tumbling (pointed rifle bullets yaw ~10-15 cm in): 1 = stays nose-on. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Ballistics", meta=(ClampMin="1", ClampMax="10"))
+	float TumbleFactor = 5.f;
+
 	/** Free-recoil impulse, N*s: bullet momentum + powder gas momentum. */
 	float ComputeFreeRecoilImpulse() const;
 	/** Free-recoil velocity of the gun alone, m/s. */

@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
@@ -164,6 +164,8 @@ public:
 	/** Tests: hold or release the aim as the aim button does. */
 	void SetAimHeldForTest(bool bAim) { SetAimHeld(bAim); }
 	void SetMoveForTest(const FVector2D& Move, bool bSprint) { LastMoveInput = Move; bWantsSprint = bSprint; }
+	/** Tests: the move keys (X right, Y forward) and the sprint key, as the input handlers would set them. */
+	void SetMoveIntentForTest(FVector2D Move, bool bSprint) { LastMoveInput = Move; bWantsSprint = bSprint; }
 
 protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Bodycam")
@@ -171,6 +173,16 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Bodycam")
 	TObjectPtr<UCameraComponent> BodycamCamera;
+
+	/** The MetaHuman body (MetaHumanBodyMesh) in the hidden mannequin's pose; empty when there is none. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Bodycam")
+	TObjectPtr<class ULFMetaHumanPoseComponent> MetaHumanBody;
+public:
+	/** The visible body: the MetaHuman when it is in use, else the mannequin. */
+	USkeletalMeshComponent* GetVisibleBody() const;
+	bool IsMetaHumanBodyActive() const { return bMetaHumanBody; }
+protected:
+	bool bMetaHumanBody = false;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Weapon")
 	TObjectPtr<USceneComponent> WeaponMount;
@@ -241,8 +253,13 @@ protected:
 	UFUNCTION(Server, Reliable)
 	void ServerFire(FVector_NetQuantize Origin, FVector_NetQuantizeNormal Direction);
 
+	/** The shot itself (flash for everyone but the shooter). Impacts follow as the bullet flies (MulticastImpactFX). */
 	UFUNCTION(NetMulticast, Unreliable)
-	void MulticastFireFX(FVector_NetQuantize Impact, FVector_NetQuantizeNormal ImpactNormal, bool bHit, uint8 Surface);
+	void MulticastFireFX();
+
+	/** A bullet entered, left or glanced off something: debris and a mark (ELFBallisticMaterial, ELFBulletEventKind). */
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastImpactFX(FVector_NetQuantize Point, FVector_NetQuantizeNormal Normal, FVector_NetQuantizeNormal Dir, uint8 Material, uint8 Kind);
 
 	UPROPERTY(ReplicatedUsing=OnRep_GunState, BlueprintReadOnly, Category="Weapon")
 	ELFGunState GunState = ELFGunState::Ready;
@@ -297,6 +314,12 @@ private:
 	void SpawnLaserDot();
 	void EmitGunSmoke();
 	void TickGunSmokeWisp(float DeltaSeconds);
+public:
+	/** Weapon light intensity scale from the near-field limit (1 = far field), and the beam's traced distance. */
+	float GetFlashlightNearScale() const { return FlashlightNearScale; }
+	float GetFlashlightHitDistanceCm() const { return FlashlightHitCm; }
+private:
+	float FlashlightHitCm = 1.0e5f;
 	void BuildInput();
 	void UpdateMovementSpeed();
 	/** Full-body locomotion: feed our walk/sprint/crouch state to the sample Blueprint's CharacterInputState, keep its own
@@ -319,6 +342,11 @@ private:
 	void PlayShotFX(const FLFShotInfo& Shot);
 	void AttachMuzzleFlash();
 	void ApplyFlashlightSettings();
+	/** Near-field limit of the weapon light (FlashlightNearFieldCm): scales both beams by d^2 / (d^2 + Near^2). */
+	void TickFlashlightNearField();
+	float FlashlightMainCd = 0.f;
+	float FlashlightSpillCd = 0.f;
+	float FlashlightNearScale = 1.f;
 	void SetFlashlightVisible(bool bOn);
 
 	void Input_Move(const FInputActionValue& Value);

@@ -32,3 +32,6 @@ Content/Misc/
 Content/Input/IA_*.uasset
 Content/Input/IMC_Sandbox.uasset
 Content/LiveFeed/GASP/
+
+# MetaHuman assets (MH_Officer etc., ~424 MB): local only. The code falls back to the mannequin without them.
+Content/MetaHumans/

@@ -593,6 +593,17 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 		}
 		ExposurePump = FMath::FInterpTo(ExposurePump, 0.f, DeltaTime, 10.f);   // ~0.3 s to recover
 		Camera->PostProcessSettings.AutoExposureBias = S->ExposureBias + ExposurePump;
+		// Metering follows the view: how far away is what the camera looks at?
+		FHitResult Hit;
+		FCollisionQueryParams Q(SCENE_QUERY_STAT(LFMeterTrace), false, GetOwner());
+		const FVector From = Camera->GetComponentLocation();
+		const float MaxCm = FMath::Max(S->MeterFarCm, S->MeterNearCm) * 1.5f;
+		MeterViewDistanceCm = GetWorld()->LineTraceSingleByChannel(Hit, From, From + Camera->GetForwardVector() * MaxCm, ECC_Visibility, Q)
+			? Hit.Distance : MaxCm;
+		UpdateMeterMask();
+		Camera->PostProcessSettings.bOverride_AutoExposureMeterMask = MeterMask != nullptr;
+		Camera->PostProcessSettings.AutoExposureMeterMask = MeterMask;
+		ApplyMeterWindow(Camera->PostProcessSettings);
 	}
 
 	if (Char && Char->HasAnimatedGrip())
@@ -741,6 +752,77 @@ void ULFBodycamRigComponent::UpdateNearBlur(float SightAlpha)
 	}
 }
 
+UTexture2D* ULFBodycamRigComponent::BuildMeterMask(float Weight) const
+{
+	const ULFBodycamSettings* S = GetSettings();
+	// 16:9, small: the meter reads it bilinearly. Relative weights: the edges 1 / Weight, the centre 1.
+	constexpr int32 W = 64, H = 36;
+	UTexture2D* Tex = UTexture2D::CreateTransient(W, H, PF_B8G8R8A8);
+	if (!Tex)
+	{
+		return nullptr;
+	}
+	Tex->SRGB = false;
+	Tex->Filter = TF_Bilinear;
+	Tex->AddressX = Tex->AddressY = TA_Clamp;
+	FTexture2DMipMap& Mip = Tex->GetPlatformData()->Mips[0];
+	FColor* Px = static_cast<FColor*>(Mip.BulkData.Lock(LOCK_READ_WRITE));
+	const float Sigma = FMath::Max(S->MeterCentreRadius, 0.03f);
+	for (int32 y = 0; y < H; ++y)
+	{
+		for (int32 x = 0; x < W; ++x)
+		{
+			const float Dx = ((x + 0.5f) / W - 0.5f) * (16.f / 9.f);
+			const float Dy = (y + 0.5f) / H - S->MeterCentreY;
+			const float G = FMath::Exp(-(Dx * Dx + Dy * Dy) / (2.f * Sigma * Sigma));
+			const float Wt = (1.f + (Weight - 1.f) * G) / Weight;
+			const uint8 V = uint8(FMath::Clamp(FMath::RoundToInt(Wt * 255.f), 1, 255));
+			Px[y * W + x] = FColor(V, V, V, 255);
+		}
+	}
+	Mip.BulkData.Unlock();
+	Tex->UpdateResource();
+	return Tex;
+}
+
+void ULFBodycamRigComponent::ApplyMeterWindow(FPostProcessSettings& PP) const
+{
+	const ULFBodycamSettings* S = GetSettings();
+	const float Lo = FMath::Lerp(S->MeterNearLowPercent, S->MeterLowPercent, MeterFarBlend);
+	const float Hi = FMath::Lerp(S->MeterNearHighPercent, S->MeterHighPercent, MeterFarBlend);
+	PP.bOverride_AutoExposureLowPercent = true;
+	PP.AutoExposureLowPercent = Lo;
+	PP.bOverride_AutoExposureHighPercent = true;
+	PP.AutoExposureHighPercent = FMath::Max(Hi, Lo + 0.5f);
+}
+
+void ULFBodycamRigComponent::UpdateMeterMask()
+{
+	const ULFBodycamSettings* S = GetSettings();
+	const FVector2f Shape(S->MeterCentreRadius, S->MeterCentreY);
+	if (Shape != MeterMaskKey)
+	{
+		MeterMasks.Reset();   // the shape changed (live tuning): rebuild on demand
+		MeterMaskKey = Shape;
+	}
+	const float Near = S->MeterNearCm, Far = FMath::Max(S->MeterFarCm, Near + 1.f);
+	const float T = FMath::Clamp((MeterViewDistanceCm - Near) / (Far - Near), 0.f, 1.f);
+	MeterFarBlend = T * T * (3.f - 2.f * T);
+	const float Weight = FMath::Lerp(1.f, FMath::Max(S->MeterCentreWeight, 1.f), MeterFarBlend);
+	const int32 Step = FMath::RoundToInt(Weight);   // a mask per whole weight step
+	if (Step <= 1)
+	{
+		MeterMask = nullptr;
+		return;
+	}
+	TObjectPtr<UTexture2D>& Slot = MeterMasks.FindOrAdd(Step);
+	if (!Slot)
+	{
+		Slot = BuildMeterMask(float(Step));
+	}
+	MeterMask = Slot;
+}
+
 void ULFBodycamRigComponent::ApplyPostProcess()
 {
 	if (!Camera)
@@ -753,12 +835,17 @@ void ULFBodycamRigComponent::ApplyPostProcess()
 
 	PP.bOverride_AutoExposureMethod = true;
 	PP.AutoExposureMethod = EAutoExposureMethod::AEM_Histogram;
-	// Meter the illuminated surface even when it occupies a small fraction
-	// of the wide bodycam frame. Ignore the hottest reflections in the core.
-	PP.bOverride_AutoExposureLowPercent = true;
-	PP.AutoExposureLowPercent = 94.f;
-	PP.bOverride_AutoExposureHighPercent = true;
-	PP.AutoExposureHighPercent = 99.f;
+	// Meter the illuminated surface even when it occupies a small fraction of the wide bodycam frame. The top of the
+	// window decides whether a small bright subject (a white target in the weapon light) counts at all.
+	ApplyMeterWindow(PP);
+	// WDR: compress the highlights locally (a lit target stays readable without darkening the whole frame).
+	PP.bOverride_LocalExposureHighlightContrastScale = true;
+	PP.LocalExposureHighlightContrastScale = S->WdrHighlightContrast;
+	PP.bOverride_LocalExposureDetailStrength = true;
+	PP.LocalExposureDetailStrength = S->WdrDetailStrength;
+	UpdateMeterMask();
+	PP.bOverride_AutoExposureMeterMask = MeterMask != nullptr;
+	PP.AutoExposureMeterMask = MeterMask;
 	PP.bOverride_AutoExposureSpeedUp = true;
 	PP.AutoExposureSpeedUp = S->AdaptBrightSpeed;
 	PP.bOverride_AutoExposureSpeedDown = true;
@@ -778,6 +865,8 @@ void ULFBodycamRigComponent::ApplyPostProcess()
 	PP.LensFlareThreshold = S->LensFlareThreshold;
 	PP.bOverride_BloomThreshold = true;
 	PP.BloomThreshold = S->BloomThreshold;
+	PP.bOverride_BloomConvolutionPreFilterMax = S->BloomPreFilterMax > 0.f;
+	PP.BloomConvolutionPreFilterMax = S->BloomPreFilterMax;
 
 	UTexture2D* Kernel = S->bDirtyLensStreaks ? S->BloomKernel.LoadSynchronous() : nullptr;
 	PP.bOverride_BloomMethod = true;

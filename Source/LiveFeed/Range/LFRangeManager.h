@@ -38,13 +38,25 @@ public:
 	UPROPERTY(EditAnywhere, Category="Range")
 	bool bInfiniteMagazines = true;
 
+	/** A test suspect (ALFTestSuspect) standing in a lane: takes hits, reacts where it is hit, ragdolls when it dies.
+	 *  The reset key stands it up again. Default: lane 4 at 6 m, facing the firing line. */
+	UPROPERTY(EditAnywhere, Category="Range|Suspect")
+	bool bSpawnTestSuspect = true;
+
+	UPROPERTY(EditAnywhere, Category="Range|Suspect")
+	FVector SuspectLocation = FVector(600.f, 75.f, 0.f);
+
+	/** The mannequin faces its +Y: yaw 90 turns it to face -X (the firing line). */
+	UPROPERTY(EditAnywhere, Category="Range|Suspect")
+	float SuspectYaw = 90.f;
+
 	static ALFRangeManager* Find(const UWorld* World);
 
 	void SetNight(bool bInNight);
 	void ToggleNight() { SetNight(!bNight); }
 	bool IsNight() const { return bNight; }
 
-	/** Clears every target on the map. Call on the server. */
+	/** Clears every target on the map and stands the test suspects up again. Call on the server. */
 	void ResetTargets();
 
 protected:

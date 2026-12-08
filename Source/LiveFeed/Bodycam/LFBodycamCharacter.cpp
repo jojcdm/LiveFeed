@@ -1,11 +1,13 @@
-#include "Bodycam/LFBodycamCharacter.h"
+﻿#include "Bodycam/LFBodycamCharacter.h"
 
 #include "Bodycam/LFBodyMeshComponent.h"
+#include "Bodycam/LFMetaHumanPoseComponent.h"
 #include "Bodycam/LFBodycamRigComponent.h"
 #include "Bodycam/LFBodycamSettings.h"
 #include "Range/LFRangeManager.h"
 #include "Range/LFRangeTarget.h"
 #include "Weapon/LFGunSmoke.h"
+#include "Weapon/LFBallistics.h"
 #include "Weapon/LFMuzzleFlashComponent.h"
 #include "Weapon/LFWeaponDynamicsComponent.h"
 #include "Weapon/LFWeaponProfile.h"
@@ -77,6 +79,11 @@ ALFBodycamCharacter::ALFBodycamCharacter(const FObjectInitializer& Initializer)
 	GetMesh()->bCastHiddenShadow = true;
 	GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 
+	MetaHumanBody = CreateDefaultSubobject<ULFMetaHumanPoseComponent>(TEXT("MetaHumanBody"));
+	MetaHumanBody->SetupAttachment(GetMesh());
+	MetaHumanBody->SetOwnerNoSee(false);
+	MetaHumanBody->bCastHiddenShadow = true;
+
 	BodycamRig = CreateDefaultSubobject<ULFBodycamRigComponent>(TEXT("BodycamRig"));
 	BodycamRig->SetupAttachment(GetCapsuleComponent());
 
@@ -121,6 +128,11 @@ ALFBodycamCharacter::ALFBodycamCharacter(const FObjectInitializer& Initializer)
 
 
 	SettingsAsset = TSoftObjectPtr<ULFBodycamSettings>(FSoftObjectPath(TEXT("/Game/LiveFeed/Bodycam/DA_Bodycam.DA_Bodycam")));
+}
+
+USkeletalMeshComponent* ALFBodycamCharacter::GetVisibleBody() const
+{
+	return bMetaHumanBody ? static_cast<USkeletalMeshComponent*>(MetaHumanBody) : GetMesh();
 }
 
 const ULFBodycamSettings* ALFBodycamCharacter::GetBodycamSettings() const
@@ -204,6 +216,27 @@ void ALFBodycamCharacter::BeginPlay()
 				GetMesh()->SetMaterial(i, Uniform);
 			}
 		}
+	}
+	// MetaHuman body in the mannequin's pose (the mannequin stays as the hidden driver).
+	USkeletalMesh* MetaHuman = GetNetMode() == NM_DedicatedServer ? nullptr : S->MetaHumanBodyMesh.LoadSynchronous();
+	bMetaHumanBody = MetaHuman != nullptr;
+	if (bMetaHumanBody)
+	{
+		MetaHumanBody->SetSkeletalMesh(MetaHuman);
+		MetaHumanBody->SetRelativeScale3D(FVector(S->MetaHumanBodyScale));
+		MetaHumanBody->SetPoseSource(GetMesh());
+		MetaHumanBody->SetOutfit(S->MetaHumanOutfitMesh.LoadSynchronous());
+		if (IsArmed())
+		{
+			MetaHumanBody->SetAllMaterials(S->UniformMaterial.LoadSynchronous());
+		}
+		GetMesh()->SetHiddenInGame(true);
+		GetMesh()->SetCastHiddenShadow(false);
+	}
+	else
+	{
+		MetaHumanBody->SetVisibility(false);
+		MetaHumanBody->SetComponentTickEnabled(false);
 	}
 	if (HasAuthority())
 	{
@@ -400,7 +433,8 @@ void ALFBodycamCharacter::Tick(float DeltaSeconds)
 	const ULFBodycamSettings* Settings = GetBodycamSettings();
 	const bool bChestMount = Settings->MountMode == ELFBodycamMountMode::ChestBone
 		&& GetMesh()->GetAnimInstance() && GetMesh()->GetBoneIndex(Settings->ChestBone) != INDEX_NONE;
-	GetMesh()->SetVisibility(IsArmed() || bChestMount || Settings->bShowBody);
+	const bool bBodyShown = IsArmed() || bChestMount || Settings->bShowBody;
+	GetMesh()->SetVisibility(bBodyShown);
 	const FName Head(TEXT("head"));
 	const bool bHideHead = (bChestMount || IsArmed()) && IsLocallyControlled() && GetNetMode() != NM_DedicatedServer;
 	if (GetMesh()->IsBoneHiddenByName(Head) != bHideHead)
@@ -412,6 +446,21 @@ void ALFBodycamCharacter::Tick(float DeltaSeconds)
 		else
 		{
 			GetMesh()->UnHideBoneByName(Head);
+		}
+	}
+	if (bMetaHumanBody)
+	{
+		MetaHumanBody->SetVisibility(bBodyShown, true);
+		if (MetaHumanBody->IsBoneHiddenByName(Head) != bHideHead)
+		{
+			if (bHideHead)
+			{
+				MetaHumanBody->HideBoneByName(Head, PBO_None);
+			}
+			else
+			{
+				MetaHumanBody->UnHideBoneByName(Head);
+			}
 		}
 	}
 
@@ -453,6 +502,7 @@ void ALFBodycamCharacter::Tick(float DeltaSeconds)
 		WeaponDynamics->GetCameraKick(), WeaponDynamics->GetCameraKickBackCm());
 	TickGunState(DeltaSeconds);
 	TickGunSmokeWisp(DeltaSeconds);
+	TickFlashlightNearField();
 	UpdateLaser();
 	if (bHandgun)
 	{
@@ -485,7 +535,8 @@ void ALFBodycamCharacter::UpdateMovementSpeed()
 	}
 	const ULFBodycamSettings* S = GetBodycamSettings();
 	UCharacterMovementComponent* Move = GetCharacterMovement();
-	Move->MaxWalkSpeed = bIsSprinting ? S->SprintSpeed : S->WalkSpeed;
+	// Sprint with the gun aimed is an aimed jog (AimedJogSpeed); both sides know bAimHeld and bIsSprinting.
+	Move->MaxWalkSpeed = bIsSprinting ? (bAimHeld ? FMath::Min(S->AimedJogSpeed, S->SprintSpeed) : S->SprintSpeed) : S->WalkSpeed;
 	Move->MaxWalkSpeedCrouched = S->CrouchSpeed;
 }
 
@@ -576,10 +627,12 @@ void ALFBodycamCharacter::ApplyFlashlightSettings()
 		L->SetSoftSourceRadius(S->FlashlightSoftSourceRadius);
 		L->SetVolumetricScatteringIntensity(S->FlashlightVolumetric);
 	}
-	Flashlight->SetIntensity(MainCd);
+	FlashlightMainCd = MainCd;
+	FlashlightSpillCd = SpillCd;
+	Flashlight->SetIntensity(MainCd * FlashlightNearScale);
 	Flashlight->SetInnerConeAngle(Inner);
 	Flashlight->SetOuterConeAngle(Outer);
-	FlashlightSpill->SetIntensity(SpillCd);
+	FlashlightSpill->SetIntensity(SpillCd * FlashlightNearScale);
 	FlashlightSpill->SetInnerConeAngle(SpillInner);
 	FlashlightSpill->SetOuterConeAngle(Spill);
 	SetFlashlightVisible(bFlashlightOn);
@@ -699,6 +752,37 @@ void ALFBodycamCharacter::EmitGunSmoke()
 	}
 }
 
+void ALFBodycamCharacter::TickFlashlightNearField()
+{
+	const ULFBodycamSettings* S = GetBodycamSettings();
+	if (!Flashlight || !Flashlight->IsVisible() || FlashlightMainCd <= 0.f)
+	{
+		return;
+	}
+	const float Near = S->FlashlightNearFieldCm;
+	float Scale = 1.f;
+	FlashlightHitCm = 1.0e5f;
+	if (Near > 0.f)
+	{
+		const float MaxCm = Near * 6.f;   // beyond this the limit is under 3%
+		const FVector From = Flashlight->GetComponentLocation();
+		FHitResult Hit;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(LFLightNearField), false, this);
+		if (GetWorld()->LineTraceSingleByChannel(Hit, From, From + Flashlight->GetForwardVector() * MaxCm, ECC_Visibility, Params))
+		{
+			FlashlightHitCm = Hit.Distance;
+			const float D2 = FMath::Square(FMath::Max(Hit.Distance, 1.f));
+			Scale = D2 / (D2 + Near * Near);
+		}
+	}
+	if (!FMath::IsNearlyEqual(Scale, FlashlightNearScale, 0.002f))
+	{
+		FlashlightNearScale = Scale;
+		Flashlight->SetIntensity(FlashlightMainCd * Scale);
+		FlashlightSpill->SetIntensity(FlashlightSpillCd * Scale);
+	}
+}
+
 void ALFBodycamCharacter::TickGunSmokeWisp(float DeltaSeconds)
 {
 	// After the last shot of a string the hot barrel (and an open chamber at slide lock) keeps smoking a little.
@@ -720,7 +804,7 @@ void ALFBodycamCharacter::TickGunSmokeWisp(float DeltaSeconds)
 	const float Since = float(GetWorld()->GetTimeSeconds() - LastSmokeShotTime);
 	const bool bLocked = IsLocallyControlled() ? WeaponDynamics->IsSlideLocked() : false;
 
-	// The barrel thread: a thin ribbon from the muzzle and the port for 2-4 s (longer and denser the hotter the barrel),
+	// The barrel thread: a thin ribbon from the muzzle and the port for 0.25-0.9 s (longer and denser the hotter the barrel),
 	// thinning out towards the end.
 	const float Heat = FMath::Clamp((BarrelHeat - 1.f) / FMath::Max(Set.ThreadFullHeatShots - 1.f, 0.1f), 0.f, 1.f);
 	const float ThreadSeconds = FMath::Lerp(Set.ThreadSecondsMin, Set.ThreadSecondsMax, Heat);
@@ -835,60 +919,53 @@ void ALFBodycamCharacter::ServerFire_Implementation(FVector_NetQuantize Origin, 
 		return;
 	}
 
-	FHitResult Hit;
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(LFFire), true, this);
-	const FVector Start = FVector(Origin);
-	const FVector End = Start + Dir * 50000.f;
-	const bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params);
-	if (bHit)
+	// The bullet flies as a projectile (LFBallistics): drag and drop, penetration, ricochets. Damage lands as it hits.
+	if (ULFBallisticsSubsystem* Ballistics = World->GetSubsystem<ULFBallisticsSubsystem>())
 	{
-		UGameplayStatics::ApplyPointDamage(Hit.GetActor(), 35.f, Dir, Hit, GetController(), this, nullptr);
-		if (UPrimitiveComponent* Comp = Hit.GetComponent())
-		{
-			if (Comp->IsSimulatingPhysics())
+		TWeakObjectPtr<ALFBodycamCharacter> WeakThis(this);
+		Ballistics->Fire(FLFAmmo::FromProfile(Profile), FVector(Origin), Dir, this, GetController(),
+			[WeakThis](const FLFBulletEvent& E)
 			{
-				// Bullet momentum (kg*m/s) -> UE impulse (kg*cm/s).
-				const float Momentum = Profile.BulletMassGrams * 0.001f * Profile.MuzzleVelocityMps * 100.f;
-				Comp->AddImpulseAtLocation(Dir * Momentum, Hit.ImpactPoint);
-			}
-		}
+				if (E.Kind != ELFBulletEventKind::Stop && WeakThis.IsValid())
+				{
+					WeakThis->MulticastImpactFX(E.Point, E.Normal, E.Dir, uint8(E.Material), uint8(E.Kind));
+				}
+			});
 	}
-	// What the bullet hit, for the impact effect everyone sees: paper, steel (sparks) or dust off concrete, rubber, earth.
-	ELFImpactSurface Surface = ELFImpactSurface::Dust;
-	if (bHit)
-	{
-		const UPrimitiveComponent* Comp = Hit.GetComponent();
-		const UMaterialInterface* Mat = Comp ? Comp->GetMaterial(0) : nullptr;
-		const FString MatName = Mat ? Mat->GetName() : FString();
-		if (Cast<ALFRangeTarget>(Hit.GetActor()))
-		{
-			Surface = MatName.Contains(TEXT("Wood")) ? ELFImpactSurface::Wood : ELFImpactSurface::Paper;
-		}
-		else if (MatName.Contains(TEXT("Steel")))
-		{
-			Surface = ELFImpactSurface::Steel;
-		}
-		else if (MatName.Contains(TEXT("Baffle")) || MatName.Contains(TEXT("Berm")))
-		{
-			Surface = ELFImpactSurface::Rubber;
-		}
-		else if (Cast<APawn>(Hit.GetActor()))
-		{
-			Surface = ELFImpactSurface::None;
-		}
-	}
-	MulticastFireFX(bHit ? FVector(Hit.ImpactPoint) : End, bHit ? FVector(Hit.ImpactNormal) : -Dir, bHit, uint8(Surface));
+	MulticastFireFX();
 }
 
-void ALFBodycamCharacter::MulticastFireFX_Implementation(FVector_NetQuantize Impact, FVector_NetQuantizeNormal ImpactNormal, bool bHit, uint8 Surface)
+void ALFBodycamCharacter::MulticastImpactFX_Implementation(FVector_NetQuantize Point, FVector_NetQuantizeNormal Normal,
+	FVector_NetQuantizeNormal Dir, uint8 Material, uint8 Kind)
 {
-	if (bHit)
+	const ELFBallisticMaterial Mat = ELFBallisticMaterial(FMath::Min<uint8>(Material, uint8(ELFBallisticMaterial::Count) - 1));
+	const ELFBulletEventKind EventKind = ELFBulletEventKind(FMath::Min<uint8>(Kind, uint8(ELFBulletEventKind::Stop)));
+	if (ULFGunSmokeSubsystem* Smoke = GetWorld()->GetSubsystem<ULFGunSmokeSubsystem>())
 	{
-		if (ULFGunSmokeSubsystem* Smoke = GetWorld()->GetSubsystem<ULFGunSmokeSubsystem>())
+		ELFImpactSurface Surface = ELFImpactSurface::Concrete;
+		switch (Mat)
 		{
-			Smoke->EmitImpact(FVector(Impact), FVector(ImpactNormal), ELFImpactSurface(Surface));
+		case ELFBallisticMaterial::Drywall:    Surface = ELFImpactSurface::Drywall; break;
+		case ELFBallisticMaterial::Wood:       Surface = ELFImpactSurface::Wood; break;
+		case ELFBallisticMaterial::Glass:      Surface = ELFImpactSurface::Glass; break;
+		case ELFBallisticMaterial::SheetMetal: Surface = ELFImpactSurface::SheetMetal; break;
+		case ELFBallisticMaterial::Steel:      Surface = ELFImpactSurface::Steel; break;
+		case ELFBallisticMaterial::Flesh:      Surface = ELFImpactSurface::Flesh; break;
+		case ELFBallisticMaterial::Rubber:     Surface = ELFImpactSurface::Rubber; break;
+		case ELFBallisticMaterial::Paper:      Surface = ELFImpactSurface::Paper; break;
+		default: break;
 		}
+		// Debris blows out of the face the bullet came through: back towards the shooter on entry, onward on exit.
+		Smoke->EmitImpact(FVector(Point), FVector(Normal), Surface);
 	}
+	if (ULFBallisticsSubsystem* Ballistics = GetWorld()->GetSubsystem<ULFBallisticsSubsystem>())
+	{
+		Ballistics->SpawnImpactDecal(FVector(Point), FVector(Normal), FVector(Dir), Mat, EventKind);
+	}
+}
+
+void ALFBodycamCharacter::MulticastFireFX_Implementation()
+{
 	if (!IsLocallyControlled())
 	{
 		// Other players see this rifle's flash (the shooter already played it when the shot broke).
@@ -1226,11 +1303,13 @@ void ALFBodycamCharacter::ServerSetAim_Implementation(bool bAim, bool bCompresse
 {
 	bAimHeld = bAim;
 	bCompressedReady = bCompressed;
+	UpdateMovementSpeed();
 }
 
 void ALFBodycamCharacter::SetAimHeld(bool bAim)
 {
 	bAimHeld = bAim;
+	UpdateMovementSpeed();
 	if (!HasAuthority())
 	{
 		ServerSetAim(bAimHeld, bCompressedReady);

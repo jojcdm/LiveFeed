@@ -123,3 +123,27 @@ Retuned 2026-12-07 from player feedback ("stiff"): a real 9 mm flip is faster an
 | Wisp | after 0.15 s without a shot, 1.6 s, 10 puffs/s, ×1.8 at slide lock | |
 | Air current | 0.3 m/s downrange on the range | NIOSH range ventilation 50–100 ft/min (0.25–0.5 m/s) at the firing line [S] |
 | Budget | 600 puffs | |
+
+## Ballistics (`LFBallistics.*`)
+
+Bullets fly as projectiles. Each step of 2 ms applies gravity and quadratic drag, a = −k|v|v with k = ½ρ·Cd·A/m.
+
+- **Drag coefficients** are plain Cd at the usual speed, not G1 ballistic coefficients:
+  - 9 mm 124 gr round-nose FMJ: Cd 0.29, k = 1.42e-3 /m. This gives 326 m/s at 50 m. Published 124 gr tables give about 323 m/s at 50 yd.
+  - 5.56 M855: Cd 0.25. This gives 828 m/s at 100 m. Published: 2,970 → about 2,700 fps at 100 yd.
+- **Penetration** uses dE/dx = −a(1 + E/Eref), with Eref = the bullet's energy at 350 m/s. Here a = ½ × resistance × (A/A₉ₘₘ) × CoreHardness, times TumbleFactor in flesh. With a constant drag the 9 mm would stop in E/R cm; this form lets slower bullets cut deeper per joule and makes fast rifle bullets lose energy faster.
+- **Resistance in J/cm for the 9 mm reference.** All values are estimates [E], tuned to published tests:
+
+  | Material | J/cm | Tuned to |
+  |---|---|---|
+  | Concrete | 4000 | A 2 mm crater |
+  | Steel | 20000 | |
+  | Sheet metal | 2000 | 0.8 mm skins; about a third of the energy per skin. Car-door tests show 9 mm getting through both skins of a door |
+  | Glass | 200 | 0.5 cm pane; FBI-style auto-glass tests show 10–25% speed loss and a few degrees of deflection |
+  | Drywall | 45 | ½" panels; about 15 cm of gypsum to stop. Box-of-truth style tests pass a 9 mm through many panels |
+  | Wood | 35 | About 20 cm of pine for a 9 mm |
+  | Rubber | 25 | |
+  | Flesh | 10.5 | 9 mm FMJ stops at about 65 cm in 10% gel (published 60–75 cm). M855 has TumbleFactor 5, so it stops at about 57 cm (published 30–60 cm, with fragmentation) |
+  | Paper | 1 | |
+
+- **Ricochet critical angles** are estimates [E] from the common rules of thumb (concrete about 15°, hard steel 30–40°, glass under 10°).
