@@ -337,6 +337,7 @@ void ALFBodycamCharacter::Tick(float DeltaSeconds)
 	BodycamRig->SetFlashBand(BandTop, BandBottom, BandStrength);
 
 
+
 #if WITH_EDITOR
 	UpdateMovementSpeed();
 	ApplyFlashlightSettings();
@@ -912,6 +913,10 @@ void ALFBodycamCharacter::SetupPistol()
 		return;
 	}
 	PistolMesh->SetSkinnedAssetAndUpdate(Pistol);
+	if (UMaterialInterface* GunMat = S->PistolMaterial.LoadSynchronous())
+	{
+		PistolMesh->SetMaterial(0, GunMat);
+	}
 	PistolMesh->SetRelativeTransform(FTransform(FQuat::Identity, FVector::ZeroVector, FVector(S->PistolMeshScale)));
 	// The gun sits a little low in the hand (web high under the beavertail); GetHandgunIK moves the hand to match.
 	WeaponMount->SetRelativeLocation(S->PistolInHandOffsetCm);
@@ -920,6 +925,10 @@ void ALFBodycamCharacter::SetupPistol()
 	if (PistolMesh->GetBoneIndex(TEXT("Slide")) != INDEX_NONE)
 	{
 		SlideRestLocation = PistolMesh->GetBoneLocationByName(TEXT("Slide"), EBoneSpaces::ComponentSpace);
+	}
+	if (PistolMesh->GetBoneIndex(TEXT("Trigger")) != INDEX_NONE)
+	{
+		TriggerRestLocation = PistolMesh->GetBoneLocationByName(TEXT("Trigger"), EBoneSpaces::ComponentSpace);
 	}
 	if (HasAuthority())
 	{
@@ -1265,6 +1274,8 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 	SightRaw = FMath::FInterpConstantTo(SightRaw, bSightView && bAimHeld && bCanAim && IsLocallyControlled() ? 1.f : 0.f,
 		DeltaSeconds, 1.f / FMath::Max(S->SightViewSeconds, 0.05f));
 	SightAlpha = FMath::SmoothStep(0.f, 1.f, SightRaw);
+	// The trigger finger pulls through the trigger's travel while fire is held, and lets it reset on release.
+	TriggerPull = FMath::FInterpConstantTo(TriggerPull, bFireHeld && bCanAim && AimAlpha > 0.5f ? 1.f : 0.f, DeltaSeconds, 1.f / 0.04f);
 
 	// Low ready: muzzle ~45 deg down, gun low right; the barrel only partly follows the look pitch.
 	const float LowFollow = AimPitch * S->LowReadyPitchFollow;
@@ -1435,6 +1446,26 @@ bool ALFBodycamCharacter::GetHandgunIK(FTransform& OutGrip, FVector& OutSupportH
 	return true;
 }
 
+bool ALFBodycamCharacter::GetFingerTargets(FVector& OutTrigger, FVector& OutSupportThumb, FVector& OutStrongThumb, float& OutWeight, float& OutThumbWeight) const
+{
+	const ULFBodycamSettings* S = GetBodycamSettings();
+	if (!bHandgun || !bHandgunPoseValid || !S->bFingerGrip || !bGunVisible)
+	{
+		return false;
+	}
+	// HandgunGrip is the gun's frame (X left, Y barrel, Z up) at the grip.
+	const FTransform& G = HandgunGrip;
+	const bool bReady = GunState == ELFGunState::Ready;
+	const float OnTrigger = bReady ? AimAlpha : 0.f;
+	const FVector Face = S->TriggerFaceCm - FVector(0.f, TriggerPull * S->TriggerPullMm * 0.1f, 0.f);
+	OutTrigger = G.TransformPosition(FMath::Lerp(S->IndexOnFrameCm, Face, OnTrigger));
+	OutSupportThumb = G.TransformPosition(S->SupportThumbTipCm);
+	OutStrongThumb = G.TransformPosition(S->StrongThumbTipCm);
+	OutWeight = 1.f;
+	OutThumbWeight = SupportOnGun;
+	return true;
+}
+
 void ALFBodycamCharacter::UpdatePistolBones()
 {
 	if (!PistolMesh->GetSkinnedAsset())
@@ -1461,6 +1492,12 @@ void ALFBodycamCharacter::UpdatePistolBones()
 		// Bone space is the unscaled mesh: convert the real travel.
 		const float Scale = FMath::Max(PistolMesh->GetRelativeScale3D().Y, 0.01f);
 		PistolMesh->SetBoneLocationByName(TEXT("Slide"), SlideRestLocation + SlideBackAxis * (SlideCm / Scale), EBoneSpaces::ComponentSpace);
+	}
+	if (PistolMesh->GetBoneIndex(TEXT("Trigger")) != INDEX_NONE)
+	{
+		// The trigger slides straight back through its travel (bone space is the unscaled mesh).
+		const float Scale = FMath::Max(PistolMesh->GetRelativeScale3D().Y, 0.01f);
+		PistolMesh->SetBoneLocationByName(TEXT("Trigger"), TriggerRestLocation + SlideBackAxis * (TriggerPull * GetBodycamSettings()->TriggerPullMm * 0.1f / Scale), EBoneSpaces::ComponentSpace);
 	}
 	if (PistolMesh->GetBoneIndex(TEXT("Magazine")) != INDEX_NONE)
 	{

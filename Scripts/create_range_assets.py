@@ -1,5 +1,5 @@
 # LIVE FEED - materials for the indoor shooting range, the paper target, bullet holes, gun smoke, the duty uniform,
-# the laser-module dot and a test mask, plus DA_GunSmoke.
+# the laser-module dot, the duty pistol's materials and a test mask, plus DA_GunSmoke.
 # Safe to re-run.
 # Run: UnrealEditor-Cmd.exe LiveFeed.uproject -run=pythonscript -script=Scripts/create_range_assets.py
 import unreal
@@ -373,6 +373,111 @@ def build_laser_dot():
     finish(mat, path)
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# Duty pistol: real materials on the template pistol mesh (its own normal, AO/roughness and mask textures).
+# Masks.b marks the upper parts (slide, front) -> dark nitride steel; the rest is the black polymer frame.
+# Edges (from the baked bevels in the normal map) and the muzzle crown wear to bare steel; the grip is stippled.
+# P = pre-skinned position in the mesh's own cm (Y = barrel, Z = up; the mesh spans Y -5..19, Z -6..12.4).
+
+PISTOL_COMMON = r"""
+float slide = saturate(M.b * 1.5);
+float text = M.r;
+float edge = smoothstep(0.28, 0.6, length(Nm.xy));
+float3 q = P * 0.9;
+float n1 = frac(sin(dot(floor(q * 3.0), float3(12.9898, 78.233, 37.719))) * 43758.5453);
+float n2 = frac(sin(dot(floor(q * 0.7), float3(39.346, 11.135, 83.155))) * 24634.6345);
+float muzzle = smoothstep(18.3, 19.0, P.y) * smoothstep(0.15, 0.45, length(Nm.xy) + 0.2);
+float wear = saturate(slide * edge * (0.55 + 0.6 * n1) * WearAmount + muzzle * WearAmount);
+wear = smoothstep(0.35, 0.65, wear);
+float sights = slide * step(SightZ, P.z);
+float grip = (1.0 - slide) * smoothstep(5.0, 4.0, P.z) * smoothstep(3.5, 2.5, P.y);
+float smudge = (A.g - 0.5) * 0.25 + (n2 - 0.5) * 0.12;
+"""
+
+PISTOL_BASE_HLSL = PISTOL_COMMON + r"""
+float3 polymer = FrameColor.rgb;
+float3 nitride = SlideColor.rgb;
+float3 steel = float3(0.56, 0.57, 0.58);
+float3 c = lerp(polymer, nitride, slide);
+c = lerp(c, float3(0.22, 0.22, 0.23), text * slide);      // engraved markings read lighter
+c = lerp(c, steel, wear);
+c = lerp(c, float3(0.025, 0.025, 0.025), sights);
+c *= lerp(1.0, A.r, 0.6);                                  // baked AO
+float r = lerp(FrameRough, SlideRough, slide) + smudge;
+r = lerp(r, 0.85, grip * 0.6);
+r = lerp(r, 0.25, wear);
+r = lerp(r, 0.7, sights);
+return float4(c, saturate(r));
+"""
+
+PISTOL_METAL_HLSL = PISTOL_COMMON + r"""
+return saturate(slide * (1.0 - sights) + wear);
+"""
+
+PISTOL_NORMAL_HLSL = PISTOL_COMMON + r"""
+float3 g = P * 8.0;                                         // ~1.2 mm stipple cells
+float3 cell = floor(g);
+float hx = frac(sin(dot(cell, float3(127.1, 311.7, 74.7))) * 43758.5453) - 0.5;
+float hy = frac(sin(dot(cell, float3(269.5, 183.3, 246.1))) * 43758.5453) - 0.5;
+float3 n = Nm;
+n.xy += float2(hx, hy) * Stipple * grip;
+return normalize(n);
+"""
+
+
+def build_duty_pistol():
+    path = f"{WEAPON}/M_DutyPistol"
+    mat = new_material(WEAPON, "M_DutyPistol")
+    mat.set_editor_property("used_with_skeletal_mesh", True)
+    tex = "/Game/Weapons/Pistol/Textures/"
+
+    def sample(name, x, y, normal=False):
+        t = MEL.create_material_expression(mat, unreal.MaterialExpressionTextureSample, x, y)
+        t.set_editor_property("texture", EAL.load_asset(tex + name))
+        if normal:
+            t.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+        return t
+
+    masks = sample("T_Pistol_Masks", -1200, -200)
+    aorm = sample("T_Pistol_AORM", -1200, 50)
+    nrm = sample("T_Pistol_N", -1200, 300, True)
+    pre = MEL.create_material_expression(mat, unreal.MaterialExpressionPreSkinnedPosition, -1400, 550)
+    vi = MEL.create_material_expression(mat, unreal.MaterialExpressionVertexInterpolator, -1200, 550)
+    MEL.connect_material_expressions(pre, "", vi, "")
+    params = [("WearAmount", 1.0), ("SightZ", 12.0), ("FrameRough", 0.65), ("SlideRough", 0.45), ("Stipple", 0.35)]
+    vparams = [("FrameColor", (0.022, 0.022, 0.024)), ("SlideColor", (0.09, 0.09, 0.1))]
+    names = ["M", "A", "Nm", "P"] + [n for n, _ in params] + [n for n, _ in vparams]
+
+    def node(code, out_type, y, desc):
+        c = custom(mat, code, names, out_type, -600, y, desc)
+        MEL.connect_material_expressions(masks, "RGB", c, "M")
+        MEL.connect_material_expressions(aorm, "RGB", c, "A")
+        MEL.connect_material_expressions(nrm, "RGB", c, "Nm")
+        MEL.connect_material_expressions(vi, "", c, "P")
+        for i, (n, v) in enumerate(params):
+            MEL.connect_material_expressions(scalar(mat, n, v, -900, 800 + 60 * i, "Pistol"), "", c, n)
+        for i, (n, v) in enumerate(vparams):
+            MEL.connect_material_expressions(vector(mat, n, v, -900, 1150 + 120 * i, "Pistol"), "", c, n)
+        return c
+
+    base = node(PISTOL_BASE_HLSL, unreal.CustomMaterialOutputType.CMOT_FLOAT4, -200, "Pistol surface")
+    metal = node(PISTOL_METAL_HLSL, unreal.CustomMaterialOutputType.CMOT_FLOAT1, 100, "Pistol metal")
+    normal = node(PISTOL_NORMAL_HLSL, unreal.CustomMaterialOutputType.CMOT_FLOAT3, 350, "Pistol normal")
+    rgb = MEL.create_material_expression(mat, unreal.MaterialExpressionComponentMask, -300, -250)
+    for k, v in (("r", True), ("g", True), ("b", True), ("a", False)):
+        rgb.set_editor_property(k, v)
+    MEL.connect_material_expressions(base, "", rgb, "")
+    a = MEL.create_material_expression(mat, unreal.MaterialExpressionComponentMask, -300, -100)
+    for k, v in (("r", False), ("g", False), ("b", False), ("a", True)):
+        a.set_editor_property(k, v)
+    MEL.connect_material_expressions(base, "", a, "")
+    MEL.connect_material_property(rgb, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    MEL.connect_material_property(a, "", unreal.MaterialProperty.MP_ROUGHNESS)
+    MEL.connect_material_property(metal, "", unreal.MaterialProperty.MP_METALLIC)
+    MEL.connect_material_property(normal, "", unreal.MaterialProperty.MP_NORMAL)
+    finish(mat, path)
+
+
 def build_smoke_settings():
     path = f"{WEAPON}/DA_GunSmoke"
     if not EAL.does_asset_exist(path):
@@ -394,4 +499,5 @@ build_smoke()
 build_smoke_settings()
 build_uniform()
 build_laser_dot()
+build_duty_pistol()
 unreal.log("RANGEASSETS: done")

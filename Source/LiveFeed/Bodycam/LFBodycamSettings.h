@@ -462,6 +462,12 @@ public:
 	TSoftObjectPtr<USkeletalMesh> PistolMesh = TSoftObjectPtr<USkeletalMesh>(
 		FSoftObjectPath(TEXT("/Game/Weapons/Pistol/Meshes/SKM_Pistol.SKM_Pistol")));
 
+	/** The pistol's surface: black polymer frame, dark nitride slide with worn edges, stippled grip (M_DutyPistol,
+	 *  built by Scripts/create_range_assets.py). Empty = the mesh's own material. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	TSoftObjectPtr<UMaterialInterface> PistolMaterial = TSoftObjectPtr<UMaterialInterface>(
+		FSoftObjectPath(TEXT("/Game/LiveFeed/Weapon/M_DutyPistol.M_DutyPistol")));
+
 	/** Two-handed pistol upper body; the arms are then placed by IK. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
 	TSoftClassPtr<UAnimInstance> PistolBodyAnimClass = TSoftClassPtr<UAnimInstance>(
@@ -802,5 +808,32 @@ public:
 	/** Where the gun sits in the gun hand, cm, in the gun's frame (X across, Y along the barrel, Z up): negative Z
 	 *  lowers the gun so the web of the hand is high under the beavertail and the fingers wrap the grip. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
-	FVector PistolInHandOffsetCm = FVector(0.f, -0.5f, -2.5f);
+	FVector PistolInHandOffsetCm = FVector(0.f, 0.5f, -2.5f);
+
+	// ---------- Fingers on the pistol. Points in the gun's frame, cm (X = left, Y = along the barrel, Z = up; origin
+	// at the grip, real size). The trigger finger's pad goes on the trigger face when aimed and rests along the frame
+	// above the trigger guard otherwise (trigger discipline); both thumbs lie forward along the left of the frame. ----------
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="17 Fingers")
+	bool bFingerGrip = true;
+
+	/** Where the trigger finger's last joint line crosses the trigger: just in front of the trigger face (the pad
+	 *  touches the face), at the blade's middle. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="17 Fingers")
+	FVector TriggerFaceCm = FVector(0.f, 4.5f, 4.3f);
+
+	/** Trigger travel when firing (the finger follows it), then it resets on release. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="17 Fingers", meta=(ClampMin="0", ClampMax="10"))
+	float TriggerPullMm = 5.f;
+
+	/** Off the trigger (low ready, draw, reload): the finger straight along the right side of the frame. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="17 Fingers")
+	FVector IndexOnFrameCm = FVector(-1.7f, 6.f, 5.f);
+
+	/** Tip of the support (left) thumb: forward along the left of the frame, under the slide. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="17 Fingers")
+	FVector SupportThumbTipCm = FVector(1.9f, 6.5f, 5.2f);
+
+	/** Tip of the gun-hand thumb: resting on top of the support thumb. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="17 Fingers")
+	FVector StrongThumbTipCm = FVector(2.5f, 4.f, 6.2f);
 };

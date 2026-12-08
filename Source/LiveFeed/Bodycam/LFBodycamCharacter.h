@@ -81,6 +81,8 @@ public:
 	/** Handgun IK targets for this frame (world): the HandGrip_R socket transform the gun should be at, the support
 	 *  hand's target when off the gun, and how much the support hand is on the gun (1 = two-handed grip). */
 	bool GetHandgunIK(FTransform& OutGrip, FVector& OutSupportHand, float& OutSupportOnGun) const;
+	/** World targets for the trigger finger's pad and the two thumb tips, with how far to apply them (0..1). */
+	bool GetFingerTargets(FVector& OutTrigger, FVector& OutSupportThumb, FVector& OutStrongThumb, float& OutWeight, float& OutThumbWeight) const;
 	bool IsSprinting() const { return bIsSprinting; }
 	float GetLeanAxis() const { return LeanAxis; }
 	USceneComponent* GetWeaponMount() const { return WeaponMount; }
@@ -327,6 +329,8 @@ private:
 	// Pistol mesh bones.
 	FVector SlideRestLocation = FVector::ZeroVector;
 	FVector SlideBackAxis = FVector(0.f, -1.f, 0.f);
+	FVector TriggerRestLocation = FVector::ZeroVector;
+	float TriggerPull = 0.f;       // 0 = forward, 1 = pulled through TriggerPullMm
 	double RemoteSlideStart = -100.0;   // other players' pistols: slide cycle from the multicast
 
 	// Server-side ammunition (validation only).

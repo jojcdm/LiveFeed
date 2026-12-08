@@ -66,6 +66,10 @@ void ULFBodyMeshComponent::FinalizeBoneTransform()
 			}
 			BuildArm(ArmL, TEXT("l"));
 			BuildArm(ArmR, TEXT("r"));
+			BuildFinger(IndexR, TEXT("index"), TEXT("r"));
+			BuildFinger(MiddleR, TEXT("middle"), TEXT("r"));
+			BuildFinger(ThumbR, TEXT("thumb"), TEXT("r"));
+			BuildFinger(ThumbL, TEXT("thumb"), TEXT("l"));
 			ClavicleL = GetBoneIndex(TEXT("clavicle_l"));
 			ClavicleR = GetBoneIndex(TEXT("clavicle_r"));
 			ClavicleLBones.Reset();
@@ -263,6 +267,176 @@ void ULFBodyMeshComponent::SolveArm(TArray<FTransform>& Pose, const FArm& Arm, c
 	}
 }
 
+void ULFBodyMeshComponent::BuildFinger(FFinger& Finger, const TCHAR* Name, const TCHAR* Side)
+{
+	Finger = FFinger();
+	const USkeletalMesh* Mesh = GetSkeletalMeshAsset();
+	if (!Mesh)
+	{
+		return;
+	}
+	const FReferenceSkeleton& Skeleton = Mesh->GetRefSkeleton();
+	for (int32 k = 0; k < 3; ++k)
+	{
+		Finger.J[k] = GetBoneIndex(FName(*FString::Printf(TEXT("%s_0%d_%s"), Name, k + 1, Side)));
+		if (Finger.J[k] == INDEX_NONE)
+		{
+			Finger.J[0] = INDEX_NONE;
+			return;
+		}
+		for (int32 i = 0; i < Skeleton.GetNum(); ++i)
+		{
+			if (i == Finger.J[k] || Skeleton.BoneIsChildOf(i, Finger.J[k])) Finger.Carry[k].Add(i);
+		}
+	}
+}
+
+namespace LFFinger
+{
+	/** Joint positions plus an estimated tip (the last segment is ~0.8 of the middle one, along the same line). */
+	struct FChain { FVector P[4]; };
+
+	FChain Read(const TArray<FTransform>& Pose, const int32 J[3])
+	{
+		FChain C;
+		for (int32 k = 0; k < 3; ++k) C.P[k] = Pose[J[k]].GetLocation();
+		const FVector D = C.P[2] - C.P[1];
+		C.P[3] = C.P[2] + D.GetSafeNormal() * (0.8f * D.Size());
+		return C;
+	}
+
+	void RotatePoints(FChain& C, int32 From, const FQuat& Q)
+	{
+		const FVector Pivot = C.P[From];
+		for (int32 k = From + 1; k < 4; ++k) C.P[k] = Pivot + Q.RotateVector(C.P[k] - Pivot);
+	}
+
+	void RotateBones(TArray<FTransform>& Pose, const TArray<int32>& Carry, const FVector& Pivot, const FQuat& Q)
+	{
+		for (int32 i : Carry)
+		{
+			Pose[i].SetLocation(Pivot + Q.RotateVector(Pose[i].GetLocation() - Pivot));
+			Pose[i].SetRotation((Q * Pose[i].GetRotation()).GetNormalized());
+		}
+	}
+
+	/** The finger's flex: Mcp at joint 01, Pip at joint 02, the last joint following at 0.7 of Pip (they move together
+	 *  in a real finger), and Spread sideways at joint 01. Degrees; positive flex closes the finger. */
+	struct FFlex { float Mcp = 0.f, Pip = 0.f, Spread = 0.f; };
+
+	FChain Pose(FChain C, const FVector& CurlAxis, const FVector& SpreadAxis, const FFlex& F)
+	{
+		const FQuat Spread(SpreadAxis, FMath::DegreesToRadians(F.Spread));
+		RotatePoints(C, 0, Spread);
+		const FVector Axis = Spread.RotateVector(CurlAxis);
+		const float Deg[3] = { F.Mcp, F.Pip, 0.7f * F.Pip };
+		for (int32 k = 0; k < 3; ++k) RotatePoints(C, k, FQuat(Axis, FMath::DegreesToRadians(Deg[k])));
+		return C;
+	}
+
+	void Apply(TArray<FTransform>& Pose, const int32 J[3], const TArray<int32> Carry[3], const FVector& CurlAxis, const FVector& SpreadAxis, const FFlex& F)
+	{
+		const FQuat Spread(SpreadAxis, FMath::DegreesToRadians(F.Spread));
+		RotateBones(Pose, Carry[0], Pose[J[0]].GetLocation(), Spread);
+		const FVector Axis = Spread.RotateVector(CurlAxis);
+		const float Deg[3] = { F.Mcp, F.Pip, 0.7f * F.Pip };
+		for (int32 k = 0; k < 3; ++k) RotateBones(Pose, Carry[k], Pose[J[k]].GetLocation(), FQuat(Axis, FMath::DegreesToRadians(Deg[k])));
+	}
+
+	/** The flex (relative to the animated finger) that puts the point Along (0..1 of the last segment) nearest Target,
+	 *  preferring small changes. Pip is limited so the finger never bends backwards past the animation. */
+	FFlex Solve(const FChain& C, const FVector& CurlAxis, const FVector& SpreadAxis, const FVector& Target, float Along)
+	{
+		auto Cost = [&](const FFlex& F)
+		{
+			const FChain P = Pose(C, CurlAxis, SpreadAxis, F);
+			return FVector::DistSquared(FMath::Lerp(P.P[2], P.P[3], Along), Target)
+				+ 1e-4f * (FMath::Square(F.Mcp) + FMath::Square(F.Pip) + FMath::Square(F.Spread));
+		};
+		FFlex Best;
+		float BestCost = Cost(Best);
+		auto Search = [&](const FFlex& Centre, float Range, float Step)
+		{
+			for (float Mcp = -Range; Mcp <= Range + 1e-3f; Mcp += Step)
+				for (float Pip = -Range; Pip <= Range + 1e-3f; Pip += Step)
+					for (float Spread = -Range; Spread <= Range + 1e-3f; Spread += Step)
+					{
+						const FFlex F{ FMath::Clamp(Centre.Mcp + Mcp, -60.f, 60.f), FMath::Clamp(Centre.Pip + Pip, -90.f, 100.f),
+							FMath::Clamp(Centre.Spread + Spread, -40.f, 40.f) };
+						const float K = Cost(F);
+						if (K < BestCost) { BestCost = K; Best = F; }
+					}
+		};
+		// Coarse over the whole range (about 1500 tries), then two finer passes round the best.
+		for (float Mcp = -60.f; Mcp <= 60.f; Mcp += 10.f)
+			for (float Pip = -90.f; Pip <= 100.f; Pip += 10.f)
+				for (float Spread = -40.f; Spread <= 40.f; Spread += 10.f)
+				{
+					const FFlex F{ Mcp, Pip, Spread };
+					const float K = Cost(F);
+					if (K < BestCost) { BestCost = K; Best = F; }
+				}
+		Search(FFlex(Best), 10.f, 2.5f);
+		Search(FFlex(Best), 2.5f, 0.5f);
+		return Best;
+	}
+}
+
+void ULFBodyMeshComponent::ApplyFingers(TArray<FTransform>& Pose, const ALFBodycamCharacter& Character) const
+{
+	FVector TriggerW, SupportThumbW, StrongThumbW;
+	float Weight = 0.f, ThumbWeight = 0.f;
+	if (!IndexR.IsValid() || !MiddleR.IsValid() || !Character.GetFingerTargets(TriggerW, SupportThumbW, StrongThumbW, Weight, ThumbWeight))
+	{
+		return;
+	}
+	const FTransform& ToWorld = GetComponentTransform();
+	// The hand's curl axis, from the middle finger wrapped round the grip: positive curl closes a finger.
+	const LFFinger::FChain Mid = LFFinger::Read(Pose, MiddleR.J);
+	const FVector CurlR = FVector::CrossProduct(Mid.P[1] - Mid.P[0], Mid.P[2] - Mid.P[1]).GetSafeNormal();
+	if (CurlR.IsNearlyZero() || Weight <= 0.f)
+	{
+		return;
+	}
+	// Trigger finger: pad of the last segment on the trigger face (or on the frame, off the trigger).
+	{
+		const LFFinger::FChain C = LFFinger::Read(Pose, IndexR.J);
+		const FVector Spread = FVector::CrossProduct(CurlR, C.P[1] - C.P[0]).GetSafeNormal();
+		LFFinger::FFlex F = LFFinger::Solve(C, CurlR, Spread, ToWorld.InverseTransformPosition(TriggerW), 0.5f);
+		F.Mcp *= Weight; F.Pip *= Weight; F.Spread *= Weight;
+		LFFinger::Apply(Pose, IndexR.J, IndexR.Carry, CurlR, Spread, F);
+	}
+	// Thumbs forward along the left side of the frame: swing each thumb from its base so its tip reaches the target,
+	// straightening the outer joints a little.
+	auto Thumb = [&](const FFinger& F, const FVector& TargetW)
+	{
+		if (!F.IsValid() || ThumbWeight <= 0.f) return;
+		LFFinger::FChain C = LFFinger::Read(Pose, F.J);
+		const FVector Bend = FVector::CrossProduct(C.P[1] - C.P[0], C.P[2] - C.P[1]);
+		if (!Bend.IsNearlyZero())
+		{
+			// Open joints 02 and 03 by half of their bend.
+			const FVector Axis = Bend.GetSafeNormal();
+			for (int32 k = 1; k < 3; ++k)
+			{
+				const FVector A = (C.P[k] - C.P[k - 1]).GetSafeNormal(), B = (C.P[k + 1] - C.P[k]).GetSafeNormal();
+				const float Angle = FMath::Acos(FMath::Clamp(FVector::DotProduct(A, B), -1.f, 1.f));
+				const FQuat Q(Axis, -0.5f * Angle * ThumbWeight);
+				LFFinger::RotateBones(Pose, F.Carry[k], Pose[F.J[k]].GetLocation(), Q);
+				LFFinger::RotatePoints(C, k, Q);
+			}
+		}
+		const FVector Target = ToWorld.InverseTransformPosition(TargetW);
+		FQuat Swing = FQuat::FindBetweenVectors(C.P[3] - C.P[0], Target - C.P[0]);
+		const float Angle = Swing.GetAngle();
+		const float MaxAngle = FMath::DegreesToRadians(55.f);
+		Swing = FQuat::Slerp(FQuat::Identity, Swing, ThumbWeight * (Angle > MaxAngle ? MaxAngle / Angle : 1.f));
+		LFFinger::RotateBones(Pose, F.Carry[0], C.P[0], Swing);
+	};
+	Thumb(ThumbL, SupportThumbW);
+	Thumb(ThumbR, StrongThumbW);
+}
+
 void ULFBodyMeshComponent::ApplyHandgunIK(TArray<FTransform>& Pose, const ALFBodycamCharacter& Character)
 {
 	FTransform GripWorld;
@@ -309,4 +483,5 @@ void ULFBodyMeshComponent::ApplyHandgunIK(TArray<FTransform>& Pose, const ALFBod
 	SolveArm(Pose, ArmR, HandR, Across * S.ElbowPoleOutCm, S);
 	// The support elbow has its own outward pull: tucked in, it hangs lower in the chest camera.
 	SolveArm(Pose, ArmL, HandL, -Across * S.SupportElbowPoleOutCm, S);
+	ApplyFingers(Pose, Character);
 }

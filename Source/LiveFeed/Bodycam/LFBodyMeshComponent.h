@@ -28,6 +28,17 @@ private:
 	void BuildArm(FArm& Arm, const TCHAR* Side);
 	void SolveArm(TArray<FTransform>& Pose, const FArm& Arm, const FTransform& HandTarget, const FVector& Outward, const class ULFBodycamSettings& S) const;
 	void ApplyHandgunIK(TArray<FTransform>& Pose, const class ALFBodycamCharacter& Character);
+	/** A three-joint finger (01, 02, 03) and the bones each joint carries along. */
+	struct FFinger
+	{
+		int32 J[3] = { INDEX_NONE, INDEX_NONE, INDEX_NONE };
+		TArray<int32> Carry[3];
+		bool IsValid() const { return J[0] != INDEX_NONE && J[1] != INDEX_NONE && J[2] != INDEX_NONE; }
+	};
+	void BuildFinger(FFinger& Finger, const TCHAR* Name, const TCHAR* Side);
+	/** Trigger finger onto the trigger (or indexed on the frame), thumbs forward along the frame. */
+	void ApplyFingers(TArray<FTransform>& Pose, const class ALFBodycamCharacter& Character) const;
+	FFinger IndexR, MiddleR, ThumbR, ThumbL;
 	FArm ArmL, ArmR;
 	int32 ClavicleL = INDEX_NONE, ClavicleR = INDEX_NONE;
 	TArray<int32> ClavicleLBones, ClavicleRBones;   // clavicle and everything it carries
