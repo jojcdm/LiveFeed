@@ -226,7 +226,7 @@ Matched to measurements of real 720p H.264 chest-cam clips (about 2.8 Mb/s): low
 - Hold sway is band-limited noise (posture, arm drift, tremor), a breathing cycle and a heartbeat; long aimed holds tire the arms. Moving raises it, crouching lowers it, and sprinting builds exertion.
 - Muzzle flash: 2.2 ms at 2200 K, as a 30 fps rolling-shutter bodycam captures it. The flash shows for one or two frames and lights only the rows that were exposing, then auto-exposure dips. 18% of shots get a secondary flash.
 - Semi-auto by default: one shot per click. Set `bSemiAuto` off in a weapon profile for full-auto at 800 rpm.
-- Tests: `Automation RunTests LiveFeed` (41 tests, all passing: 6 rifle, 11 pistol, 7 smoke, 1 muzzle-flash odds, 1 range bullet holes, 4 reload, 2 obstruction, 1 lens, 8 ballistics).
+- Tests: `Automation RunTests LiveFeed` (43 tests, all passing: 6 rifle, 11 pistol, 7 smoke, 1 muzzle-flash odds, 1 range bullet holes, 4 reload, 2 obstruction, 1 lens, 8 ballistics, 2 test suspect).
 - **Known issue (hands owner):** the animated rifle pose (`ABP_TP_Rifle`) points the barrel about 16° away from where you look. Shots go where the barrel points, so they land off view-centre. The rifle pose needs to shoulder or aim the gun along the control rotation.
 
 ### Ballistics (2026-12-08): `Source/LiveFeed/Weapon/LFBallistics.*`
@@ -254,6 +254,25 @@ Matched to measurements of real 720p H.264 chest-cam clips (about 2.8 Mb/s): low
 - Rebuild the decal with `Scripts/create_range_assets.py`.
 - Tests (8): `LiveFeed.Ballistics.*` covers flight, drywall, concrete, wood door and rifle, car body and glass, flesh and gel, ricochet by angle, and a real world (the tagged walls through physics traces, plus one hole per bullet in a paper target).
 - **Known:** runtime-spawned engine cubes did not show in the bodycam capture, although they had collision and the bullets hit them. Range surfaces show the marks.
+
+### Test suspect (2026-12-08): `Source/LiveFeed/Range/LFTestSuspect.*`
+
+- The range manager spawns one in lane 4 at 6 m, facing the firing line. Turn it off or move it with `bSpawnTestSuspect`, `SuspectLocation` and `SuspectYaw`.
+- It is a mannequin (`SKM_Manny_Simple` playing `MM_Idle`) with no AI, and it never shoots back.
+- **Health and damage:** 100 health. Damage is the bullet's (LFBallistics point damage), ×4 in the head and neck and ×0.6 in the arms and legs. A 9 mm takes 4 chest hits or 1 head shot.
+- **Hit reaction:** only the part that was hit goes physical, starting from its root bone. The parts are head and neck (from the neck), one arm (from the upper arm), one leg (from the thigh), or the upper body (from the lowest spine bone with a body).
+  - Physical animation motors pull that part back towards the idle pose while an impulse at the struck bone swings it.
+  - After 0.08 s it blends back to animation over 0.55 s. The pelvis stays animated, so the suspect stays standing.
+- **Measured in game:**
+  - Arm hit: the hand swings 14 cm with the bullet within 0.1 s and is back by 0.35 s; the head does not move.
+  - Head shot: full ragdoll that falls backwards. The pelvis goes from 94 to 17 cm, lying on the floor 2 s later.
+  - Chest hit: the flinch was small (2 cm at the head), so the upper-body push was raised ×2.2 afterwards. That change has not been measured.
+- **Death:** full ragdoll, pushed by the killing shot. The reset key (`ResetTargets`) stands it up again with full health.
+- Networking: health and death are replicated; the reactions and the ragdoll are multicast and cosmetic.
+- Tests (2):
+  - `LiveFeed.Range.Suspect.HitReactionsAndRagdoll` checks regions, damage multipliers, which bodies go physical, the reaction ending, the ragdoll and revive.
+  - `LiveFeed.Range.Suspect.ShotWithBullets` checks that real bullets hit a body bone, a 9 mm goes through the chest, and it dies after 2–4 chest hits.
+  - Physics does not step in a hand-made test world, so the swing and the fall are checked in the game. Captures are in `Saved/Suspect/`.
 
 ### Real bodycam reference: `BWC_REFERENCE.md`
 

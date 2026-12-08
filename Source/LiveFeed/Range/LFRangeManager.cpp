@@ -1,6 +1,7 @@
 #include "Range/LFRangeManager.h"
 
 #include "Range/LFRangeTarget.h"
+#include "Range/LFTestSuspect.h"
 #include "Weapon/LFGunSmoke.h"
 #include "Components/LightComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -49,6 +50,13 @@ void ALFRangeManager::BeginPlay()
 		Smoke->SetAmbient(AirCurrentCmS, bIndoor);
 	}
 	SetNight(bStartInNightMode);
+
+	if (bSpawnTestSuspect && HasAuthority() && !TActorIterator<ALFTestSuspect>(GetWorld()))
+	{
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		GetWorld()->SpawnActor<ALFTestSuspect>(SuspectLocation, FRotator(0.f, SuspectYaw, 0.f), Params);
+	}
 }
 
 void ALFRangeManager::SetNight(bool bInNight)
@@ -77,5 +85,9 @@ void ALFRangeManager::ResetTargets()
 	for (TActorIterator<ALFRangeTarget> It(GetWorld()); It; ++It)
 	{
 		It->ClearHoles();
+	}
+	for (TActorIterator<ALFTestSuspect> It(GetWorld()); It; ++It)
+	{
+		It->Revive();
 	}
 }
