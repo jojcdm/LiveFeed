@@ -690,9 +690,38 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
 	FVector PistolLightOffset = FVector(-1.f, 0.f, -3.f);
 
-	/** Fired-case ejection, cm/s in the gun's frame: right, up, back (9 mm: roughly 3-4 m/s to the right). */
+	/** Fired-case ejection, cm/s in the gun's frame: right, up, back. 2026-12-08 (reference videos: the cases arc up and
+	 *  to the right and land 1.5-2 m away): (340, 220, -80) -> (210, 280, -60), about 0.35 m up over the port. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
-	FVector BrassEjectVelocity = FVector(340.f, 220.f, -80.f);
+	FVector BrassEjectVelocity = FVector(210.f, 280.f, -60.f);
+
+	/** Shot-to-shot spread of the ejection speed (+/- this fraction per axis); now and then a case comes back past the lens. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="0.6"))
+	float BrassEjectSpread = 0.18f;
+
+	/** Chance that a case kicks back towards the shooter (passing close to the chest camera). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="1"))
+	float BrassBackKickChance = 0.2f;
+
+	/** Bodycam shutter (ms) when a shot goes off, which decides how often the 2 ms fireball lands in a frame at the
+	 *  muzzle's rows: outdoors by day ~1/500 s (about 1 shot in 8 shows it), under indoor lights ~1/125 s (about 1 in
+	 *  3), at night wide open (every shot). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(Units="ms"))
+	float FlashShutterDayMs = 2.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(Units="ms"))
+	float FlashShutterIndoorMs = 8.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(Units="ms"))
+	float FlashShutterNightMs = 33.f;
+
+	/** Fired cases stay on the floor; past this many the oldest goes. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="500"))
+	int32 BrassMaxOnFloor = 80;
+
+	/** Brass on concrete bounces (restitution) and skitters (friction). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="1"))
+	float BrassBounce = 0.45f;
 
 	// ---------- Handgun recoil. Copied onto the pistol's weapon profile when play starts (so they win over it). ----------
 	/** Use the values below instead of the pistol profile's own. */

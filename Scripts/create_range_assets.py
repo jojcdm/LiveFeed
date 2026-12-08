@@ -297,6 +297,18 @@ float body = exp(-r2 * 3.0) * saturate(1.0 - r2);   // gaussian, reaching 0 befo
 float dens = body * saturate(0.15 + 1.7 * (d - 0.32));
 float alpha = saturate(length(Z) / 100.0);
 float nearFade = saturate((D - 12.0) / 25.0);
+if (Thread > 0.5)
+{
+    // Barrel thread (2026-12-08): a card stretched along one segment of the strand (local X along, Y across, the plane
+    // spans -50..50). Smooth gaussian profile across, soft ends so neighbouring cards blend into one continuous line,
+    // and a slow density variation along it (P is the card's own position, so it differs from segment to segment).
+    float along = L.x / 50.0;
+    float across = L.y / 50.0;
+    float prof = exp(-across * across * 5.0) * saturate(1.0 - across * across);
+    float ends = saturate((1.0 - abs(along)) * 2.5);
+    float tex = 0.65 + 0.7 * sn.N(P * 0.35 + float3(0.0, 0.0, t * 2.0));
+    return alpha * prof * ends * tex * nearFade;
+}
 return alpha * dens * nearFade;
 """
 
@@ -305,11 +317,16 @@ def build_smoke():
     path = f"{WEAPON}/M_GunSmoke"
     mat = new_material(WEAPON, "M_GunSmoke")
     mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
-    mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
+    # Two-sided foliage: the smoke also glows when lit from behind (a lamp or the weapon light beyond it), the way
+    # real smoke forward-scatters light; lit from the front it shades as before. Its colour comes from the lights.
+    mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE)
     mat.set_editor_property("translucency_lighting_mode", unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
     mat.set_editor_property("two_sided", True)
     mat.set_editor_property("used_with_instanced_static_meshes", True)
-    c = custom(mat, SMOKE_HLSL, ["UV", "P", "Z", "T", "D"], unreal.CustomMaterialOutputType.CMOT_FLOAT1, desc="SmokeDensity")
+    c = custom(mat, SMOKE_HLSL, ["UV", "P", "Z", "T", "D", "Thread", "L"], unreal.CustomMaterialOutputType.CMOT_FLOAT1, desc="SmokeDensity")
+    MEL.connect_material_expressions(scalar(mat, "Thread", 0.0, -1100, 400, "Smoke"), "", c, "Thread")
+    lp = MEL.create_material_expression(mat, unreal.MaterialExpressionLocalPosition, -1100, 480)
+    MEL.connect_material_expressions(lp, "", c, "L")
     uv = MEL.create_material_expression(mat, unreal.MaterialExpressionTextureCoordinate, -800, -100)
     MEL.connect_material_expressions(uv, "", c, "UV")
     origin = MEL.create_material_expression(mat, unreal.MaterialExpressionConstant3Vector, -1100, 0)
@@ -334,7 +351,12 @@ def build_smoke():
     MEL.connect_material_expressions(c, "", fade, "Opacity")
     MEL.connect_material_expressions(scalar(mat, "SoftFade", 25.0, -150, 200, "Smoke"), "", fade, "FadeDistance")
     MEL.connect_material_property(fade, "", unreal.MaterialProperty.MP_OPACITY)
-    MEL.connect_material_property(vector(mat, "SmokeColor", (0.72, 0.72, 0.70), -150, -150, "Smoke"), "", unreal.MaterialProperty.MP_BASE_COLOR)
+    col = vector(mat, "SmokeColor", (0.72, 0.72, 0.70), -150, -150, "Smoke")
+    MEL.connect_material_property(col, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    sss = MEL.create_material_expression(mat, unreal.MaterialExpressionMultiply, 50, -220)
+    MEL.connect_material_expressions(col, "", sss, "A")
+    MEL.connect_material_expressions(scalar(mat, "BackLight", 0.9, -150, -260, "Smoke"), "", sss, "B")
+    MEL.connect_material_property(sss, "", unreal.MaterialProperty.MP_SUBSURFACE_COLOR)
     zero = MEL.create_material_expression(mat, unreal.MaterialExpressionConstant, -150, 300)
     zero.set_editor_property("r", 0.0)
     MEL.connect_material_property(zero, "", unreal.MaterialProperty.MP_SPECULAR)
@@ -642,6 +664,16 @@ def build_lf9_material():
     finish(mat, path)
 
 
+def build_brass():
+    # Fired 9 mm brass: bright polished metal (brass reflectance ~0.9/0.7/0.35), a little scuffed, so the casings flash
+    # in the light as they tumble and catch the eye on the floor (reference videos, 2026-12-08).
+    path = f"{WEAPON}/M_Brass"
+    mat = new_material(WEAPON, "M_Brass")
+    MEL.connect_material_property(vector(mat, "Color", (0.90, 0.68, 0.32), -300, 0, "Brass"), "", unreal.MaterialProperty.MP_BASE_COLOR)
+    MEL.connect_material_property(scalar(mat, "Metallic", 1.0, -300, 120, "Brass"), "", unreal.MaterialProperty.MP_METALLIC)
+    MEL.connect_material_property(scalar(mat, "Roughness", 0.3, -300, 200, "Brass"), "", unreal.MaterialProperty.MP_ROUGHNESS)
+    finish(mat, path)
+
 folder(RANGE)
 folder(WEAPON)
 master = build_surface_master()
@@ -655,4 +687,5 @@ build_uniform()
 build_laser_dot()
 build_duty_pistol()
 build_lf9_material()
+build_brass()
 unreal.log("RANGEASSETS: done")

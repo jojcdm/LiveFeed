@@ -7,6 +7,11 @@
 // The puffs are simulated on the CPU (a few hundred at most) and drawn as lit, camera-facing translucent cards in one
 // instanced mesh, sorted back to front each frame. Lit (not unlit) so smoke shows in the weapon light and range lights
 // and barely in darkness. The material fades softly where a card meets geometry. Spawned in the same frame as the shot.
+//
+// 2026-12-08 (reference videos): a wide, faint bloom around the muzzle (~0.6 m across by 0.3 s); a thin barrel thread
+// after the shot (a strand of nodes rising 10-20 cm/s, laminar then curled by small eddies, drawn as thin cards along
+// it, 2-4 s depending on barrel heat); indoor haze gathers in a layer under the ceiling (found by an enclosure probe
+// unless the level says indoor/outdoor); two-sided foliage shading so smoke also glows when lit from behind.
 
 #pragma once
 
@@ -66,6 +71,38 @@ public:
 	UPROPERTY(EditAnywhere, Category="Muzzle Jet", meta=(ClampMin="0", ClampMax="1"))
 	float PuffOpacity = 0.05f;
 
+	// --- Muzzle bloom (2026-12-08, reference videos): a soft, wide cloud that blooms ahead of and around the muzzle in
+	//     the first 0.1-0.3 s to about 0.5-0.8 m across, then rolls slowly up and drifts. Big, slow, thin puffs: wide
+	//     but faint, so it reads as a billow and not as a thick sprite. ---
+	UPROPERTY(EditAnywhere, Category="Muzzle Bloom", meta=(ClampMin="0", ClampMax="20"))
+	int32 BloomPuffs = 6;
+
+	UPROPERTY(EditAnywhere, Category="Muzzle Bloom", meta=(Units="cm/s"))
+	float BloomSpeedMin = 120.f;
+
+	UPROPERTY(EditAnywhere, Category="Muzzle Bloom", meta=(Units="cm/s"))
+	float BloomSpeedMax = 280.f;
+
+	/** Half-angle of the bloom around the bore: much wider than the jet. */
+	UPROPERTY(EditAnywhere, Category="Muzzle Bloom", meta=(ClampMin="0", ClampMax="89"))
+	float BloomConeDeg = 50.f;
+
+	UPROPERTY(EditAnywhere, Category="Muzzle Bloom", meta=(Units="s"))
+	float BloomDragSeconds = 0.06f;
+
+	UPROPERTY(EditAnywhere, Category="Muzzle Bloom", meta=(Units="cm"))
+	float BloomStartSizeCm = 8.f;
+
+	/** Diameter grows as size0 + this * sqrt(age): ~40 cm per puff at 0.3 s, the cloud of puffs ~0.6 m. */
+	UPROPERTY(EditAnywhere, Category="Muzzle Bloom")
+	float BloomGrowthCmPerSqrtSecond = 65.f;
+
+	UPROPERTY(EditAnywhere, Category="Muzzle Bloom", meta=(Units="cm"))
+	float BloomMaxSizeCm = 70.f;
+
+	UPROPERTY(EditAnywhere, Category="Muzzle Bloom", meta=(ClampMin="0", ClampMax="1"))
+	float BloomOpacity = 0.055f;
+
 	// --- Cloud ---
 	/** Rise speed of the warm cloud (0.1-0.3 m/s). */
 	UPROPERTY(EditAnywhere, Category="Cloud", meta=(Units="cm/s"))
@@ -103,13 +140,14 @@ public:
 	UPROPERTY(EditAnywhere, Category="Cloud", meta=(Units="cm"))
 	float MaxPuffSizeCm = 28.f;
 
-	/** Lifetime indoors (still air), +/-25% per puff. */
+	/** Lifetime indoors (still air), +/-25% per puff. 2026-12-08: 2.3 -> 3.5 s (reference: the cloud is still there
+	 *  after 2 s outdoors and lingers indoors; the haze below carries it further). */
 	UPROPERTY(EditAnywhere, Category="Cloud", meta=(Units="s"))
-	float LifeSecondsIndoor = 2.3f;
+	float LifeSecondsIndoor = 3.5f;
 
-	/** Outdoors the smoke is torn up and gone sooner. */
+	/** Outdoors the smoke is torn up and gone sooner (3.5 x 0.6 = ~2.1 s: thins out over 1.5-2.5 s). */
 	UPROPERTY(EditAnywhere, Category="Cloud", meta=(ClampMin="0.1", ClampMax="1"))
-	float OutdoorLifeScale = 0.5f;
+	float OutdoorLifeScale = 0.6f;
 
 	UPROPERTY(EditAnywhere, Category="Cloud", meta=(Units="s"))
 	float FadeInSeconds = 0.03f;
@@ -151,9 +189,67 @@ public:
 	UPROPERTY(EditAnywhere, Category="Wisp")
 	float SlideLockWispScale = 1.8f;
 
+	// --- Barrel thread (2026-12-08, reference videos): after a shot a thin laminar ribbon of smoke rises from the muzzle
+	//     and the ejection port for 2-4 s, like cigarette smoke: straight for the first few centimetres, then curling
+	//     into loops and S-curves. Drawn as a chain of thin stretched cards along the strand. ---
+	/** The thread rises this fast (hot gas, 10-20 cm/s). */
+	UPROPERTY(EditAnywhere, Category="Thread", meta=(Units="cm/s"))
+	float ThreadRiseSpeed = 14.f;
+
+	/** How long the barrel keeps threading after one shot; grows to ThreadSecondsMax after a fast string. */
+	UPROPERTY(EditAnywhere, Category="Thread", meta=(Units="s"))
+	float ThreadSecondsMin = 2.f;
+
+	UPROPERTY(EditAnywhere, Category="Thread", meta=(Units="s"))
+	float ThreadSecondsMax = 4.f;
+
+	/** Barrel heat in shots (each shot adds 1, cooling with this time constant) that gives the longest, densest thread. */
+	UPROPERTY(EditAnywhere, Category="Thread")
+	float ThreadFullHeatShots = 6.f;
+
+	UPROPERTY(EditAnywhere, Category="Thread", meta=(Units="s"))
+	float BarrelCoolSeconds = 8.f;
+
+	/** Each point of the strand lives this long (indoors) before it has thinned away. */
+	UPROPERTY(EditAnywhere, Category="Thread", meta=(Units="s"))
+	float ThreadLifeSeconds = 2.6f;
+
+	UPROPERTY(EditAnywhere, Category="Thread")
+	float ThreadNodesPerSecond = 30.f;
+
+	/** Width at the source, and how fast it widens as it rises (0.5-1.5 cm thin). */
+	UPROPERTY(EditAnywhere, Category="Thread", meta=(Units="cm"))
+	float ThreadWidthCm = 0.7f;
+
+	UPROPERTY(EditAnywhere, Category="Thread")
+	float ThreadWidenCmPerSecond = 0.3f;
+
+	/** Peak opacity of the strand right above the source at full heat. */
+	UPROPERTY(EditAnywhere, Category="Thread", meta=(ClampMin="0", ClampMax="1"))
+	float ThreadOpacity = 0.45f;
+
+	/** The strand stays laminar (straight up) for about this long, then the small eddies take it. */
+	UPROPERTY(EditAnywhere, Category="Thread", meta=(Units="s"))
+	float ThreadLaminarSeconds = 0.45f;
+
+	/** The small eddies that curl the strand into loops: their size and typical speed. */
+	UPROPERTY(EditAnywhere, Category="Thread", meta=(Units="cm"))
+	float ThreadCurlScaleCm = 5.f;
+
+	UPROPERTY(EditAnywhere, Category="Thread", meta=(Units="cm/s"))
+	float ThreadCurlSpeed = 7.f;
+
 	// --- Indoor haze ---
 	UPROPERTY(EditAnywhere, Category="Haze", meta=(ClampMin="0", ClampMax="5"))
-	int32 HazePuffsPerShot = 1;
+	int32 HazePuffsPerShot = 2;
+
+	/** Haze rises (up to this fast) and gathers in a layer under the ceiling; some stays around the lane. */
+	UPROPERTY(EditAnywhere, Category="Haze", meta=(Units="cm/s"))
+	float HazeRiseSpeed = 9.f;
+
+	/** The layer under the ceiling: puffs stop rising this far below it. */
+	UPROPERTY(EditAnywhere, Category="Haze", meta=(Units="cm"))
+	float HazeCeilingGapCm = 45.f;
 
 	UPROPERTY(EditAnywhere, Category="Haze", meta=(Units="cm"))
 	float HazeStartSizeCm = 50.f;
@@ -165,14 +261,14 @@ public:
 	float HazeMaxSizeCm = 300.f;
 
 	UPROPERTY(EditAnywhere, Category="Haze", meta=(ClampMin="0", ClampMax="1"))
-	float HazeOpacity = 0.012f;
+	float HazeOpacity = 0.01f;
 
 	UPROPERTY(EditAnywhere, Category="Haze", meta=(Units="s"))
 	float HazeLifeSeconds = 14.f;
 
 	/** Global cap on haze puffs: the oldest goes first. */
 	UPROPERTY(EditAnywhere, Category="Haze", meta=(ClampMin="0", ClampMax="200"))
-	int32 MaxHazePuffs = 24;
+	int32 MaxHazePuffs = 40;
 
 	// --- Bullet impacts (so a miss shows where it went). A 9 mm into concrete or a dirt berm kicks up a puff 20-40 cm
 	//     across within a quarter second; smaller than that it is under a few pixels at 15 m in the chest camera. ---
@@ -256,11 +352,45 @@ struct LIVEFEED_API FLFSmokeSim
 		EKind Kind = EKind::Plume;
 	};
 
+	/** One point of a barrel thread. The strand is the line through its nodes, oldest first. */
+	struct FNode
+	{
+		FVector Pos = FVector::ZeroVector;
+		float Age = 0.f;
+		float Life = 1.f;
+		float Opacity = 0.f;
+	};
+
+	struct FStrand
+	{
+		TArray<FNode> Nodes;
+		int32 Source = 0;        // 0 muzzle, 1 ejection port
+		bool bOpen = true;       // still being fed from its source
+		float SinceNode = 0.f;   // seconds since the last node was added
+	};
+
 	void Configure(const ULFGunSmokeSettings& InSettings) { Settings = &InSettings; }
 	void SetAmbient(const FVector& InAirCmS, bool bInIndoor) { Air = InAirCmS; bIndoor = bInIndoor; }
+	/** Ceiling height above the shooter (world Z, cm); haze gathers under it. Huge = no ceiling. */
+	void SetCeiling(float InCeilingZ) { CeilingZ = InCeilingZ; }
+	bool IsIndoor() const { return bIndoor; }
+	float GetCeiling() const { return CeilingZ; }
 
-	/** One shot: the muzzle jet, the ejection-port puff and (indoors) a haze puff. */
+	/** One shot: the muzzle jet, the wide bloom, the ejection-port puff and (indoors) haze. Ends any barrel threads
+	 *  (the blast blows them away). */
 	void EmitShot(const FVector& Muzzle, const FVector& BoreDir, const FVector& Port, const FVector& PortDir);
+
+	/** Feeds the barrel thread of one source (0 muzzle, 1 port) for this frame: a new node at Pos every
+	 *  1/ThreadNodesPerSecond. Strength 0..~2 scales its density. Call every frame while it threads. */
+	void FeedThread(int32 Source, const FVector& Pos, float Strength, float Dt);
+	/** Stops feeding a thread (what is up there keeps rising and fades). */
+	void EndThread(int32 Source);
+
+	const TArray<FStrand>& GetStrands() const { return Strands; }
+	int32 NumThreadNodes() const;
+	/** Width (cm) and opacity of a thread node. */
+	float ThreadWidthOf(const FNode& N) const;
+	float ThreadAlphaOf(const FNode& N) const;
 
 	/** A bullet impact: a puff thrown off the surface along its normal. Strength scales the count and density. */
 	void EmitImpact(const FVector& Pos, const FVector& Normal, float Strength, float SizeScale = 1.f);
@@ -269,7 +399,7 @@ struct LIVEFEED_API FLFSmokeSim
 	void EmitWisp(const FVector& Pos, const FVector& Dir, float Strength);
 
 	void Step(float Dt);
-	void Reset() { Puffs.Reset(); }
+	void Reset() { Puffs.Reset(); Strands.Reset(); }
 
 	int32 Num() const { return Puffs.Num(); }
 	int32 NumHaze() const;
@@ -289,13 +419,20 @@ private:
 
 	/** The air's swirl at a point (curl of a smooth noise potential), cm/s. */
 	FVector Swirl(const FVector& Pos) const;
+	/** Curl noise of a given eddy size and typical speed (Seed picks an independent field). */
+	FVector Curl(const FVector& Pos, float ScaleCm, float Speed, float Hz, float Seed) const;
 	float Vary() { return Random.FRandRange(1.f - S().Variation, 1.f + S().Variation); }
+	/** How much of the rise is left this close under the ceiling (1 far below, 0 at the haze layer). */
+	float CeilingRoom(float Z, float Gap) const;
+	void StepThreads(float Dt);
 
 	const ULFGunSmokeSettings* Settings = nullptr;
 	TArray<FPuff> Puffs;
+	TArray<FStrand> Strands;
 	float SimTime = 0.f;
 	FVector Air = FVector::ZeroVector;
 	bool bIndoor = false;
+	float CeilingZ = UE_BIG_NUMBER;
 };
 
 /** Draws one world's smoke: one instanced card mesh, rebuilt each frame after everything else has moved. */
@@ -318,12 +455,25 @@ public:
 	/** Rebuilds the cards now (also called after an emit so the smoke shows in the shot's own frame). */
 	void UpdateCards();
 
+	/** Card transform for one thread segment from A to B (width W cm, opacity Alpha), facing the camera at Cam as far
+	 *  as a card lying along the segment can. Public for the tests. */
+	static FTransform ThreadSegmentTransform(const FVector& A, const FVector& B, float W, float Alpha, const FVector& Cam);
+
 private:
+	void UpdateThreadCards(const FVector& Cam);
+
 	UPROPERTY(VisibleAnywhere, Category="Smoke")
 	TObjectPtr<UInstancedStaticMeshComponent> Cards;
 
+	/** Barrel threads: thin cards along each strand (same material, thread profile). */
+	UPROPERTY(VisibleAnywhere, Category="Smoke")
+	TObjectPtr<UInstancedStaticMeshComponent> ThreadCards;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> MID;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> ThreadMID;
 
 	UPROPERTY(VisibleAnywhere, Category="Smoke")
 	TObjectPtr<UPointLightComponent> FlashLight;
@@ -345,8 +495,18 @@ public:
 
 	void EmitShot(const FVector& Muzzle, const FVector& BoreDir, const FVector& Port, const FVector& PortDir);
 	void EmitWisp(const FVector& Pos, const FVector& Dir, float Strength);
+	void FeedThread(int32 Source, const FVector& Pos, float Strength, float Dt);
+	void EndThreads();
 	void EmitImpact(const FVector& Pos, const FVector& Normal, ELFImpactSurface Surface);
+	/** The level's own setting (the range manager): indoor or not, and the air current. Overrides the enclosure probe. */
 	void SetAmbient(const FVector& AirCmS, bool bIndoor);
+
+	/** Is this spot enclosed? Traces up for a roof and around for walls (world-static geometry): a roof and walls on
+	 *  most sides = indoor. OutCeilingZ = the roof's height, or UE_BIG_NUMBER with none. */
+	static bool ProbeEnclosure(const UWorld* World, const FVector& At, float& OutCeilingZ);
+
+	/** Indoor here (the level's setting if it gave one, else the last enclosure probe). */
+	bool IsIndoor() const { return bIndoor; }
 
 	const ULFGunSmokeSettings& GetSettings();
 
@@ -359,6 +519,14 @@ private:
 	ALFGunSmokeActor* GetActor();
 	ALFGunSmokeActor* GetDustActor();
 	ALFGunSmokeActor* SpawnSmokeActor(const FLinearColor& Color);
+	/** Re-probes the enclosure around a shot (at most once a second unless the shooter moved 3 m). */
+	void RefreshEnclosure(const FVector& At);
+	void PushAmbient();
+
+	bool bLevelAmbient = false;
+	float CeilingZ = UE_BIG_NUMBER;
+	double LastProbeTime = -1.0;
+	FVector LastProbeAt = FVector::ZeroVector;
 
 	UPROPERTY(Transient)
 	TObjectPtr<ALFGunSmokeActor> Actor;

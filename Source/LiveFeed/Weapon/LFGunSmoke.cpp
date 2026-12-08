@@ -65,6 +65,23 @@ void FLFSmokeSim::EmitShot(const FVector& Muzzle, const FVector& BoreDir, const 
 		P.Opacity = Set.PuffOpacity * Random.FRandRange(0.7f, 1.3f);
 		P.Life = Set.LifeSecondsIndoor * LifeK * Vary();
 	}
+	// The bloom: big, slow, faint puffs thrown wide around the muzzle; they spread to a soft cloud ~0.6 m across.
+	for (int32 i = 0; i < Set.BloomPuffs; ++i)
+	{
+		FPuff& P = Add(EKind::Plume);
+		P.Pos = Muzzle + Bore * Random.FRandRange(2.f, 8.f) + Random.VRand() * 2.f;
+		const FVector Dir = Random.VRandCone(Bore, FMath::DegreesToRadians(Set.BloomConeDeg));
+		P.Vel = Dir * Random.FRandRange(Set.BloomSpeedMin, Set.BloomSpeedMax);
+		P.DragSeconds = Set.BloomDragSeconds;
+		P.Size0 = Set.BloomStartSizeCm * Random.FRandRange(0.8f, 1.2f);
+		P.Growth = Set.BloomGrowthCmPerSqrtSecond * Vary();
+		P.MaxSize = Set.BloomMaxSizeCm * Vary();
+		P.Opacity = Set.BloomOpacity * Random.FRandRange(0.7f, 1.3f);
+		P.Life = Set.LifeSecondsIndoor * LifeK * Vary();
+	}
+	// The blast blows away whatever the barrel was threading.
+	EndThread(0);
+	EndThread(1);
 	const FVector PDir = PortDir.GetSafeNormal();
 	for (int32 i = 0; i < Set.PortPuffs; ++i)
 	{
@@ -83,7 +100,9 @@ void FLFSmokeSim::EmitShot(const FVector& Muzzle, const FVector& BoreDir, const 
 		for (int32 i = 0; i < Set.HazePuffsPerShot; ++i)
 		{
 			FPuff& P = Add(EKind::Haze);
-			P.Pos = Muzzle + Bore * Random.FRandRange(40.f, 120.f) + Random.VRand() * 30.f;
+			// Spread along the lane ahead and around the shooter; each haze puff has its own buoyancy (Seed): some climb
+			// to the layer under the ceiling, some hang around the lane.
+			P.Pos = Muzzle + Bore * Random.FRandRange(20.f, 160.f) + Random.VRand() * 40.f;
 			P.Vel = FVector::ZeroVector;
 			P.DragSeconds = 1.f;
 			P.Size0 = Set.HazeStartSizeCm;
@@ -128,6 +147,115 @@ void FLFSmokeSim::EmitWisp(const FVector& Pos, const FVector& Dir, float Strengt
 	P.Life = Set.WispLifeSeconds * LifeScale() * Random.FRandRange(0.8f, 1.2f);
 }
 
+void FLFSmokeSim::FeedThread(int32 Source, const FVector& Pos, float Strength, float Dt)
+{
+	const ULFGunSmokeSettings& Set = S();
+	FStrand* Open = Strands.FindByPredicate([Source](const FStrand& St) { return St.Source == Source && St.bOpen; });
+	// A jump (holstered, teleported, a very fast swing) breaks the strand: start a new one.
+	if (Open && Open->Nodes.Num() > 0 && FVector::DistSquared(Open->Nodes.Last().Pos, Pos) > FMath::Square(15.f))
+	{
+		Open->bOpen = false;
+		Open = nullptr;
+	}
+	if (!Open)
+	{
+		Open = &Strands.AddDefaulted_GetRef();
+		Open->Source = Source;
+		Open->SinceNode = UE_BIG_NUMBER;
+	}
+	Open->SinceNode += Dt;
+	const float Every = 1.f / FMath::Max(Set.ThreadNodesPerSecond, 1.f);
+	if (Open->SinceNode < Every && Open->Nodes.Num() > 0)
+	{
+		return;
+	}
+	Open->SinceNode = 0.f;
+	FNode& N = Open->Nodes.AddDefaulted_GetRef();
+	N.Pos = Pos;
+	N.Life = Set.ThreadLifeSeconds * (bIndoor ? 1.f : FMath::Max(Set.OutdoorLifeScale, 0.7f)) * Random.FRandRange(0.9f, 1.1f);
+	N.Opacity = Set.ThreadOpacity * FMath::Clamp(Strength, 0.f, 2.f);
+}
+
+void FLFSmokeSim::EndThread(int32 Source)
+{
+	for (FStrand& St : Strands)
+	{
+		if (St.Source == Source)
+		{
+			St.bOpen = false;
+		}
+	}
+}
+
+int32 FLFSmokeSim::NumThreadNodes() const
+{
+	int32 N = 0;
+	for (const FStrand& St : Strands)
+	{
+		N += St.Nodes.Num();
+	}
+	return N;
+}
+
+float FLFSmokeSim::ThreadWidthOf(const FNode& N) const
+{
+	return S().ThreadWidthCm + S().ThreadWidenCmPerSecond * N.Age;
+}
+
+float FLFSmokeSim::ThreadAlphaOf(const FNode& N) const
+{
+	// Fades in over the first few hundredths of a second (so the source doesn't show a hard tip) and thins out along
+	// the strand as it rises and widens.
+	const float In = FMath::Clamp(N.Age / 0.06f, 0.f, 1.f);
+	const float Out = FMath::Pow(FMath::Clamp(1.f - N.Age / FMath::Max(N.Life, 0.01f), 0.f, 1.f), 1.4f);
+	const float Dilute = S().ThreadWidthCm / FMath::Max(ThreadWidthOf(N), S().ThreadWidthCm);
+	return N.Opacity * In * Out * Dilute;
+}
+
+void FLFSmokeSim::StepThreads(float Dt)
+{
+	const ULFGunSmokeSettings& Set = S();
+	for (int32 s = Strands.Num() - 1; s >= 0; --s)
+	{
+		FStrand& St = Strands[s];
+		for (FNode& N : St.Nodes)
+		{
+			N.Age += Dt;
+			// Hot thread gas: no inertia worth keeping, it goes where the air takes it. Laminar first, then the small
+			// eddies take over and curl it into loops; the big swirl of the room moves the whole strand.
+			const float Turb = FMath::SmoothStep(0.f, FMath::Max(Set.ThreadLaminarSeconds, 0.01f), N.Age);
+			const FVector V = Air + FVector(0.f, 0.f, Set.ThreadRiseSpeed * CeilingRoom(N.Pos.Z, 10.f))
+				+ Swirl(N.Pos) * (0.4f + 0.6f * Turb)
+				+ Curl(N.Pos, Set.ThreadCurlScaleCm, Set.ThreadCurlSpeed, Set.TurbulenceHz * 2.f, 3.7f) * Turb;
+			N.Pos += V * Dt;
+		}
+		// Nodes die oldest first.
+		int32 Dead = 0;
+		while (Dead < St.Nodes.Num() && St.Nodes[Dead].Age >= St.Nodes[Dead].Life)
+		{
+			++Dead;
+		}
+		if (Dead > 0)
+		{
+			St.Nodes.RemoveAt(0, Dead, EAllowShrinking::No);
+		}
+		if (!St.bOpen && St.Nodes.Num() == 0)
+		{
+			Strands.RemoveAt(s);
+		}
+	}
+}
+
+float FLFSmokeSim::CeilingRoom(float Z, float Gap) const
+{
+	if (CeilingZ >= UE_BIG_NUMBER * 0.5f)
+	{
+		return 1.f;
+	}
+	// Full rise until 60 cm below the layer, none at the layer (and a gentle push back down above it).
+	return FMath::Clamp((CeilingZ - Gap - Z) / 60.f, -0.5f, 1.f);
+}
+
 float FLFSmokeSim::SizeOf(const FPuff& P) const
 {
 	return FMath::Min(P.MaxSize, P.Size0 + P.Growth * FMath::Sqrt(FMath::Max(P.Age, 0.f)));
@@ -152,24 +280,29 @@ float FLFSmokeSim::SpinOf(const FPuff& P) const
 
 FVector FLFSmokeSim::Swirl(const FVector& Pos) const
 {
-	// Curl noise: velocity = curl of a smooth vector potential (three Perlin fields), so it has no sources or sinks
-	// and nearby puffs move together. The potential drifts slowly through time (TurbulenceHz).
 	const ULFGunSmokeSettings& Set = S();
-	if (Set.TurbulenceSpeed <= 0.f)
+	return Curl(Pos, Set.TurbulenceScaleCm, Set.TurbulenceSpeed, Set.TurbulenceHz, 0.f);
+}
+
+FVector FLFSmokeSim::Curl(const FVector& Pos, float ScaleCm, float Speed, float Hz, float Seed) const
+{
+	// Curl noise: velocity = curl of a smooth vector potential (three Perlin fields), so it has no sources or sinks
+	// and nearby puffs move together. The potential drifts slowly through time (Hz).
+	if (Speed <= 0.f)
 	{
 		return FVector::ZeroVector;
 	}
-	const float Inv = 1.f / FMath::Max(Set.TurbulenceScaleCm, 1.f);
-	const FVector Q = Pos * Inv + FVector(0.f, 0.f, SimTime * Set.TurbulenceHz);
+	const float Inv = 1.f / FMath::Max(ScaleCm, 0.5f);
+	const FVector Q = Pos * Inv + FVector(Seed * 17.3f, Seed * -9.1f, SimTime * Hz);
 	const FVector O1(31.4f, 7.7f, 2.9f), O2(-12.1f, 45.3f, 19.6f), O3(5.5f, -27.8f, 63.2f);
 	auto Psi = [&](const FVector& X) { return FVector(FMath::PerlinNoise3D(X + O1), FMath::PerlinNoise3D(X + O2), FMath::PerlinNoise3D(X + O3)); };
 	constexpr float H = 0.05f;
 	const FVector Dx = (Psi(Q + FVector(H, 0, 0)) - Psi(Q - FVector(H, 0, 0))) / (2.f * H);
 	const FVector Dy = (Psi(Q + FVector(0, H, 0)) - Psi(Q - FVector(0, H, 0))) / (2.f * H);
 	const FVector Dz = (Psi(Q + FVector(0, 0, H)) - Psi(Q - FVector(0, 0, H))) / (2.f * H);
-	const FVector Curl(Dy.Z - Dz.Y, Dz.X - Dx.Z, Dx.Y - Dy.X);
+	const FVector C(Dy.Z - Dz.Y, Dz.X - Dx.Z, Dx.Y - Dy.X);
 	// Perlin gradients run ~1-2 per unit: scale to the typical speed asked for.
-	return Curl * (Set.TurbulenceSpeed * 0.6f);
+	return C * (Speed * 0.6f);
 }
 
 void FLFSmokeSim::Step(float Dt)
@@ -180,6 +313,7 @@ void FLFSmokeSim::Step(float Dt)
 	}
 	const ULFGunSmokeSettings& Set = S();
 	SimTime += Dt;
+	StepThreads(Dt);
 	for (int32 i = Puffs.Num() - 1; i >= 0; --i)
 	{
 		FPuff& P = Puffs[i];
@@ -190,7 +324,9 @@ void FLFSmokeSim::Step(float Dt)
 			continue;
 		}
 		// Where the air would carry the puff: the air current, the warm rise and the slow swirl of the air there.
-		const float Rise = P.Kind == EKind::Haze ? Set.RiseSpeed * 0.15f : P.Kind == EKind::Dust ? -Set.ImpactSettleSpeed : Set.RiseSpeed;
+		// Under a ceiling the rise stops at the haze layer (the smoke flattens out there and lingers).
+		const float Rise = P.Kind == EKind::Haze ? Set.HazeRiseSpeed * FMath::Lerp(0.1f, 1.f, P.Seed) * CeilingRoom(P.Pos.Z, Set.HazeCeilingGapCm)
+			: P.Kind == EKind::Dust ? -Set.ImpactSettleSpeed : Set.RiseSpeed * CeilingRoom(P.Pos.Z, Set.HazeCeilingGapCm);
 		const FVector Target = Air + FVector(0.f, 0.f, Rise) + Swirl(P.Pos);
 		// The jet's own drag first, then the slower take-up of the rise and the air current.
 		const float Tau = P.Age < 4.f * P.DragSeconds ? P.DragSeconds : FMath::Max(Set.BuoyancySeconds, P.DragSeconds);
@@ -220,6 +356,15 @@ ALFGunSmokeActor::ALFGunSmokeActor()
 	Cards->bUseAsOccluder = false;
 	Cards->SetGenerateOverlapEvents(false);
 
+	ThreadCards = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("ThreadCards"));
+	ThreadCards->SetupAttachment(Cards);
+	ThreadCards->SetStaticMesh(PlaneMesh.Object);
+	ThreadCards->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	ThreadCards->SetCastShadow(false);
+	ThreadCards->SetMobility(EComponentMobility::Movable);
+	ThreadCards->bUseAsOccluder = false;
+	ThreadCards->SetGenerateOverlapEvents(false);
+
 	FlashLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("FlashLight"));
 	FlashLight->SetupAttachment(Cards);
 	FlashLight->SetUsingAbsoluteLocation(true);
@@ -248,6 +393,12 @@ void ALFGunSmokeActor::Init(const ULFGunSmokeSettings& InSettings, const FLinear
 		MID->SetVectorParameterValue(TEXT("SmokeColor"), Color);
 		MID->SetScalarParameterValue(TEXT("SoftFade"), InSettings.SoftFadeCm);
 		Cards->SetMaterial(0, MID);
+		// The threads: same smoke, drawn with the ribbon profile (smooth across, soft ends, a little texture).
+		ThreadMID = UMaterialInstanceDynamic::Create(Mat, this);
+		ThreadMID->SetVectorParameterValue(TEXT("SmokeColor"), Color);
+		ThreadMID->SetScalarParameterValue(TEXT("SoftFade"), 3.f);
+		ThreadMID->SetScalarParameterValue(TEXT("Thread"), 1.f);
+		ThreadCards->SetMaterial(0, ThreadMID);
 	}
 }
 
@@ -266,12 +417,7 @@ void ALFGunSmokeActor::Tick(float DeltaSeconds)
 void ALFGunSmokeActor::UpdateCards()
 {
 	const TArray<FLFSmokeSim::FPuff>& Puffs = Sim.GetPuffs();
-	Cards->ClearInstances();
-	if (Puffs.Num() == 0)
-	{
-		return;
-	}
-	FVector Cam = GetActorLocation();
+	FVector Cam = GetActorLocation() + FVector(0.f, 0.f, 1000.f);
 	bool bHaveCam = false;
 	if (const APlayerController* PC = GetWorld()->GetFirstPlayerController())
 	{
@@ -280,6 +426,12 @@ void ALFGunSmokeActor::UpdateCards()
 			Cam = PC->PlayerCameraManager->GetCameraLocation();
 			bHaveCam = true;
 		}
+	}
+	UpdateThreadCards(Cam);
+	Cards->ClearInstances();
+	if (Puffs.Num() == 0)
+	{
+		return;
 	}
 	// Back to front, so the translucent cards blend in the right order.
 	Order.SetNum(Puffs.Num());
@@ -310,6 +462,57 @@ void ALFGunSmokeActor::UpdateCards()
 		Xf.Add(FTransform(Q, P.Pos, FVector(Scale, Scale, AlphaScale)) * ToLocal);
 	}
 	Cards->AddInstances(Xf, false, false);
+}
+
+FTransform ALFGunSmokeActor::ThreadSegmentTransform(const FVector& A, const FVector& B, float W, float Alpha, const FVector& Cam)
+{
+	// The engine plane is 100 x 100 cm in local XY facing +Z. Local X runs along the segment, Z faces the camera as far
+	// as it can while staying square to the segment, Y is across. The card is a little longer than the segment so
+	// neighbouring cards overlap and their soft ends blend into one line; twice the width, as the profile falls off.
+	const FVector Mid = 0.5f * (A + B);
+	FVector X = B - A;
+	const float Len = X.Size();
+	X = Len > UE_KINDA_SMALL_NUMBER ? X / Len : FVector::UpVector;
+	FVector Z = Cam - Mid;
+	Z -= X * FVector::DotProduct(Z, X);
+	if (!Z.Normalize())
+	{
+		Z = FMath::Abs(X.Z) < 0.9f ? FVector::CrossProduct(X, FVector::UpVector).GetSafeNormal() : FVector::ForwardVector;
+	}
+	const FVector Y = FVector::CrossProduct(Z, X);
+	const FMatrix M(X, Y, Z, FVector::ZeroVector);
+	const float Long = (Len * 1.7f + W) / 100.f;
+	return FTransform(M.ToQuat(), Mid, FVector(Long, 2.f * W / 100.f, FMath::Max(Alpha * 100.f, 0.01f)));
+}
+
+void ALFGunSmokeActor::UpdateThreadCards(const FVector& Cam)
+{
+	ThreadCards->ClearInstances();
+	const TArray<FLFSmokeSim::FStrand>& Strands = Sim.GetStrands();
+	if (Strands.Num() == 0)
+	{
+		return;
+	}
+	const FTransform ToLocal = ThreadCards->GetComponentTransform().Inverse();
+	TArray<FTransform> Xf;
+	Xf.Reserve(Sim.NumThreadNodes());
+	for (const FLFSmokeSim::FStrand& St : Strands)
+	{
+		for (int32 i = 0; i + 1 < St.Nodes.Num(); ++i)
+		{
+			const FLFSmokeSim::FNode& N0 = St.Nodes[i];
+			const FLFSmokeSim::FNode& N1 = St.Nodes[i + 1];
+			// The cards overlap by ~70%, so each carries a bit over half the strand's opacity there.
+			const float Alpha = 0.6f * 0.5f * (Sim.ThreadAlphaOf(N0) + Sim.ThreadAlphaOf(N1));
+			if (Alpha < 0.002f)
+			{
+				continue;
+			}
+			const float W = 0.5f * (Sim.ThreadWidthOf(N0) + Sim.ThreadWidthOf(N1));
+			Xf.Add(ThreadSegmentTransform(N0.Pos, N1.Pos, W, Alpha, Cam) * ToLocal);
+		}
+	}
+	ThreadCards->AddInstances(Xf, false, false);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -348,8 +551,69 @@ ALFGunSmokeActor* ULFGunSmokeSubsystem::SpawnSmokeActor(const FLinearColor& Colo
 	{
 		A->Init(GetSettings(), Color);
 		A->GetSim().SetAmbient(Air, bIndoor);
+		A->GetSim().SetCeiling(CeilingZ);
 	}
 	return A;
+}
+
+bool ULFGunSmokeSubsystem::ProbeEnclosure(const UWorld* World, const FVector& At, float& OutCeilingZ)
+{
+	OutCeilingZ = UE_BIG_NUMBER;
+	if (!World)
+	{
+		return false;
+	}
+	// Buildings are world-static geometry; people, props and the smoke itself are not.
+	const FCollisionObjectQueryParams Objects(ECC_WorldStatic);
+	const FCollisionQueryParams Params(SCENE_QUERY_STAT(LFSmokeEnclosure), false);
+	FHitResult Hit;
+	const bool bRoof = World->LineTraceSingleByObjectType(Hit, At, At + FVector(0.f, 0.f, 1500.f), Objects, Params);
+	if (bRoof)
+	{
+		OutCeilingZ = Hit.ImpactPoint.Z;
+	}
+	int32 Walls = 0;
+	constexpr int32 Dirs = 8;
+	for (int32 i = 0; i < Dirs; ++i)
+	{
+		const float A = 2.f * PI * i / Dirs;
+		const FVector D(FMath::Cos(A), FMath::Sin(A), 0.f);
+		Walls += World->LineTraceSingleByObjectType(Hit, At, At + D * 3000.f, Objects, Params) ? 1 : 0;
+	}
+	// A roof and walls on most sides: indoors (a carport or an underpass with open sides stays outdoors).
+	return bRoof && Walls >= 5;
+}
+
+void ULFGunSmokeSubsystem::RefreshEnclosure(const FVector& At)
+{
+	const UWorld* World = GetWorld();
+	const double Now = World ? World->GetTimeSeconds() : 0.0;
+	if (LastProbeTime >= 0.0 && Now - LastProbeTime < 1.0 && FVector::DistSquared(At, LastProbeAt) < FMath::Square(300.f))
+	{
+		return;
+	}
+	LastProbeTime = Now;
+	LastProbeAt = At;
+	float Ceiling = UE_BIG_NUMBER;
+	const bool bEnclosed = ProbeEnclosure(World, At, Ceiling);
+	CeilingZ = Ceiling;
+	if (!bLevelAmbient)
+	{
+		bIndoor = bEnclosed;
+	}
+	PushAmbient();
+}
+
+void ULFGunSmokeSubsystem::PushAmbient()
+{
+	for (ALFGunSmokeActor* A : { Actor.Get(), DustActor.Get() })
+	{
+		if (A)
+		{
+			A->GetSim().SetAmbient(Air, bIndoor);
+			A->GetSim().SetCeiling(CeilingZ);
+		}
+	}
 }
 
 ALFGunSmokeActor* ULFGunSmokeSubsystem::GetActor()
@@ -407,6 +671,7 @@ void ULFGunSmokeSubsystem::EmitShot(const FVector& Muzzle, const FVector& BoreDi
 {
 	if (ALFGunSmokeActor* A = GetActor())
 	{
+		RefreshEnclosure(Muzzle);
 		A->GetSim().EmitShot(Muzzle, BoreDir, Port, PortDir);
 		A->UpdateCards();   // on screen in the shot's own frame
 	}
@@ -420,17 +685,29 @@ void ULFGunSmokeSubsystem::EmitWisp(const FVector& Pos, const FVector& Dir, floa
 	}
 }
 
+void ULFGunSmokeSubsystem::FeedThread(int32 Source, const FVector& Pos, float Strength, float Dt)
+{
+	if (ALFGunSmokeActor* A = GetActor())
+	{
+		A->GetSim().FeedThread(Source, Pos, Strength, Dt);
+	}
+}
+
+void ULFGunSmokeSubsystem::EndThreads()
+{
+	if (Actor)
+	{
+		Actor->GetSim().EndThread(0);
+		Actor->GetSim().EndThread(1);
+	}
+}
+
 void ULFGunSmokeSubsystem::SetAmbient(const FVector& AirCmS, bool bInIndoor)
 {
 	Air = AirCmS;
 	bIndoor = bInIndoor;
-	for (ALFGunSmokeActor* A : { Actor.Get(), DustActor.Get() })
-	{
-		if (A)
-		{
-			A->GetSim().SetAmbient(Air, bIndoor);
-		}
-	}
+	bLevelAmbient = true;
+	PushAmbient();
 }
 
 const FLFSmokeSim* ULFGunSmokeSubsystem::GetSim() const

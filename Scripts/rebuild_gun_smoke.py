@@ -1,4 +1,4 @@
-# LIVE FEED - rebuild only the gun-smoke material (M_GunSmoke) from create_range_assets.py, leaving every other range
+# LIVE FEED - rebuild only the gun-smoke and brass materials (M_GunSmoke, M_Brass) from create_range_assets.py, leaving every other range
 # asset untouched. Run: UnrealEditor-Cmd.exe LiveFeed.uproject -run=pythonscript -script=Scripts/rebuild_gun_smoke.py
 import os
 import unreal
@@ -12,4 +12,5 @@ ns = {"__name__": "create_range_assets_defs"}
 exec(compile(defs, src_path, "exec"), ns)
 ns["folder"](ns["WEAPON"])
 ns["build_smoke"]()
+ns["build_brass"]()
 unreal.log("RANGEASSETS: gun smoke rebuilt")

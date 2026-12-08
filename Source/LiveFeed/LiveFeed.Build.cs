@@ -21,7 +21,7 @@ public class LiveFeed : ModuleRules
 			"Slate"
 		});
 
-		PrivateDependencyModuleNames.AddRange(new string[] { "RenderCore", "Json", "AnimationCore" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "RenderCore", "Json", "AnimationCore", "PhysicsCore" });
 
 		PublicIncludePaths.AddRange(new string[] {
 			"LiveFeed",

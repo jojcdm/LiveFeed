@@ -37,6 +37,9 @@
 #include "Net/UnrealNetwork.h"
 #include "Components/PointLightComponent.h"
 #include "Misc/ConfigCacheIni.h"
+#include "PhysicalMaterials/PhysicalMaterial.h"
+#include "Engine/DirectionalLight.h"
+#include "Components/LightComponent.h"
 
 namespace LFSightView
 {
@@ -563,8 +566,12 @@ void ALFBodycamCharacter::EmitGunSmoke()
 		GetMuzzle(Muzzle, Bore);
 		GetEjectionPort(Port, PortDir);
 		Smoke->EmitShot(Muzzle, Bore, Port, PortDir);
-		LastSmokeShotTime = GetWorld()->GetTimeSeconds();
+		const double Now = GetWorld()->GetTimeSeconds();
+		const float Cool = FMath::Max(Smoke->GetSettings().BarrelCoolSeconds, 0.1f);
+		BarrelHeat = BarrelHeat * FMath::Exp(-float(Now - LastSmokeShotTime) / Cool) + 1.f;
+		LastSmokeShotTime = Now;
 		WispAccumulator = 0.f;
+		bThreading = false;
 	}
 }
 
@@ -572,17 +579,48 @@ void ALFBodycamCharacter::TickGunSmokeWisp(float DeltaSeconds)
 {
 	// After the last shot of a string the hot barrel (and an open chamber at slide lock) keeps smoking a little.
 	ULFGunSmokeSubsystem* Smoke = GetWorld()->GetSubsystem<ULFGunSmokeSubsystem>();
-	if (!Smoke || !bGunVisible || GetNetMode() == NM_DedicatedServer)
+	if (!Smoke || GetNetMode() == NM_DedicatedServer)
 	{
+		return;
+	}
+	if (!bGunVisible)
+	{
+		if (bThreading)
+		{
+			Smoke->EndThreads();
+			bThreading = false;
+		}
 		return;
 	}
 	const ULFGunSmokeSettings& Set = Smoke->GetSettings();
 	const float Since = float(GetWorld()->GetTimeSeconds() - LastSmokeShotTime);
+	const bool bLocked = IsLocallyControlled() ? WeaponDynamics->IsSlideLocked() : false;
+
+	// The barrel thread: a thin ribbon from the muzzle and the port for 2-4 s (longer and denser the hotter the barrel),
+	// thinning out towards the end.
+	const float Heat = FMath::Clamp((BarrelHeat - 1.f) / FMath::Max(Set.ThreadFullHeatShots - 1.f, 0.1f), 0.f, 1.f);
+	const float ThreadSeconds = FMath::Lerp(Set.ThreadSecondsMin, Set.ThreadSecondsMax, Heat);
+	if (Since >= Set.WispDelay && Since <= Set.WispDelay + ThreadSeconds)
+	{
+		const float U = (Since - Set.WispDelay) / FMath::Max(ThreadSeconds, 0.01f);
+		const float ThreadStrength = FMath::Lerp(0.7f, 1.3f, Heat) * FMath::Pow(1.f - U, 0.6f) * (bLocked ? 1.3f : 1.f);
+		FVector TMuzzle, TBore, TPort, TPortDir;
+		GetMuzzle(TMuzzle, TBore);
+		GetEjectionPort(TPort, TPortDir);
+		Smoke->FeedThread(0, TMuzzle + TBore * 0.3f, ThreadStrength, DeltaSeconds);
+		Smoke->FeedThread(1, TPort, ThreadStrength * (bLocked ? 0.9f : 0.5f), DeltaSeconds);
+		bThreading = true;
+	}
+	else if (bThreading)
+	{
+		Smoke->EndThreads();
+		bThreading = false;
+	}
+
 	if (Since < Set.WispDelay || Since > Set.WispDelay + Set.WispSeconds)
 	{
 		return;
 	}
-	const bool bLocked = IsLocallyControlled() ? WeaponDynamics->IsSlideLocked() : false;
 	const float Fade = 1.f - (Since - Set.WispDelay) / FMath::Max(Set.WispSeconds, 0.01f);
 	const float Strength = Fade * (bLocked ? Set.SlideLockWispScale : 1.f);
 	WispAccumulator += Set.WispPuffsPerSecond * DeltaSeconds * (bLocked ? 1.5f : 1.f);
@@ -598,8 +636,38 @@ void ALFBodycamCharacter::TickGunSmokeWisp(float DeltaSeconds)
 	}
 }
 
+float ALFBodycamCharacter::PickFlashShutterMs() const
+{
+	// Night: the range manager's lights-off mode, or (elsewhere) no sun above the horizon.
+	const ULFBodycamSettings* S = GetBodycamSettings();
+	bool bNight = true;
+	if (const ALFRangeManager* Range = ALFRangeManager::Find(GetWorld()))
+	{
+		bNight = Range->IsNight();
+	}
+	else
+	{
+		for (TActorIterator<ADirectionalLight> It(GetWorld()); It; ++It)
+		{
+			const ULightComponent* Sun = It->GetLightComponent();
+			if (Sun && Sun->IsVisible() && Sun->Intensity >= 2.f && Sun->GetDirection().Z < -0.05f)
+			{
+				bNight = false;
+				break;
+			}
+		}
+	}
+	if (bNight)
+	{
+		return S->FlashShutterNightMs;
+	}
+	const ULFGunSmokeSubsystem* Smoke = GetWorld()->GetSubsystem<ULFGunSmokeSubsystem>();
+	return Smoke && Smoke->IsIndoor() ? S->FlashShutterIndoorMs : S->FlashShutterDayMs;
+}
+
 void ALFBodycamCharacter::PlayShotFX(const FLFShotInfo& Shot)
 {
+	MuzzleFlash->ShutterMs = PickFlashShutterMs();
 	MuzzleFlash->Flash(Shot);
 	if (IsLocallyControlled())
 	{
@@ -1924,6 +1992,7 @@ void ALFBodycamCharacter::SpawnBrass()
 		return;
 	}
 	static UStaticMesh* Cylinder = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	static UMaterialInterface* BrassMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/LiveFeed/Weapon/M_Brass.M_Brass"));
 	static UMaterialInterface* BaseMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
 	if (!Cylinder)
 	{
@@ -1934,8 +2003,14 @@ void ALFBodycamCharacter::SpawnBrass()
 	const FTransform Gun = PistolMesh->GetComponentTransform();
 	const FVector Port = bLF9 && PistolMesh->DoesSocketExist(TEXT("ShellEject"))
 		? PistolMesh->GetSocketLocation(TEXT("ShellEject")) : Gun.TransformPosition(FVector(-1.5f, 3.f, 3.f));
-	const FVector Velocity = Gun.TransformVectorNoScale(FVector(-S->BrassEjectVelocity.X, S->BrassEjectVelocity.Z, S->BrassEjectVelocity.Y))
-		+ GetVelocity();
+	// Every case flies a little differently; now and then one kicks back past the lens.
+	const float Sp = S->BrassEjectSpread;
+	FVector Eject = S->BrassEjectVelocity * FVector(FMath::FRandRange(1.f - Sp, 1.f + Sp), FMath::FRandRange(1.f - Sp, 1.f + Sp), FMath::FRandRange(1.f - Sp, 1.f + Sp));
+	if (FMath::FRand() < S->BrassBackKickChance)
+	{
+		Eject.Z -= FMath::FRandRange(80.f, 200.f);
+	}
+	const FVector Velocity = Gun.TransformVectorNoScale(FVector(-Eject.X, Eject.Z, Eject.Y)) + GetVelocity();
 
 	FActorSpawnParameters Params;
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
@@ -1950,12 +2025,24 @@ void ALFBodycamCharacter::SpawnBrass()
 	// 9x19 mm case: 9.9 mm across, 19.2 mm long (engine cylinder is 100 cm). Lies across the bore, mouth forward.
 	Case->SetWorldScale3D(FVector(0.0099f, 0.0099f, 0.0192f));
 	Case->SetWorldLocationAndRotation(Port, (Gun.GetRotation() * FRotator(90.f, 0.f, 0.f).Quaternion()));
-	if (BaseMat)
+	if (BrassMat)
+	{
+		Case->SetMaterial(0, BrassMat);   // polished brass: flashes in the light as it tumbles
+	}
+	else if (BaseMat)
 	{
 		UMaterialInstanceDynamic* Mid = UMaterialInstanceDynamic::Create(BaseMat, Case);
 		Mid->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.62f, 0.42f, 0.14f));
 		Case->SetMaterial(0, Mid);
 	}
+	if (!BrassPhysMat || !FMath::IsNearlyEqual(BrassPhysMat->Restitution, S->BrassBounce))
+	{
+		BrassPhysMat = NewObject<UPhysicalMaterial>(this);
+		BrassPhysMat->Restitution = S->BrassBounce;
+		BrassPhysMat->RestitutionCombineMode = EFrictionCombineMode::Max;
+		BrassPhysMat->Friction = 0.35f;
+	}
+	Case->SetPhysMaterialOverride(BrassPhysMat);
 	Case->SetCollisionProfileName(TEXT("PhysicsActor"));
 	Case->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
 	Case->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
@@ -1967,6 +2054,17 @@ void ALFBodycamCharacter::SpawnBrass()
 	Case->SetSimulatePhysics(true);
 	Case->SetMassOverrideInKg(NAME_None, 0.004f, true);
 	Case->SetPhysicsLinearVelocity(Velocity);
-	Case->SetPhysicsAngularVelocityInDegrees(Gun.TransformVectorNoScale(FVector(0.f, 0.f, FMath::FRandRange(900.f, 1800.f))));
-	Brass->SetLifeSpan(6.f);
+	// Tumbles end over end (mostly about the gun's barrel axis), with some wobble.
+	Case->SetPhysicsAngularVelocityInDegrees(Gun.TransformVectorNoScale(FVector(FMath::FRandRange(-300.f, 300.f), FMath::FRandRange(-200.f, 200.f), FMath::FRandRange(900.f, 2200.f))));
+	// Cases stay where they land (the real floor of a range is covered in them); only the oldest beyond the cap goes.
+	BrassOnFloor.RemoveAll([](const TWeakObjectPtr<AActor>& A) { return !A.IsValid(); });
+	BrassOnFloor.Add(Brass);
+	while (BrassOnFloor.Num() > FMath::Max(S->BrassMaxOnFloor, 1))
+	{
+		if (AActor* Old = BrassOnFloor[0].Get())
+		{
+			Old->Destroy();
+		}
+		BrassOnFloor.RemoveAt(0);
+	}
 }

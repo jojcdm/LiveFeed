@@ -344,6 +344,17 @@ private:
 	float LastSplit = 0.f;
 	double LastSmokeShotTime = -100.0;
 	float WispAccumulator = 0.f;
+	/** Barrel heat in shots (each shot adds 1, cools with BarrelCoolSeconds), at the last shot: how long and dense the
+	 *  barrel thread is. */
+	float BarrelHeat = 0.f;
+	bool bThreading = false;
+	/** Fired cases lying around (oldest first), capped at BrassMaxOnFloor. */
+	TArray<TWeakObjectPtr<AActor>> BrassOnFloor;
+	/** Bouncy, slidey brass on concrete. */
+	UPROPERTY(Transient)
+	TObjectPtr<class UPhysicalMaterial> BrassPhysMat;
+	/** Bodycam shutter for the next shot's flash: short in daylight, wide open at night (see PickFlashShutterMs). */
+	float PickFlashShutterMs() const;
 
 	FVector2D LastMoveInput = FVector2D::ZeroVector;   // raw key/stick input
 	FVector2D SmoothedMove = FVector2D::ZeroVector;    // ramped input actually applied

@@ -41,13 +41,16 @@ namespace LFSmokeTests
 		}
 	};
 
-	float MeanSpeed(const FLFSmokeSim& Sim, bool bVerticalOnly)
+	/** Mean speed of the plume puffs; bJetOnly leaves out the big, slow bloom puffs. */
+	float MeanSpeed(const FLFSmokeSim& Sim, bool bVerticalOnly, bool bJetOnly = false)
 	{
+		const ULFGunSmokeSettings& Set = *GetDefault<ULFGunSmokeSettings>();
 		double Sum = 0.0;
 		int32 N = 0;
 		for (const FLFSmokeSim::FPuff& P : Sim.GetPuffs())
 		{
 			if (P.Kind != FLFSmokeSim::EKind::Plume) continue;
+			if (bJetOnly && P.Size0 > Set.JetStartSizeCm * 1.4f) continue;
 			Sum += bVerticalOnly ? P.Vel.Z : P.Vel.Size();
 			++N;
 		}
@@ -74,7 +77,7 @@ bool FLFSmokeSpawnsOnShot::RunTest(const FString& Parameters)
 		return false;
 	}
 	const ULFGunSmokeSettings& Set = Smoke->GetSettings();
-	TestEqual(TEXT("puffs from one shot (jet + port + haze)"), Sim->Num(), Set.JetPuffs + Set.PortPuffs + Set.HazePuffsPerShot);
+	TestEqual(TEXT("puffs from one shot (jet + bloom + port + haze)"), Sim->Num(), Set.JetPuffs + Set.BloomPuffs + Set.PortPuffs + Set.HazePuffsPerShot);
 	int32 Cards = 0;
 	for (TActorIterator<ALFGunSmokeActor> It(W.World); It; ++It)
 	{
@@ -106,12 +109,12 @@ bool FLFSmokePhysics::RunTest(const FString& Parameters)
 	FLFSmokeSim Sim;
 	Sim.SetAmbient(FVector::ZeroVector, true);
 	Sim.EmitShot(FVector::ZeroVector, FVector::ForwardVector, FVector(-10, 2, 2), FVector(0, 1, 0.6));
-	const float V0 = LFSmokeTests::MeanSpeed(Sim, false);
+	const float V0 = LFSmokeTests::MeanSpeed(Sim, false, true);
 	auto Run = [&Sim](float Seconds) { for (int32 i = 0; i < int32(Seconds * 1000.f); ++i) Sim.Step(0.001f); };
 	Run(0.1f);
 	// The forward jet has stopped by 0.1 s: what is left is the slow rise.
 	float Forward = 0.f; int32 N = 0;
-	for (const FLFSmokeSim::FPuff& P : Sim.GetPuffs()) if (P.Kind == FLFSmokeSim::EKind::Plume && P.Size0 >= Set.JetStartSizeCm * 0.7f) { Forward += P.Vel.X; ++N; }
+	for (const FLFSmokeSim::FPuff& P : Sim.GetPuffs()) if (P.Kind == FLFSmokeSim::EKind::Plume && P.Size0 >= Set.JetStartSizeCm * 0.7f && P.Size0 <= Set.JetStartSizeCm * 1.4f) { Forward += P.Vel.X; ++N; }
 	Forward /= FMath::Max(N, 1);
 	AddInfo(FString::Printf(TEXT("jet: %.0f cm/s at the muzzle, %.1f cm/s forward after 0.1 s"), V0, Forward));
 	TestTrue(TEXT("jet starts at 3-6 m/s"), V0 > 250.f && V0 < 650.f);

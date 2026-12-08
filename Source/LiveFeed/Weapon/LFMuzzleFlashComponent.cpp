@@ -6,6 +6,8 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "UObject/ConstructorHelpers.h"
@@ -65,31 +67,10 @@ void ULFMuzzleFlashComponent::Flash(const FLFShotInfo& Shot)
 	const float S = FMath::Clamp(ShutterMs, 0.1f, FramePeriodMs);
 	// When, inside the bodycam's frame timeline, the flash went off (the camera is free-running).
 	const float Tf = FMath::FRandRange(0.f, FramePeriodMs);
-
-	constexpr int32 Rows = 48;
-	for (int32 K = 0; K < 2; ++K)
-	{
-		FCapturedFrame& F = Frames[K];
-		F = FCapturedFrame();
-		int32 Hit = 0;
-		float Sum = 0.f;
-		for (int32 Row = 0; Row < Rows; ++Row)
-		{
-			const float Y = (Row + 0.5f) / Rows;
-			const float ReadAt = K * FramePeriodMs + Y * ReadoutMs;
-			const float ExposeFrom = ReadAt - S;
-			const float Overlap = FMath::Max(0.f, FMath::Min(ReadAt, Tf + D) - FMath::Max(ExposeFrom, Tf));
-			if (Overlap > 0.f)
-			{
-				++Hit;
-				Sum += Overlap / D;
-				F.Top = FMath::Min(F.Top, Y - 0.5f / Rows);
-				F.Bottom = FMath::Max(F.Bottom, Y + 0.5f / Rows);
-			}
-		}
-		F.Coverage = float(Hit) / Rows;
-		F.Captured = Hit > 0 ? Sum / Hit : 0.f;
-	}
+	CaptureFrames(Tf, D, S, FramePeriodMs, ReadoutMs, Frames);
+	Row = MuzzleRow();
+	++ShotsFired;
+	ShotsFlamed += RowCaught(Frames[0], Row) || RowCaught(Frames[1], Row) ? 1 : 0;
 
 	// Energy reaching the sensor during one exposure: the scene's steady lights integrate over S, the flash only over D.
 	const float Secondary = Shot.bSecondaryFlash ? Shot.SecondaryFlashScale : 1.f;
@@ -103,20 +84,68 @@ void ULFMuzzleFlashComponent::Flash(const FLFShotInfo& Shot)
 	SetComponentTickEnabled(true);
 }
 
+void ULFMuzzleFlashComponent::CaptureFrames(float Tf, float D, float S, float Period, float Readout, FCapturedFrame Out[2])
+{
+	constexpr int32 Rows = 48;
+	for (int32 K = 0; K < 2; ++K)
+	{
+		FCapturedFrame& F = Out[K];
+		F = FCapturedFrame();
+		int32 Hit = 0;
+		float Sum = 0.f;
+		for (int32 R = 0; R < Rows; ++R)
+		{
+			const float Y = (R + 0.5f) / Rows;
+			const float ReadAt = K * Period + Y * Readout;
+			const float ExposeFrom = ReadAt - S;
+			const float Overlap = FMath::Max(0.f, FMath::Min(ReadAt, Tf + D) - FMath::Max(ExposeFrom, Tf));
+			if (Overlap > 0.f)
+			{
+				++Hit;
+				Sum += Overlap / D;
+				F.Top = FMath::Min(F.Top, Y - 0.5f / Rows);
+				F.Bottom = FMath::Max(F.Bottom, Y + 0.5f / Rows);
+			}
+		}
+		F.Coverage = float(Hit) / Rows;
+		F.Captured = Hit > 0 ? Sum / Hit : 0.f;
+	}
+}
+
+float ULFMuzzleFlashComponent::MuzzleRow() const
+{
+	const APawn* Pawn = Cast<APawn>(GetOwner());
+	const APlayerController* PC = Pawn ? Cast<APlayerController>(Pawn->GetController()) : nullptr;
+	FVector2D Screen;
+	int32 W = 0, H = 0;
+	if (PC && PC->IsLocalController() && PC->ProjectWorldLocationToScreen(GetComponentLocation(), Screen, true))
+	{
+		PC->GetViewportSize(W, H);
+		if (H > 0)
+		{
+			return FMath::Clamp(float(Screen.Y) / H, 0.f, 1.f);
+		}
+	}
+	return 0.6f;
+}
+
 void ULFMuzzleFlashComponent::ShowFrame(int32 Index)
 {
 	ShownFrame = Index;
 	const bool bValid = Index >= 0 && Index < 2 && Frames[Index].Coverage > 0.f;
 	const float Level = bValid ? Frames[Index].Coverage * Frames[Index].Captured : 0.f;
 	Light->SetIntensity(PeakLumens * Level);
+	// The light shows in whatever rows caught it (hands, gun, ground); the fireball itself only when the band covers
+	// the muzzle's own rows, so with a short daylight shutter most shots show no fireball at all.
 	Light->SetVisibility(Level > 0.f);
+	const bool bFlame = bValid && RowCaught(Frames[Index], Row);
 	if (Flame && Flame->GetStaticMesh())
 	{
 		// Engine sphere is 100 cm across: stretch along the bore (local X).
 		const float Len = SizeCm / 100.f;
 		Flame->SetRelativeScale3D(FVector(Len, Len * 0.45f, Len * 0.45f));
 		Flame->SetRelativeLocation(FVector(SizeCm * 0.45f, 0.f, 0.f));
-		Flame->SetVisibility(Level > 0.f);
+		Flame->SetVisibility(bFlame && Level > 0.f);
 		if (FlameMID)
 		{
 			FlameMID->SetScalarParameterValue(TEXT("FlashIntensity"), Level);

@@ -205,7 +205,16 @@ Matched to measurements of real 720p H.264 chest-cam clips (about 2.8 Mb/s): low
 
 - Every shot: a small forward muzzle jet (3–6 m/s, stopped by drag within 0.1 s) that becomes a slow warm cloud rising at about 0.18 m/s, drifting with the air, spreading (size grows with √t) and thinning out over about 2 s indoors (half that outdoors). Plus a faint puff from the ejection port. Cut about 80% on 2026-12-08 after Jack found it fake and too thick (values in the handgun section).
 - After the last shot of a string, a thin hot-barrel wisp for 0.8 s from the muzzle and the ejection port, stronger at slide lock.
-- Indoors, each shot adds a large, very faint haze puff (14 s life, capped at 24). It drifts downrange with the ventilation and slowly clears. All puffs are capped at 600.
+- Indoors, each shot adds two large, very faint haze puffs (14 s life, capped at 40). They drift downrange with the ventilation and slowly clear. All puffs are capped at 600.
+- **Smoke v2 (2026-12-08, from Jack's three reference videos):**
+  - Muzzle bloom: 6 big, slow, faint puffs thrown wide (50° cone) make a soft cloud about 0.4 m across at 0.1 s and 0.6 m at 0.3 s, centred about 15 cm ahead of the muzzle, rolling up about 15 cm/s. The cloud now lives 3.5 s indoors and 2.1 s outdoors (was 2.3 and 1.15).
+  - Barrel thread: after a shot, a thin ribbon rises from the muzzle and the ejection port for 2 s (one shot) up to 4 s (a fast string; barrel heat cools over 8 s). It rises about 15 cm/s, is 0.7–1.5 cm thin, stays straight for the first ~0.4 s and then small eddies curl it into loops (8 cm sideways over 2.6 s in the test). It fades along its length, and the next shot blows it away. Built as a chain of nodes per strand (`FLFSmokeSim::FeedThread`) drawn as thin camera-facing cards along it (`ThreadCards`, same material with `Thread` = 1).
+  - Indoor or outdoor: the level can say (the range manager does), otherwise the smoke subsystem probes at the shot: a roof plus walls on at least 5 of 8 sides means indoor. The roof height also sets a haze layer: smoke stops rising 45 cm under the ceiling and gathers there, while some haze hangs around the lane.
+  - Lighting: `M_GunSmoke` is now two-sided foliage, so smoke lit from behind (a lamp beyond it) glows as well as smoke lit from the front. Its colour comes from the lights (warm under sodium lamps, white in the weapon light).
+  - Muzzle flash: the bodycam shutter now follows the light (outdoor day 2 ms, indoor lights 8 ms, night 33 ms), and the fireball shows only when the rolling-shutter band covers the muzzle's own rows: about 1 shot in 8 by day, 1 in 3 under the range lights, every shot at night. The flash light still lights whatever rows caught it for one frame.
+  - Brass: polished brass material (`M_Brass`), ejection (210, 280, −60) cm/s ±18% so cases arc about 0.35 m up and land 1.5–2 m right, 20% kick back past the lens, a bouncy physical material, and the cases stay on the floor (the oldest goes past 80) instead of vanishing after 6 s.
+  - Recoil framing against the videos: our handgun flip peaks at 39 ms and is back on the sight picture by about 0.12 s, settled by 0.25 s; the videos show a return in 0.15–0.25 s. No change. Hands sit at about 60–68% of frame height when aimed (the videos: lower third); left as is because the B sight view must not change.
+  - Rebuild the materials with `Scripts/rebuild_gun_smoke.py` (M_GunSmoke and M_Brass). Before/after captures: `Saved/Batch_smoke2/`.
 - Drawn as lit translucent cards (one instanced mesh, sorted back to front) with a soft fade against walls. Smoke is faint under the range lights and glows in the weapon light at night. It appears in the shot's own frame; the flash stays a single frame.
 - Deviation from the brief: the puffs are simulated on the CPU, not as Niagara GPU sprites, because Niagara systems can't be built by script here. A few hundred puffs cost very little. The card opacity is carried in each card's Z scale, because per-instance custom data read as 0 in this translucent material.
 - All values are estimates. Screenshots: `Saved/GunSmoke/`.
@@ -217,7 +226,7 @@ Matched to measurements of real 720p H.264 chest-cam clips (about 2.8 Mb/s): low
 - Hold sway is band-limited noise (posture, arm drift, tremor), a breathing cycle and a heartbeat; long aimed holds tire the arms. Moving raises it, crouching lowers it, and sprinting builds exertion.
 - Muzzle flash: 2.2 ms at 2200 K, as a 30 fps rolling-shutter bodycam captures it. The flash shows for one or two frames and lights only the rows that were exposing, then auto-exposure dips. 18% of shots get a secondary flash.
 - Semi-auto by default: one shot per click. Set `bSemiAuto` off in a weapon profile for full-auto at 800 rpm.
-- Tests: `Automation RunTests LiveFeed` (27 tests, all passing: 6 rifle, 11 pistol, 2 smoke, 1 range bullet holes, 4 reload, 2 obstruction, 1 lens).
+- Tests: `Automation RunTests LiveFeed` (33 tests, all passing: 6 rifle, 11 pistol, 7 smoke, 1 muzzle-flash odds, 1 range bullet holes, 4 reload, 2 obstruction, 1 lens).
 - **Known issue (hands owner):** the animated rifle pose (`ABP_TP_Rifle`) points the barrel about 16° away from where you look. Shots go where the barrel points, so they land off view-centre. The rifle pose needs to shoulder or aim the gun along the control rotation.
 
 ### Real bodycam reference: `BWC_REFERENCE.md`
@@ -309,6 +318,9 @@ The burned-in overlay:
 | `4e646cd` | LF-9 pistol in the hands, fingers wrap the grip, visible hold shake, sight-view parity, 80% less smoke |
 | `cdf9532` | Low chest-cam aim, reload in front of the chest, range infinite magazines |
 | `5d89b38` | Fluid curl-noise smoke, gun 35 cm from the lens, 28% steadier aim, reload with a separate magazine you see go in |
+| `2be0e01` | Gun pulls back and tips up at walls; breathing cycle, post-sprint and arm fatigue |
+| `60d14ca` | Sprint cadence and swing from the reference clips, near-field lens softness, night look |
+| (this) | Smoke v2: muzzle bloom, barrel thread, haze under the ceiling, enclosure probe, back-lit smoke, shutter-dependent fireball, brass that stays |
 
 ## In progress / next
 
