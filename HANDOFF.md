@@ -232,7 +232,7 @@ Matched to measurements of real 720p H.264 chest-cam clips (about 2.8 Mb/s): low
 - Hold sway is band-limited noise (posture, arm drift, tremor), a breathing cycle and a heartbeat; long aimed holds tire the arms. Moving raises it, crouching lowers it, and sprinting builds exertion.
 - Muzzle flash: 2.2 ms at 2200 K, as a 30 fps rolling-shutter bodycam captures it. The flash shows for one or two frames and lights only the rows that were exposing, then auto-exposure dips. 18% of shots get a secondary flash.
 - Semi-auto by default: one shot per click. Set `bSemiAuto` off in a weapon profile for full-auto at 800 rpm.
-- Tests: `Automation RunTests LiveFeed` (44 tests, all passing: 6 rifle, 11 pistol, 8 smoke, 1 muzzle-flash odds, 1 range bullet holes, 4 reload, 2 obstruction, 1 lens, 8 ballistics, 2 test suspect).
+- Tests: `Automation RunTests LiveFeed` (46 tests, all passing: 6 rifle, 11 pistol, 8 smoke, 1 muzzle-flash odds, 1 range bullet holes, 4 reload, 2 obstruction, 1 lens, 8 ballistics, 2 test suspect, 2 moving while aimed). Moving with the gun aimed (2026-12-08): sprint + aim is an aimed jog (`AimedJogSpeed` 230 cm/s, no state flicker), and moving adds only slow, 3 Hz low-passed sway, not tremor buzz (in-game gun yaw jerk 1.83 → 0.56 deg/frame² sprinting, 1.53 → 0.49 walking; `Saved/RunADS/`).
 - **Known issue (hands owner):** the animated rifle pose (`ABP_TP_Rifle`) points the barrel about 16° away from where you look. Shots go where the barrel points, so they land off view-centre. The rifle pose needs to shoulder or aim the gun along the control rotation.
 
 ### Ballistics (2026-12-08): `Source/LiveFeed/Weapon/LFBallistics.*`

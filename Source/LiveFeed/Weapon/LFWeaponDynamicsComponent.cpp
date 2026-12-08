@@ -51,6 +51,7 @@ void ULFWeaponDynamicsComponent::SetSeed(int32 InSeed)
 	Back = BackVel = Rise = RiseVel = Side = SideVel = Roll = RollVel = 0.0;
 	bReturnPhase = true;
 	SwayPitchMrad = SwayYawMrad = 0.0;
+	MoveSwayP[0] = MoveSwayP[1] = MoveSwayY[0] = MoveSwayY[1] = 0.0;
 	HeartPhase = Random.FRand();
 	TimeSinceBeat = 10.0;
 	Exertion = 0.f;
@@ -527,11 +528,18 @@ void ULFWeaponDynamicsComponent::StepOnce()
 	{
 		Unsettled = FMath::Min(1.f, Unsettled + float(Dt) / 0.3f);
 	}
-	const double Scale = FMath::Lerp(1.0, double(P.MovingSwayMultiplier), double(MoveBlend))
-		* (bIsCrouched ? P.CrouchSwayMultiplier : 1.0)
-		* (1.0 + (P.UnsettledSwayMultiplier - 1.0) * Unsettled)
-		* (bOneHanded ? P.OneHandedSwayMultiplier : 1.0);
-	double SwayP = 0.0, SwayY = 0.0;
+	// Moving and an unsettled hold disturb the slow parts of the hold (posture, arm drift), not physiological tremor.
+	// 2026-12-08 (player feedback "running with the gun aimed glitches"): these used to scale every band, so walking or
+	// running with the gun up multiplied the 9 Hz tremor ~8x (moving 2.2 x unsettled 1.8 x exertion 2) into a visible
+	// buzz (the gun's yaw jerked 1.5-1.8 deg per frame^2 against 0.5 standing). Now they fade out from 3 Hz to 7 Hz;
+	// tremor still grows with exertion (its own ExertionMultiplier), with crouching and one-handed.
+	// The extra (moving x unsettled) part is also low-passed at 3 Hz: a 1.8 Hz band-pass of Q 1.2 still has a wide
+	// high-frequency skirt, and scaling it ~4x put that skirt back in as frame-to-frame jerk.
+	const double MotionScale = FMath::Lerp(1.0, double(P.MovingSwayMultiplier), double(MoveBlend))
+		* (1.0 + (P.UnsettledSwayMultiplier - 1.0) * Unsettled);
+	const double StanceScale = (bIsCrouched ? P.CrouchSwayMultiplier : 1.0) * (bOneHanded ? P.OneHandedSwayMultiplier : 1.0);
+	const double Scale = MotionScale * StanceScale;
+	double SwayP = 0.0, SwayY = 0.0, ExtraP = 0.0, ExtraY = 0.0;
 	for (int32 i = 0; i < Bands.Num(); ++i)
 	{
 		const FLFSwayBand& Band = P.SwayBands[i];
@@ -542,13 +550,26 @@ void ULFWeaponDynamicsComponent::StepOnce()
 		}
 		// White noise through a 0 dB band-pass has variance pi*f0/(Q*fs): normalise to the band's RMS.
 		const double Norm = 1.0 / FMath::Sqrt(UE_DOUBLE_PI * Hz / (FMath::Max(Band.Q, 0.3f) * SampleRate));
-		const double BandScale = Scale * FMath::Lerp(1.0, double(Band.ExertionMultiplier), double(Exertion)) * Norm;
+		const double MotionShare = 1.0 - FMath::SmoothStep(3.0, 7.0, double(Band.FrequencyHz));
+		const double BandScale = StanceScale * FMath::Lerp(1.0, double(Band.ExertionMultiplier), double(Exertion)) * Norm;
+		const double ExtraScale = (MotionScale - 1.0) * MotionShare;
 		// Box-Muller pair: one sample per axis.
 		const double U1 = FMath::Max(double(Random.FRand()), 1e-12);
 		const double U2 = Random.FRand();
 		const double Rad = FMath::Sqrt(-2.0 * FMath::Loge(U1));
-		SwayP += Bands[i].Pitch.Step(Rad * FMath::Cos(2.0 * UE_DOUBLE_PI * U2)) * Band.RmsMradPitch * BandScale;
-		SwayY += Bands[i].Yaw.Step(Rad * FMath::Sin(2.0 * UE_DOUBLE_PI * U2)) * Band.RmsMradYaw * BandScale;
+		const double BP = Bands[i].Pitch.Step(Rad * FMath::Cos(2.0 * UE_DOUBLE_PI * U2)) * Band.RmsMradPitch * BandScale;
+		const double BY = Bands[i].Yaw.Step(Rad * FMath::Sin(2.0 * UE_DOUBLE_PI * U2)) * Band.RmsMradYaw * BandScale;
+		SwayP += BP;
+		SwayY += BY;
+		ExtraP += BP * ExtraScale;
+		ExtraY += BY * ExtraScale;
+	}
+	{
+		const double A = 1.0 - FMath::Exp(-2.0 * UE_DOUBLE_PI * 3.0 * Dt);
+		MoveSwayP[0] += A * (ExtraP - MoveSwayP[0]); MoveSwayP[1] += A * (MoveSwayP[0] - MoveSwayP[1]);
+		MoveSwayY[0] += A * (ExtraY - MoveSwayY[0]); MoveSwayY[1] += A * (MoveSwayY[0] - MoveSwayY[1]);
+		SwayP += MoveSwayP[1];
+		SwayY += MoveSwayY[1];
 	}
 
 	// Heartbeat kick (pitch, a little yaw).

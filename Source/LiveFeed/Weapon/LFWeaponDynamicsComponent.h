@@ -205,6 +205,8 @@ private:
 	// Sway.
 	TArray<FBandState> Bands;
 	double SwayPitchMrad = 0.0, SwayYawMrad = 0.0;
+	/** The extra sway from moving / an unsettled hold, low-passed (two poles at 3 Hz) so it adds drift, not buzz. */
+	double MoveSwayP[2] = { 0.0, 0.0 }, MoveSwayY[2] = { 0.0, 0.0 };
 	double HeartPhase = 0.0;
 	double TimeSinceBeat = 10.0;
 	double BreathPhase = 0.0;

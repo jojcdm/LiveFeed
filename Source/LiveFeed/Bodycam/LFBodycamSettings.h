@@ -223,6 +223,12 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="4 Movement", meta=(ClampMin="50", ClampMax="1200"))
 	float SprintSpeed = 450.f;
 
+	/** Sprint with the gun aimed: a jog with the gun up instead of a flat-out run (2026-12-08, player feedback that
+	 *  running with the gun aimed glitched). Nobody sprints at full extension: officers move at a walk or a jog with the
+	 *  gun on target. Letting go of aim while still holding sprint runs on at SprintSpeed; aiming again slows to this. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="4 Movement", meta=(ClampMin="50", ClampMax="1200"))
+	float AimedJogSpeed = 230.f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="4 Movement", meta=(ClampMin="30", ClampMax="600"))
 	float CrouchSpeed = 77.f;   // scaled with walk (100 * 115/150)
 

@@ -155,6 +155,8 @@ public:
 	FVector GetPosedMuzzle() const { return PosedMuzzle; }
 	/** Tests: hold or release the aim as the aim button does. */
 	void SetAimHeldForTest(bool bAim) { SetAimHeld(bAim); }
+	/** Tests: the move keys (X right, Y forward) and the sprint key, as the input handlers would set them. */
+	void SetMoveIntentForTest(FVector2D Move, bool bSprint) { LastMoveInput = Move; bWantsSprint = bSprint; }
 
 protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Bodycam")

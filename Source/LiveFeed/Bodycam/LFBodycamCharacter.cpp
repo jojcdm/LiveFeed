@@ -362,7 +362,8 @@ void ALFBodycamCharacter::UpdateMovementSpeed()
 {
 	const ULFBodycamSettings* S = GetBodycamSettings();
 	UCharacterMovementComponent* Move = GetCharacterMovement();
-	Move->MaxWalkSpeed = bIsSprinting ? S->SprintSpeed : S->WalkSpeed;
+	// Sprint with the gun aimed is an aimed jog (AimedJogSpeed); both sides know bAimHeld and bIsSprinting.
+	Move->MaxWalkSpeed = bIsSprinting ? (bAimHeld ? FMath::Min(S->AimedJogSpeed, S->SprintSpeed) : S->SprintSpeed) : S->WalkSpeed;
 	Move->MaxWalkSpeedCrouched = S->CrouchSpeed;
 }
 
@@ -1092,11 +1093,13 @@ void ALFBodycamCharacter::ServerSetAim_Implementation(bool bAim, bool bCompresse
 {
 	bAimHeld = bAim;
 	bCompressedReady = bCompressed;
+	UpdateMovementSpeed();
 }
 
 void ALFBodycamCharacter::SetAimHeld(bool bAim)
 {
 	bAimHeld = bAim;
+	UpdateMovementSpeed();
 	if (!HasAuthority())
 	{
 		ServerSetAim(bAimHeld, bCompressedReady);
