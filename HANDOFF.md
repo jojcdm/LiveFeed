@@ -320,7 +320,7 @@ The burned-in overlay:
 | `5d89b38` | Fluid curl-noise smoke, gun 35 cm from the lens, 28% steadier aim, reload with a separate magazine you see go in |
 | `2be0e01` | Gun pulls back and tips up at walls; breathing cycle, post-sprint and arm fatigue |
 | `60d14ca` | Sprint cadence and swing from the reference clips, near-field lens softness, night look |
-| (this) | Smoke v2: muzzle bloom, barrel thread, haze under the ceiling, enclosure probe, back-lit smoke, shutter-dependent fireball, brass that stays |
+| `de53f19` | Smoke v2: muzzle bloom, barrel thread, haze under the ceiling, enclosure probe, back-lit smoke, shutter-dependent fireball, brass that stays |
 
 ## In progress / next
 
@@ -329,6 +329,7 @@ The burned-in overlay:
    - It needs about 20 engine plugins: PoseSearch, Chooser, MotionWarping, AnimationWarping, Mover and others listed in `GASP.uproject`.
    - It also needs GASP's collision channels (Traversable, Mouse, Obstacle), its gameplay tags and its DDCvar console variables.
    - Not migrated yet. Paused because another agent is working on the body and hands; agree who owns the character before migrating.
+   - 2026-12-08: hard-reference closure re-measured at 2,030 packages / 2.05 GB (the 4.7 GB figure includes alternative skins). Full plan, plugins and config: `Docs/GASP_Migration_Plan.md`.
    - Plan: reparent the GASP character Blueprint onto `ALFBodycamCharacter`, or make a thin Blueprint child. Add a "ChestBone" camera mode that attaches to `spine_05`, drops the procedural layers to 0.2, and hides the head.
 2. **Gun mechanics: first version done (2026-12-07).** Next:
    - fix the 16° rifle-pose offset (hands owner)
