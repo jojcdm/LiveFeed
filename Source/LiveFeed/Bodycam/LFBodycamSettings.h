@@ -59,6 +59,42 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount|Full-body locomotion", meta=(ClampMin="0", ClampMax="1"))
 	float ExternalLayerScale = 0.2f;
 
+	/** Full-body locomotion: share of the animation's forward torso lean (beyond its standing lean) taken back out, over
+	 *  spine_01..05. The sample's sprint folds the chest 25-50 deg forward, which pointed the chest camera at the floor
+	 *  and dropped it 35-60 cm (player feedback 2026-12-08: "when running the camera is way too low"). Running a duty
+	 *  belt and vest, officers stay much more upright; real chest-cam sprint footage keeps the horizon in frame. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount|Full-body locomotion", meta=(ClampMin="0", ClampMax="1"))
+	float ExternalTorsoUpright = 0.65f;
+
+	/** The same with the gun aimed: the torso stays upright over the moving hips (an aimed jog), so the arms and the gun
+	 *  ride steady in front of the chest. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount|Full-body locomotion", meta=(ClampMin="0", ClampMax="1"))
+	float ExternalTorsoUprightAimed = 0.95f;
+
+	/** Full-body locomotion: share of the chest's turn away from the direction the character faces (the run cycle's
+	 *  shoulder twist) taken out, so the chest camera looks where the character is going. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount|Full-body locomotion", meta=(ClampMin="0", ClampMax="1"))
+	float ExternalTorsoFaceAim = 0.6f;
+
+	/** The same with the gun aimed: the chest stays square to the gun, as an officer's does in an aimed jog. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount|Full-body locomotion", meta=(ClampMin="0", ClampMax="1"))
+	float ExternalTorsoFaceAimAimed = 1.f;
+
+	/** Full-body locomotion: share of the hips' drop below their standing height (the sample's run cycle runs low, which
+	 *  takes the chest camera ~17 cm down) taken back out, the feet kept planted, as far as the legs reach. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount|Full-body locomotion", meta=(ClampMin="0", ClampMax="1"))
+	float ExternalHipLift = 0.7f;
+
+	/** Full-body locomotion: the support hand on the gun, in the gun hand's space (that anim graph has no pistol pose and
+	 *  its arms swing with the stride). Measured from the pistol idle (ABP_TP_Pistol), where it is constant. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount|Full-body locomotion")
+	FTransform ExternalSupportHandOnGun = FTransform(FQuat(0.23772, -0.96089, 0.1283, 0.06101).GetNormalized(), FVector(-3.591f, 12.138f, -4.726f));
+
+	/** Full-body locomotion: sprint with the gun aimed is an aimed jog on the sample's run gait, at these speeds
+	 *  (forward, sideways, backwards; cm/s), not its sprint. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount|Full-body locomotion")
+	FVector ExternalAimedJogSpeeds = FVector(230.f, 210.f, 190.f);
+
 	/** Full-body locomotion: fraction of the animated chest twist (yaw) and roll shown in the view. Pitch uses ChestRotationFollow.
 	 *  The sample's walk swings its chest about twice as much as measured chest-camera footage (BWC_REFERENCE.md: 1-5 Hz RMS yaw
 	 *  1.23, roll 0.62 deg); a vest-mounted camera also rides out some of the torso twist. */

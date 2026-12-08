@@ -24,6 +24,14 @@ private:
 	void FaceTorsoToAim(TArray<FTransform>& Pose) const;
 	TArray<int32> SpineChain;
 	TArray<TArray<int32>> SpineSubtrees;
+	/** spine_05 (the chest-camera bone) in the standing calibration pose, component space: the lean that is left alone. */
+	FQuat NeutralChestRot = FQuat::Identity;
+	/** Full-body locomotion: the run cycle's dropped hips are raised a share of the way back to the standing height
+	 *  (ExternalHipLift), the feet kept planted, as far as the legs reach. */
+	void LiftHips(TArray<FTransform>& Pose, const class ALFBodycamCharacter& Character);
+	int32 PelvisBone = INDEX_NONE;
+	float NeutralPelvisZ = 0.f;
+	float HipLift = 0.f;
 
 	/** One arm for the handgun IK: shoulder, elbow and hand joints plus the bones each one carries along. */
 	struct FArm

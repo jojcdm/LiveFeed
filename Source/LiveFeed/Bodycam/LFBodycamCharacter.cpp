@@ -363,6 +363,7 @@ void ALFBodycamCharacter::SyncExternalLocomotion()
 		// Its speed tables (X forward, Y sideways, Z backwards), which it turns into the movement component's max speed every tick.
 		const ULFBodycamSettings* S = GetBodycamSettings();
 		for (const TPair<const TCHAR*, FVector>& Table : { TPair<const TCHAR*, FVector>(TEXT("WalkSpeeds"), S->ExternalWalkSpeeds),
+			TPair<const TCHAR*, FVector>(TEXT("RunSpeeds"), S->ExternalAimedJogSpeeds),
 			TPair<const TCHAR*, FVector>(TEXT("SprintSpeeds"), S->ExternalSprintSpeeds), TPair<const TCHAR*, FVector>(TEXT("CrouchSpeeds"), S->ExternalCrouchSpeeds) })
 		{
 			if (const FStructProperty* Prop = FindFProperty<FStructProperty>(GetClass(), Table.Key); Prop && Prop->Struct == TBaseStructure<FVector>::Get())
@@ -378,7 +379,9 @@ void ALFBodycamCharacter::SyncExternalLocomotion()
 	{
 		void* State = ExternalWishes.State->ContainerPtrToValuePtr<void>(this);
 		// An officer walks unless sprinting, and always faces the aim (strafe), so the pistol arms and chest camera point forward.
-		if (ExternalWishes.Sprint) ExternalWishes.Sprint->SetPropertyValue_InContainer(State, bIsSprinting);
+		// Sprint with the gun aimed is an aimed jog: the sample's run gait (neither walk nor sprint) at ExternalAimedJogSpeeds.
+		const bool bAimedJog = bIsSprinting && bAimHeld;
+		if (ExternalWishes.Sprint) ExternalWishes.Sprint->SetPropertyValue_InContainer(State, bIsSprinting && !bAimedJog);
 		if (ExternalWishes.Walk) ExternalWishes.Walk->SetPropertyValue_InContainer(State, !bIsSprinting);
 		if (ExternalWishes.Strafe) ExternalWishes.Strafe->SetPropertyValue_InContainer(State, true);
 		if (ExternalWishes.Crouch) ExternalWishes.Crouch->SetPropertyValue_InContainer(State, bIsCrouched);

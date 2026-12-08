@@ -114,6 +114,30 @@ Both refuse to run with Unreal open or with uncommitted changes. TryGASP checks 
 
 Tuning: `ExternalChestYawFollow` 0.65, `ExternalChestRollFollow` 0.45, `ExternalSprintChestFollow` 0.55 (pitch keeps `ChestRotationFollow` 1.0). The sample's walk clips keep their own cadence (1.74 steps/s at 125 and at 150 cm/s), so slower walking does not lower it further.
 
+### Running with the pistol aimed (2026-12-08)
+
+Jack's notes: the arms moved everywhere when running aimed, the gun did not come back to the right place after swinging the aim, and the camera was too low when running. Measured in a scripted run (aim, sprint forward, swing the aim 45 deg each way, straighten, stop; `Saved/GaspRun/`, sheet `fix4_sheet.png`):
+
+| | Old body (main) | gasp before | gasp now |
+|---|---|---|---|
+| Speed, sprint held with the gun aimed | 230 cm/s | 470-600 (the sample's sprint) | 230 |
+| Chest camera height, standing / running | 131 / 129 cm | 128 / 91 | 127 / 120 |
+| Camera pitch while running | | -15 to -51 deg | about -3 |
+| Camera turned off the aim while running | | | 13.6 -> 0 deg |
+| Gun grip in the camera frame, standing -> running (fwd, right, up cm) | (36, 2, -11) -> (32, 2, -14) | (36, -4, -21) -> (23, 11, -5) | (36, -5, -19) -> (32, -5, -17) |
+| Gun grip motion in the frame while running | 42 cm/s | 140 | 19-21 |
+| Support hand slip on the gun (sd) | 0.2-0.4 cm | 2.4-3.8 | 0.1-0.3 |
+| Gun back in place after the swing | | | within 1 cm, 0.5 deg |
+
+What changed:
+- **Aimed jog.** Sprint with the gun aimed asks the sample for its run gait, not its sprint, at `ExternalAimedJogSpeeds` (230, 210, 190 cm/s; set as the Blueprint's `RunSpeeds`).
+- **Chest upright** (`FaceTorsoToAim`): the chest's tilt beyond the calibration idle's (the sprint pitched it 25-51 deg forward) is taken out over spine_01-05: `ExternalTorsoUpright` 0.65, `ExternalTorsoUprightAimed` 0.95.
+- **Chest square to the gun:** the run cycle turns the shoulders about 20 deg off the direction of travel, which turned the chest camera 13.6 deg away from where the gun points (the gun sat 11 cm right in the frame and swung 5-7 cm with the stride). That turn is taken out too: `ExternalTorsoFaceAim` 0.6, `ExternalTorsoFaceAimAimed` 1.0.
+- **Hips lifted** (`LiftHips`): the sample's run, slowed to a jog, carries the hips 15 cm under standing height. `ExternalHipLift` 0.7 of that is taken back (pelvis 74 -> 84 cm, standing 89), the legs re-solved so the feet stay where the animation put them, never past the legs' reach. A real aimed jog does bend the knees, so the camera is still 7 cm under standing.
+- **Support hand fixed on the gun:** the sample's arms swing with the stride and the support hand copied that swing. On this body it now holds the pistol idle's grip (`ExternalSupportHandOnGun`, measured from `ABP_TP_Pistol`, where it is constant).
+
+Test: `LiveFeed.Bodycam.GASP.AimedJog` (gait wishes and speeds; then the sample's `M_Neutral_Run_Loop_F` through LiveFeed's layers against the same frames with them off: chest turn over the cycle 44.5 -> 0 deg, tilt 25.2 -> 1.3 deg, hips raised, feet unmoved, one support grip).
+
 ### Known gaps
 
 - The UEFN mannequin's legs keep its tan material; `UniformMaterial` only colours the upper-body sections. A uniform for this mesh (or the MetaHuman body) is needed.

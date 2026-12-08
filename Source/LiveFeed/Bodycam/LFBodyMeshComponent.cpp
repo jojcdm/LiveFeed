@@ -6,6 +6,7 @@
 #include "Components/CapsuleComponent.h"
 #include "Engine/SkeletalMeshSocket.h"
 #include "TwoBoneIK.h"
+#include "Animation/AnimSequence.h"
 
 void ULFBodyMeshComponent::FinalizeBoneTransform()
 {
@@ -104,6 +105,36 @@ void ULFBodyMeshComponent::FinalizeBoneTransform()
 				}
 				SpineChain.Add(Bone);
 			}
+			// The standing lean of the spine (calibration idle on this skeleton, or the reference pose).
+			if (SpineChain.Num() >= 2)
+			{
+				auto ComponentSpace = [&Skeleton](int32 Bone, const UAnimSequence* Anim)
+				{
+					FTransform T = FTransform::Identity;
+					for (int32 i = Bone; i != INDEX_NONE; i = Skeleton.GetParentIndex(i))
+					{
+						FTransform Local = Skeleton.GetRefBonePose()[i];
+						if (Anim && Anim->GetSkeleton())
+						{
+							const int32 Track = Anim->GetSkeleton()->GetReferenceSkeleton().FindBoneIndex(Skeleton.GetBoneName(i));
+							if (Track != INDEX_NONE)
+							{
+								Anim->GetBoneTransform(Local, FSkeletonPoseBoneIndex(Track), FAnimExtractContext(0.0), false);
+							}
+						}
+						T *= Local;
+					}
+					return T;
+				};
+				const UAnimSequence* Idle = Character->GetBodycamSettings()->ExternalCalibrationPose.LoadSynchronous();
+				if (Idle && Idle->GetSkeleton() != Mesh->GetSkeleton())
+				{
+					Idle = nullptr;
+				}
+				NeutralChestRot = ComponentSpace(SpineChain.Last(), Idle).GetRotation();
+				PelvisBone = Pelvis;
+				NeutralPelvisZ = Pelvis != INDEX_NONE ? ComponentSpace(Pelvis, Idle).GetLocation().Z : 0.f;
+			}
 			bGripSocketOnHand = false;
 			if (const USkeletalMeshSocket* Socket = Mesh->FindSocket(Character->GetBodycamSettings()->RifleGripSocket))
 			{
@@ -121,6 +152,7 @@ void ULFBodyMeshComponent::FinalizeBoneTransform()
 			// The anim graph crouches the legs itself; only the torso is turned to the aim.
 			if (Pose.Num() == Mesh->GetRefSkeleton().GetNum())
 			{
+				LiftHips(Pose, *Character);
 				FaceTorsoToAim(Pose);
 			}
 		}
@@ -168,20 +200,80 @@ void ULFBodyMeshComponent::FaceTorsoToAim(TArray<FTransform>& Pose) const
 	const FQuat RefRoot = GetSkeletalMeshAsset()->GetRefSkeleton().GetRefBonePose()[0].GetRotation();
 	const FQuat Lag = Pose[0].GetRotation() * RefRoot.Inverse();
 	const float LagYaw = FRotator::NormalizeAxis(Lag.Rotator().Yaw);
-	if (FMath::Abs(LagYaw) < 0.05f)
+	auto RotateUpSpine = [this, &Pose](const FQuat& Step)
 	{
+		for (int32 k = 0; k < SpineChain.Num(); ++k)
+		{
+			const FVector Pivot = Pose[SpineChain[k]].GetLocation();
+			for (int32 Index : SpineSubtrees[k])
+			{
+				FTransform& Bone = Pose[Index];
+				Bone.SetLocation(Pivot + Step.RotateVector(Bone.GetLocation() - Pivot));
+				Bone.SetRotation(Step * Bone.GetRotation());
+			}
+		}
+	};
+	if (FMath::Abs(LagYaw) >= 0.05f)
+	{
+		RotateUpSpine(FQuat(FVector::UpVector, FMath::DegreesToRadians(-LagYaw / SpineChain.Num())));
+	}
+	// Upright: take back a share of the lean beyond the standing one (more with the gun aimed), in equal parts up the spine.
+	const ALFBodycamCharacter* Character = Cast<ALFBodycamCharacter>(GetOwner());
+	if (Character && SpineChain.Num() >= 2)
+	{
+		const ULFBodycamSettings* S = Character->GetBodycamSettings();
+		const float Aim = FMath::Clamp(Character->GetAimAlpha(), 0.f, 1.f);
+		// Face the aim: take back a share of the chest's turn (about the vertical) away from its standing facing. Component
+		// space faces the way the character does, so the standing chest is the target, whatever the hips do.
+		{
+			const float KT = FMath::Lerp(S->ExternalTorsoFaceAim, S->ExternalTorsoFaceAimAimed, Aim);
+			const FQuat Turn = (Pose[SpineChain.Last()].GetRotation() * NeutralChestRot.Inverse()).GetNormalized();
+			FQuat Swing, Twist;
+			Turn.ToSwingTwist(FVector::UpVector, Swing, Twist);
+			const float TwistYaw = FMath::RadiansToDegrees(Twist.GetTwistAngle(FVector::UpVector));
+			if (KT > 0.f && FMath::Abs(TwistYaw) > 0.25f)
+			{
+				RotateUpSpine(FQuat(FVector::UpVector, FMath::DegreesToRadians(-TwistYaw * KT / SpineChain.Num())));
+			}
+		}
+		const float K = FMath::Lerp(S->ExternalTorsoUpright, S->ExternalTorsoUprightAimed, Aim);
+		// The chest's tilt from its standing pose (turned with the hips, so a turn is not read as a lean), without its
+		// turn about the vertical: forward lean and side bend.
+		const FQuat Neutral = (Pose[0].GetRotation() * RefRoot.Inverse()) * NeutralChestRot;
+		const FQuat Delta = (Pose[SpineChain.Last()].GetRotation() * Neutral.Inverse()).GetNormalized();
+		FQuat Swing, Twist;
+		Delta.ToSwingTwist(FVector::UpVector, Swing, Twist);
+		const FQuat Back = Swing.Inverse();
+		const float Angle = Back.GetAngle();
+		if (K > 0.f && Angle > FMath::DegreesToRadians(0.5f))
+		{
+			RotateUpSpine(FQuat(Back.GetRotationAxis(), Angle * K / SpineChain.Num()));
+		}
+	}
+}
+
+void ULFBodyMeshComponent::LiftHips(TArray<FTransform>& Pose, const ALFBodycamCharacter& Character)
+{
+	if (PelvisBone == INDEX_NONE || Legs.Num() != 2 || UpperBody.IsEmpty())
+	{
+		HipLift = 0.f;
 		return;
 	}
-	const FQuat Step(FVector::UpVector, FMath::DegreesToRadians(-LagYaw / SpineChain.Num()));
-	for (int32 k = 0; k < SpineChain.Num(); ++k)
+	const ULFBodycamSettings* S = Character.GetBodycamSettings();
+	const float Target = Character.bIsCrouched ? 0.f : FMath::Max(0.f, S->ExternalHipLift * (NeutralPelvisZ - Pose[PelvisBone].GetLocation().Z));
+	HipLift = FMath::FInterpTo(HipLift, Target, GetWorld() ? GetWorld()->GetDeltaSeconds() : 0.f, 10.f);
+	// No higher than the legs reach: hip over the planted ankle, the knee not quite straight.
+	float Lift = HipLift;
+	for (const FLeg& Leg : Legs)
 	{
-		const FVector Pivot = Pose[SpineChain[k]].GetLocation();
-		for (int32 Index : SpineSubtrees[k])
-		{
-			FTransform& Bone = Pose[Index];
-			Bone.SetLocation(Pivot + Step.RotateVector(Bone.GetLocation() - Pivot));
-			Bone.SetRotation(Step * Bone.GetRotation());
-		}
+		const FVector Hip = Pose[Leg.Thigh].GetLocation(), Knee = Pose[Leg.Shin].GetLocation(), Ankle = Pose[Leg.Foot].GetLocation();
+		const double Reach = 0.995 * (FVector::Dist(Hip, Knee) + FVector::Dist(Knee, Ankle));
+		const double Flat = FVector::DistSquared2D(Hip, Ankle);
+		Lift = FMath::Min(Lift, Reach * Reach > Flat ? float(FMath::Sqrt(Reach * Reach - Flat) - (Hip.Z - Ankle.Z)) : 0.f);
+	}
+	if (Lift > 0.1f)
+	{
+		ApplyCrouch(Pose, -Lift);
 	}
 }
 
@@ -602,7 +694,10 @@ void ULFBodyMeshComponent::ApplyHandgunIK(TArray<FTransform>& Pose, const ALFBod
 	const FTransform GripCS = GripWorld.GetRelativeTransform(ToWorld);
 	const FTransform HandR = GripSocketLocal.Inverse() * GripCS;
 	// The support hand keeps its animated grip on the gun (relative to the gun hand), or goes to its own target.
-	const FTransform SupportOnGun = (Pose[ArmL.Hand].GetRelativeTransform(Pose[ArmR.Hand])) * HandR;
+	// Full-body locomotion: that graph's arms swing free (it has no pistol pose), so the grip is the pistol idle's, fixed.
+	const FTransform SupportRel = Character.HasExternalLocomotion() ? Character.GetBodycamSettings()->ExternalSupportHandOnGun
+		: Pose[ArmL.Hand].GetRelativeTransform(Pose[ArmR.Hand]);
+	const FTransform SupportOnGun = SupportRel * HandR;
 	FTransform HandL = SupportOnGun;
 	{
 		// LF-9: the support palm goes onto the left grip panel (over the gun hand's fingertips).
