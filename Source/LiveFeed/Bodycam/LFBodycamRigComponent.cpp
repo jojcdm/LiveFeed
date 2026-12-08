@@ -267,11 +267,14 @@ bool ULFBodycamRigComponent::GetChestMount(const ALFBodycamCharacter& Character,
 	{
 		return false;
 	}
-	const auto& CalibrationPose = S->MountCalibrationPose;
-	if (CachedMesh.Get() != Mesh || CachedBone != S->ChestBone || CachedCalibrationPath != CalibrationPose.ToSoftObjectPath())
+	// Full-body locomotion (GASP officer): its own skeleton's upper-chest bone and standing pose.
+	const bool bExternal = Character.HasExternalLocomotion();
+	const auto& CalibrationPose = bExternal ? S->ExternalCalibrationPose : S->MountCalibrationPose;
+	const FName ChestBoneName = bExternal ? S->ExternalChestBone : S->ChestBone;
+	if (CachedMesh.Get() != Mesh || CachedBone != ChestBoneName || CachedCalibrationPath != CalibrationPose.ToSoftObjectPath())
 	{
 		CachedMesh = Mesh;
-		CachedBone = S->ChestBone;
+		CachedBone = ChestBoneName;
 		CachedCalibrationPath = CalibrationPose.ToSoftObjectPath();
 		ChestIndex = Body->GetBoneIndex(CachedBone);
 		if (ChestIndex != INDEX_NONE)
@@ -311,13 +314,14 @@ bool ULFBodycamRigComponent::GetChestMount(const ALFBodycamCharacter& Character,
 	const FTransform StandingMesh(Character.GetBaseRotationOffset(), Character.GetClass()->GetDefaultObject<ACharacter>()->GetMesh()->GetRelativeLocation(), Body->GetRelativeScale3D());
 	// The armed graph blends the rifle upper body over locomotion. Its neutral
 	// chest differs from either source clip in isolation.
-	const bool bSpine04 = CachedBone == TEXT("spine_04");
+	const bool bSpine04 = !bExternal && CachedBone == TEXT("spine_04");
 	const bool bPistolChest = Character.IsHandgun() && bSpine04 && !S->PistolNeutralChest.Equals(FTransform::Identity);
 	const FTransform& NeutralChest = Character.HasAnimatedGrip() && bSpine04 ? S->ArmedNeutralChest
 		: bPistolChest ? S->PistolNeutralChest : ReferenceChest;
 	const FVector LensOffset = Character.HasAnimatedGrip() ? S->MountOffset + S->ArmedMountTrim
 		: Character.IsHandgun() ? S->MountOffset + S->PistolMountTrim : S->MountOffset;
 	const FVector LensInChest = NeutralChest.InverseTransformPosition(StandingMesh.InverseTransformPosition(LensOffset));
+	// Full-body locomotion: the body mesh has already turned the torso back to the aim (ULFBodyMeshComponent::FaceTorsoToAim).
 	const FTransform& Pose = Body->GetComponentSpaceTransforms()[ChestIndex];
 	Location = Body->GetRelativeTransform().TransformPosition(Pose.TransformPosition(LensInChest));
 	const FQuat MeshBasis = Body->GetRelativeRotation().Quaternion();
@@ -519,7 +523,10 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 			? Char->GetClass()->GetDefaultObject<ACharacter>()->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight()
 				- Char->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight() : 0.f;
 		Loc = ChestLocation;
-		if (!Char->IsArmed())
+		// Full-body locomotion: the animation already sways, twists and rocks the chest, so LiveFeed's own walk layers stay light.
+		const bool bExternal = Char->HasExternalLocomotion();
+		const float L = bExternal ? S->ExternalLayerScale : 1.f;
+		if (!Char->IsArmed() && !bExternal)
 		{
 			Loc.Z += CrouchOffsetZ - CrouchTravel;
 		}
@@ -534,11 +541,14 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 		// The animation has no torso twist: add the recorded chest yaw so walking swings the view like real footage.
 		// Aiming the handgun, the chest comes forward over the gun: less lens up-tilt, so the gun shows high in frame.
 		const float PitchBias = FMath::Lerp(S->MountPitchBias, S->AimMountPitchBias, Char->GetAimAlpha());
+		const float ChestSprint = bExternal ? FMath::Lerp(1.f, S->ExternalSprintChestFollow, SprintBlend) : 1.f;
+		const float RollFollow = bExternal ? S->ExternalChestRollFollow : S->ChestRotationFollow;
 		Rot = FRotator(BodyPitch + PitchBias + LookSpring.Offset.X + RecoilSpring.Offset.X + WeaponCameraKick.Pitch
-				+ ChestRotation.Pitch * S->ChestRotationFollow + SprintPitch,
-			LookSpring.Offset.Y + RecoilSpring.Offset.Y + WeaponCameraKick.Yaw + MocapTwist * MocapWeight * S->ChestTwistFromMocap * SprintTwist,
-			LeanRotation.Roll + (ChestRotation.Roll * S->ChestRotationFollow + StrideRoll) * SprintTwist + IdleSway.Y + WeaponCameraKick.Roll);
-		Rot.Pitch += IdleSway.X;
+				+ ChestRotation.Pitch * S->ChestRotationFollow * ChestSprint + SprintPitch * L,
+			LookSpring.Offset.Y + RecoilSpring.Offset.Y + WeaponCameraKick.Yaw + MocapTwist * MocapWeight * S->ChestTwistFromMocap * SprintTwist * L
+				+ (bExternal ? ChestRotation.Yaw * S->ExternalChestYawFollow * ChestSprint : 0.f),
+			LeanRotation.Roll + (ChestRotation.Roll * RollFollow * ChestSprint + StrideRoll * L) * SprintTwist + IdleSway.Y * L + WeaponCameraKick.Roll);
+		Rot.Pitch += IdleSway.X * L;
 	}
 	// Recoil shoves the chest (and the camera on it) back a little.
 	Loc.X -= WeaponCameraBackCm;

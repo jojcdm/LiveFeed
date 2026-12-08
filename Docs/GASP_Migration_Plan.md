@@ -1,4 +1,4 @@
-﻿# Game Animation Sample (GASP) â†’ LiveFeed: migration plan
+# Game Animation Sample (GASP) â†’ LiveFeed: migration plan
 
 Checked 2026-12-08. GASP is at `C:\Dev\GASP` and is built for **UE 5.8**, the same engine version as LiveFeed.
 
@@ -76,6 +76,59 @@ Steps 1 and 2 are mechanical and reversible. Steps 3 to 5 change the player char
    - Anim-graph edits are editor work.
 5. **Tune.**
    - Gait speeds come from the motion-matching data, so re-measure the chest camera against `BWC_REFERENCE.md`: walk 1.5 steps/s, sprint 3.75 steps/s, and the swing.
+
+## Status on the `gasp` branch (2026-12-08)
+
+Jack approved steps 1-4 on a branch, with LiveFeed owning the player character. Main stays as it was until Jack has played it.
+
+### Switching
+
+| | |
+|---|---|
+| To the branch | Close Unreal, run `C:\Dev\LiveFeed_TryGASP.bat` |
+| Back to main | Close Unreal, run `C:\Dev\LiveFeed_BackToMain.bat` |
+
+Both refuse to run with Unreal open or with uncommitted changes. TryGASP checks out `gasp`, copies the sample content in (2 GB, from `C:\Dev\GASP` the first time, then from the stash `C:\Dev\LiveFeed_GASPContent`), builds, and makes `BP_LFOfficer_GASP`. BackToMain moves the content and the made Blueprint to the stash, checks out `main` and builds.
+
+### What was done
+
+1. **Steps 1-2** (`ab6e357`): 25 plugins, GASP's DDCvars and gameplay tags, its trace channels in slots 1-3 (LiveFeed's unused template `Projectile` channel moved to slot 4), the copy script. `SandboxCharacter_CMC` and its anim BP load with no missing classes.
+2. **Step 3, officer on GASP locomotion.** `Scripts/create_gasp_officer.py` duplicates the sample character as `/Game/LiveFeed/GASP/BP_LFOfficer_GASP` and reparents it onto `ALFBodycamCharacter` with `bExternalLocomotion` on. The reparent keeps the sample's mesh (`SKM_UEFN_Mannequin`) and anim graph; its mesh component becomes `ULFBodyMeshComponent`.
+   - `ALFBodycamCharacter::SyncExternalLocomotion` (every tick): fills the Blueprint's `CharacterInputState` (walk unless sprinting, always strafe so the body faces the aim, crouch, no aim) by the fields' authored names; on first use sets its `WalkSpeeds`/`SprintSpeeds`/`CrouchSpeeds` from `DA_Bodycam` (`ExternalWalkSpeeds` and so on) and lowers the movement component's `MinAnalogWalkSpeed` (150, which floored the walk); removes the sample's `IMC_Sandbox` mapping; deactivates its spring-arm cameras and GameplayCamera component (`DDCVar.NewGameplayCameraSystem.Enable` is also off on the branch).
+   - LiveFeed leaves the mesh, anim class and gait speeds alone (`BeginPlay`, `UpdateMovementSpeed`, `SetupPistol`).
+   - The game mode spawns `BP_LFOfficer_GASP` when it exists; `-NoGASP` on the command line plays the old body.
+   - Bodycam: the chest-bone mount uses `ExternalChestBone` (`spine_05`) and `ExternalCalibrationPose` (`M_Neutral_Stand_Idle_Loop`). The animation now moves the chest, so LiveFeed's own walk layers (recorded twist, stride rock, sprint swing, standing sway) are scaled by `ExternalLayerScale` 0.2 and the crouch offset is the animation's.
+3. **Step 4, arms on top.** The pistol arm IK, fingers and grip stay in `ULFBodyMeshComponent::FinalizeBoneTransform`, on top of the sample's pose (no pistol pose in its anim BP). Added `FaceTorsoToAim`: GASP's root-bone offset lets the body lag a turn and then turn in place; the lag is undone in equal parts over spine_01-05, so the hips stay planted and the torso, arms and chest camera face the aim. The grip socket (`HandGrip_R`) is copied from LiveFeed's body mesh onto the sample's mesh at runtime (UE Python cannot add sockets; same bone conventions).
+
+### Measured against `BWC_REFERENCE.md` (1280x720, fixed 60 fps, 6 s walk and 6 s sprint on the range)
+
+| | Real footage | Main (procedural) | gasp branch, sample defaults | gasp branch, tuned |
+|---|---|---|---|---|
+| Walk speed | | 115 cm/s | 200 cm/s | 125 cm/s |
+| Walk cadence | 1.5 steps/s (1.25-1.75) | 1.55 | 2.11 | 1.74 |
+| Walk sway, 1-5 Hz RMS pitch / yaw / roll | 0.96 / 1.23 / 0.62 deg | | 1.01 / 2.68 / 1.44 | 0.85 / 1.12 / 0.56 |
+| Sprint speed | | 450 cm/s | 700 cm/s | 600 cm/s |
+| Sprint cadence | 3.75-4.0 steps/s | 3.64 | 4.03 | 3.53 |
+| Sprint camera turn rate RMS | 80-110 deg/s | 95 | 263 | 83 |
+| Sprint pitch swing | about 18-24 deg p2p | 14.3 | 33 | 16.9 |
+
+Tuning: `ExternalChestYawFollow` 0.65, `ExternalChestRollFollow` 0.45, `ExternalSprintChestFollow` 0.55 (pitch keeps `ChestRotationFollow` 1.0). The sample's walk clips keep their own cadence (1.74 steps/s at 125 and at 150 cm/s), so slower walking does not lower it further.
+
+### Known gaps
+
+- The UEFN mannequin's legs keep its tan material; `UniformMaterial` only colours the upper-body sections. A uniform for this mesh (or the MetaHuman body) is needed.
+- Sprint cadence 3.53 is just under the real 3.75-4; 650 cm/s would raise it, at a faster sprint.
+- A view snap of 150 deg or more in one frame (only scripts do this) leaves the body turned for a frame, and the lens is inside the torso for that frame.
+- Rifle: on the branch the rifle has no animated grip (its anim BP would replace the sample's graph). The pistol is the default weapon.
+- Traversal (vaulting) and the sample's foley sounds are untested; jumping uses LiveFeed's input.
+
+### MetaHuman arms (MH_Officer) later
+
+The arm layer is not tied to the sample's mesh: it runs in `ULFBodyMeshComponent::FinalizeBoneTransform` on whatever skeletal mesh that component carries, and needs only the UE5 bone names (`upperarm_*`, `lowerarm_*`, `hand_*`, `clavicle_*`, `spine_01-05`, fingers) and the `HandGrip_R` socket on `hand_r` (copied at runtime if missing). To swap in MetaHuman arms:
+
+1. Give the character a visible MetaHuman body as the mesh (or a second `ULFBodyMeshComponent` that follows the sample's mesh with a retarget-pose-from-mesh anim BP, keeping the sample's mesh hidden but ticking).
+2. Keep `bExternalLocomotion` on; the arm IK, `FaceTorsoToAim` and the chest camera then run on the MetaHuman skeleton, whose body bones use the same names.
+3. Re-measure `PistolNeutralChest`/`ExternalCalibrationPose` for the new chest if the lens height changes.
 
 ## Decisions needed before steps 3 to 5
 

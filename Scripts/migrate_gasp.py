@@ -50,6 +50,21 @@ def move_or_copy(src_root, dst_root, move):
     return n, missing
 
 
+# Made on this machine from the sample (Scripts/create_gasp_officer.py): goes out and in with the sample's content.
+MADE_DIRS = [os.path.join("LiveFeed", "GASP")]
+
+
+def move_made(src_root, dst_root):
+    for d in MADE_DIRS:
+        src = os.path.join(src_root, d)
+        if os.path.isdir(src):
+            dst = os.path.join(dst_root, d)
+            if os.path.isdir(dst):
+                shutil.rmtree(dst)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.move(src, dst)
+
+
 def prune_empty(root):
     for d, subs, files in os.walk(root, topdown=False):
         if d != root and not os.listdir(d):
@@ -60,6 +75,7 @@ def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else "in"
     if mode == "out":
         n, _ = move_or_copy(CONTENT, os.path.join(STASH, "Content"), True)
+        move_made(CONTENT, os.path.join(STASH, "Content"))
         prune_empty(CONTENT)
         print(f"moved {n} GASP files out of Content to {STASH}")
     elif mode == "in":
@@ -67,6 +83,7 @@ def main():
         n, missing = (0, len(packages()))
         if os.path.isdir(stash):
             n, missing = move_or_copy(stash, CONTENT, True)
+            move_made(stash, CONTENT)
             prune_empty(stash)
         if missing:
             src = os.path.join(GASP, "Content")

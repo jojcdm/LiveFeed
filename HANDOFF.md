@@ -226,7 +226,7 @@ Matched to measurements of real 720p H.264 chest-cam clips (about 2.8 Mb/s): low
 - Hold sway is band-limited noise (posture, arm drift, tremor), a breathing cycle and a heartbeat; long aimed holds tire the arms. Moving raises it, crouching lowers it, and sprinting builds exertion.
 - Muzzle flash: 2.2 ms at 2200 K, as a 30 fps rolling-shutter bodycam captures it. The flash shows for one or two frames and lights only the rows that were exposing, then auto-exposure dips. 18% of shots get a secondary flash.
 - Semi-auto by default: one shot per click. Set `bSemiAuto` off in a weapon profile for full-auto at 800 rpm.
-- Tests: `Automation RunTests LiveFeed` (33 tests, all passing: 6 rifle, 11 pistol, 7 smoke, 1 muzzle-flash odds, 1 range bullet holes, 4 reload, 2 obstruction, 1 lens).
+- Tests: `Automation RunTests LiveFeed` (33 tests on main, 34 on the gasp branch with `LiveFeed.Bodycam.GASP.OfficerOnSampleLocomotion`; all passing: 6 rifle, 11 pistol, 7 smoke, 1 muzzle-flash odds, 1 range bullet holes, 4 reload, 2 obstruction, 1 lens).
 - **Known issue (hands owner):** the animated rifle pose (`ABP_TP_Rifle`) points the barrel about 16° away from where you look. Shots go where the barrel points, so they land off view-centre. The rifle pose needs to shoulder or aim the gun along the control rotation.
 
 ### Real bodycam reference: `BWC_REFERENCE.md`
@@ -320,17 +320,17 @@ The burned-in overlay:
 | `5d89b38` | Fluid curl-noise smoke, gun 35 cm from the lens, 28% steadier aim, reload with a separate magazine you see go in |
 | `2be0e01` | Gun pulls back and tips up at walls; breathing cycle, post-sprint and arm fatigue |
 | `60d14ca` | Sprint cadence and swing from the reference clips, near-field lens softness, night look |
+| `96005fc` | GASP migration plan (`Docs/GASP_Migration_Plan.md`) |
 | `de53f19` | Smoke v2: muzzle bloom, barrel thread, haze under the ceiling, enclosure probe, back-lit smoke, shutter-dependent fireball, brass that stays |
 
 ## In progress / next
 
-1. **Game Animation Sample (GASP)** is downloaded at `C:\Dev\GASP`.
-   - The full-body character (`SandboxCharacter_CMC`) and everything it depends on is **2,861 assets, about 4.7 GB**, with no path collisions with LiveFeed.
-   - It needs about 20 engine plugins: PoseSearch, Chooser, MotionWarping, AnimationWarping, Mover and others listed in `GASP.uproject`.
-   - It also needs GASP's collision channels (Traversable, Mouse, Obstacle), its gameplay tags and its DDCvar console variables.
-   - Not migrated yet. Paused because another agent is working on the body and hands; agree who owns the character before migrating.
-   - 2026-12-08: hard-reference closure re-measured at 2,030 packages / 2.05 GB (the 4.7 GB figure includes alternative skins). Full plan, plugins and config: `Docs/GASP_Migration_Plan.md`.
-   - Plan: reparent the GASP character Blueprint onto `ALFBodycamCharacter`, or make a thin Blueprint child. Add a "ChestBone" camera mode that attaches to `spine_05`, drops the procedural layers to 0.2, and hides the head.
+1. **Game Animation Sample (GASP): the officer runs on it on the `gasp` branch (2026-12-08). Main is unchanged until Jack has played it.**
+   - Switch: close Unreal, run `C:\Dev\LiveFeed_TryGASP.bat` (copies of both scripts are in `Scripts/`). Back: `C:\Dev\LiveFeed_BackToMain.bat`. They check out the branch, move the 2,030 sample packages in or out (`Scripts/migrate_gasp.py`; stash in `C:\Dev\LiveFeed_GASPContent`), build, and make `BP_LFOfficer_GASP` (`Scripts/create_gasp_officer.py`). The sample content and the made Blueprint are git-ignored.
+   - `BP_LFOfficer_GASP` is GASP's `SandboxCharacter_CMC` reparented onto `ALFBodycamCharacter` with `bExternalLocomotion`. GASP's anim graph and movement logic drive the legs, pelvis and torso; LiveFeed feeds it walk/sprint/crouch wishes (`SyncExternalLocomotion`), its speed tables (walk 125, sprint 600 cm/s) and keeps its input mapping and cameras off. The game mode picks it when it exists (`-NoGASP` plays the old body).
+   - On top: the bodycam on `spine_05` (chest follow pitch 1.0, yaw/roll 0.65/0.45, x0.55 at a sprint; LiveFeed's own walk layers at 0.2), the torso turned back to the aim over spine_01-05 (GASP's root offset lets the hips lag), and the existing pistol arm IK in `ULFBodyMeshComponent`. The grip socket is copied onto GASP's mesh at runtime.
+   - Measured against `BWC_REFERENCE.md`: walk 1.74 steps/s, 1-5 Hz sway pitch/yaw/roll 0.85/1.12/0.56 deg RMS (real 1.5; 0.96/1.23/0.62); sprint 3.53 steps/s, 83 deg/s turn rate, 16.9 deg pitch p2p (real 3.75-4; 80-110; about 18-24). Details and what is left: `Docs/GASP_Migration_Plan.md`.
+   - MetaHuman arms later: the arm layer runs in `ULFBodyMeshComponent::FinalizeBoneTransform` on whichever body mesh it is; see the plan doc.
 2. **Gun mechanics: first version done (2026-12-07).** Next:
    - fix the 16° rifle-pose offset (hands owner)
    - measure a real rifle muzzle flash from the Syracuse PD and NJ OAG footage listed in the clips README

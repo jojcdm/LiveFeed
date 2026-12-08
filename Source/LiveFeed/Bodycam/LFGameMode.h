@@ -11,4 +11,6 @@ class LIVEFEED_API ALFGameMode : public AGameModeBase
 
 public:
 	ALFGameMode();
+
+	virtual UClass* GetDefaultPawnClassForController_Implementation(AController* InController) override;
 };

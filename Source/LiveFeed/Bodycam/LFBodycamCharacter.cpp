@@ -18,6 +18,7 @@
 #include "Components/PoseableMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/SkeletalMeshSocket.h"
 #include "Engine/World.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Components/SpotLightComponent.h"
@@ -137,7 +138,31 @@ void ALFBodycamCharacter::BeginPlay()
 	BodycamRig->SetSettings(LoadedSettings);
 
 	const ULFBodycamSettings* S = GetBodycamSettings();
-	if (USkeletalMesh* Body = S->BodyMesh.LoadSynchronous())
+	if (bExternalLocomotion)
+	{
+		// The Blueprint's mesh and anim graph stay; the body always faces the aim (its strafe mode, driven in SyncExternalLocomotion).
+		bUseControllerRotationYaw = true;
+		// The pistol hangs off LiveFeed's grip socket on hand_r. The sample's mesh has the same bone conventions, so it gets a
+		// transient copy of that socket from LiveFeed's body mesh (never saved to the asset).
+		USkeletalMesh* Own = GetMesh()->GetSkeletalMeshAsset();
+		if (Own && !Own->FindSocket(S->RifleGripSocket))
+		{
+			if (const USkeletalMesh* Ref = S->BodyMesh.LoadSynchronous())
+			{
+				if (const USkeletalMeshSocket* Src = Ref->FindSocket(S->RifleGripSocket))
+				{
+					USkeletalMeshSocket* Copy = NewObject<USkeletalMeshSocket>(Own, NAME_None, RF_Transient);
+					Copy->SocketName = Src->SocketName;
+					Copy->BoneName = Src->BoneName;
+					Copy->RelativeLocation = Src->RelativeLocation;
+					Copy->RelativeRotation = Src->RelativeRotation;
+					Copy->RelativeScale = Src->RelativeScale;
+					Own->AddSocket(Copy);
+				}
+			}
+		}
+	}
+	else if (USkeletalMesh* Body = S->BodyMesh.LoadSynchronous())
 	{
 		GetMesh()->SetSkeletalMesh(Body);
 	}
@@ -151,7 +176,7 @@ void ALFBodycamCharacter::BeginPlay()
 	if (Rifle)
 	{
 		RifleMesh->SetSkeletalMesh(Rifle);
-		if (GetMesh()->DoesSocketExist(S->RifleGripSocket))
+		if (!bExternalLocomotion && GetMesh()->DoesSocketExist(S->RifleGripSocket))
 		{
 			if (UClass* ArmedClass = S->RifleBodyAnimClass.LoadSynchronous())
 			{
@@ -163,7 +188,7 @@ void ALFBodycamCharacter::BeginPlay()
 			}
 		}
 	}
-	if (!IsArmed())
+	if (!IsArmed() && !bExternalLocomotion)
 	{
 		GetMesh()->SetAnimInstanceClass(S->BodyAnimClass.LoadSynchronous());
 	}
@@ -273,9 +298,104 @@ void ALFBodycamCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 	DOREPLIFETIME_CONDITION(ALFBodycamCharacter, bReloadTactical, COND_SkipOwner);
 }
 
+void ALFBodycamCharacter::SyncExternalLocomotion()
+{
+	// The sample Blueprint reads walk/sprint/strafe wishes from its CharacterInputState struct, normally filled by its own input
+	// actions (not mapped here). Fields of a Blueprint struct carry generated suffixes, so they are matched by authored name.
+	if (!ExternalWishes.bLookedUp)
+	{
+		ExternalWishes.bLookedUp = true;
+		ExternalWishes.State = FindFProperty<FStructProperty>(GetClass(), TEXT("CharacterInputState"));
+		if (ExternalWishes.State)
+		{
+			for (TFieldIterator<FBoolProperty> It(ExternalWishes.State->Struct); It; ++It)
+			{
+				const TPair<const TCHAR*, FBoolProperty**> Slots[] = { { TEXT("WantsToSprint"), &ExternalWishes.Sprint },
+					{ TEXT("WantsToWalk"), &ExternalWishes.Walk }, { TEXT("WantsToStrafe"), &ExternalWishes.Strafe },
+					{ TEXT("WantsToCrouch"), &ExternalWishes.Crouch }, { TEXT("WantsToAim"), &ExternalWishes.Aim } };
+				const FString Name = It->GetAuthoredName();
+				for (const TPair<const TCHAR*, FBoolProperty**>& Slot : Slots)
+				{
+					if (Name == Slot.Key)
+					{
+						*Slot.Value = *It;
+					}
+				}
+			}
+		}
+		else
+		{
+			UE_LOG(LogTemp, Warning, TEXT("LIVE FEED: %s has no CharacterInputState; gait wishes not driven"), *GetClass()->GetName());
+		}
+		// Its speed tables (X forward, Y sideways, Z backwards), which it turns into the movement component's max speed every tick.
+		const ULFBodycamSettings* S = GetBodycamSettings();
+		for (const TPair<const TCHAR*, FVector>& Table : { TPair<const TCHAR*, FVector>(TEXT("WalkSpeeds"), S->ExternalWalkSpeeds),
+			TPair<const TCHAR*, FVector>(TEXT("SprintSpeeds"), S->ExternalSprintSpeeds), TPair<const TCHAR*, FVector>(TEXT("CrouchSpeeds"), S->ExternalCrouchSpeeds) })
+		{
+			if (const FStructProperty* Prop = FindFProperty<FStructProperty>(GetClass(), Table.Key); Prop && Prop->Struct == TBaseStructure<FVector>::Get())
+			{
+				*Prop->ContainerPtrToValuePtr<FVector>(this) = Table.Value;
+			}
+		}
+		// Its movement component never goes below MinAnalogWalkSpeed (150): keep that under our slowest walk.
+		GetCharacterMovement()->MinAnalogWalkSpeed = FMath::Min(GetCharacterMovement()->MinAnalogWalkSpeed,
+			FMath::Min3(S->ExternalWalkSpeeds.X, S->ExternalWalkSpeeds.Y, S->ExternalWalkSpeeds.Z));
+	}
+	if (ExternalWishes.State)
+	{
+		void* State = ExternalWishes.State->ContainerPtrToValuePtr<void>(this);
+		// An officer walks unless sprinting, and always faces the aim (strafe), so the pistol arms and chest camera point forward.
+		if (ExternalWishes.Sprint) ExternalWishes.Sprint->SetPropertyValue_InContainer(State, bIsSprinting);
+		if (ExternalWishes.Walk) ExternalWishes.Walk->SetPropertyValue_InContainer(State, !bIsSprinting);
+		if (ExternalWishes.Strafe) ExternalWishes.Strafe->SetPropertyValue_InContainer(State, true);
+		if (ExternalWishes.Crouch) ExternalWishes.Crouch->SetPropertyValue_InContainer(State, bIsCrouched);
+		if (ExternalWishes.Aim) ExternalWishes.Aim->SetPropertyValue_InContainer(State, false);   // no pistol pose in its graph
+	}
+	bUseControllerRotationYaw = true;
+
+	// Its own input mapping (IMC_Sandbox) and cameras (spring arm, GameplayCameras) stay out: LiveFeed's input and bodycam rule.
+	if (APlayerController* PC = Cast<APlayerController>(GetController()); PC && PC->IsLocalController())
+	{
+		if (ULocalPlayer* LP = PC->GetLocalPlayer())
+		{
+			if (UEnhancedInputLocalPlayerSubsystem* Sub = LP->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>())
+			{
+				static const FSoftObjectPath SampleContext(TEXT("/Game/Input/IMC_Sandbox.IMC_Sandbox"));
+				if (const UInputMappingContext* IMC = Cast<UInputMappingContext>(SampleContext.ResolveObject()); IMC && Sub->HasMappingContext(IMC))
+				{
+					Sub->RemoveMappingContext(IMC);
+				}
+			}
+		}
+		if (PC->GetViewTarget() != this && PC->GetViewTarget() && PC->GetViewTarget()->GetClass()->GetName().Contains(TEXT("GameplayCamera")))
+		{
+			PC->SetViewTarget(this);
+		}
+	}
+	TInlineComponentArray<UActorComponent*> Components(this);
+	for (UActorComponent* Comp : Components)
+	{
+		// Its spring-arm cameras, and its GameplayCameras component (which hosts a whole camera system of its own when active).
+		const bool bForeignCamera = (Comp->IsA<UCameraComponent>() && Comp != BodycamCamera)
+			|| Comp->GetClass()->GetName().Contains(TEXT("GameplayCamera"));
+		if (bForeignCamera && Comp->IsActive())
+		{
+			Comp->Deactivate();
+		}
+	}
+	if (!BodycamCamera->IsActive())
+	{
+		BodycamCamera->Activate();
+	}
+}
+
 void ALFBodycamCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (bExternalLocomotion)
+	{
+		SyncExternalLocomotion();
+	}
 
 	const ULFBodycamSettings* Settings = GetBodycamSettings();
 	const bool bChestMount = Settings->MountMode == ELFBodycamMountMode::ChestBone
@@ -359,6 +479,10 @@ void ALFBodycamCharacter::Tick(float DeltaSeconds)
 
 void ALFBodycamCharacter::UpdateMovementSpeed()
 {
+	if (bExternalLocomotion)
+	{
+		return;   // the Blueprint sets the speeds every tick from its gait (SyncExternalLocomotion feeds it walk or sprint)
+	}
 	const ULFBodycamSettings* S = GetBodycamSettings();
 	UCharacterMovementComponent* Move = GetCharacterMovement();
 	Move->MaxWalkSpeed = bIsSprinting ? S->SprintSpeed : S->WalkSpeed;
@@ -990,7 +1114,8 @@ void ALFBodycamCharacter::SetupPistol()
 		Pistol = S->PistolMesh.LoadSynchronous();
 	}
 	UClass* Anim = S->PistolBodyAnimClass.LoadSynchronous();
-	if (!Pistol || !Anim || !GetMesh()->DoesSocketExist(S->RifleGripSocket))
+	// Full-body locomotion keeps the Blueprint's anim graph: the pistol hold is the arms layer in ULFBodyMeshComponent.
+	if (!Pistol || (!Anim && !bExternalLocomotion) || !GetMesh()->DoesSocketExist(S->RifleGripSocket))
 	{
 		UE_LOG(LogTemp, Warning, TEXT("LIVE FEED: pistol mesh, pistol animation or %s socket missing; using the rifle."), *S->RifleGripSocket.ToString());
 		return;
@@ -1009,7 +1134,10 @@ void ALFBodycamCharacter::SetupPistol()
 	PistolMesh->SetRelativeTransform(GetPistolMeshRelative());
 	// The gun sits a little low in the hand (web high under the beavertail); GetHandgunIK moves the hand to match.
 	WeaponMount->SetRelativeLocation(S->PistolInHandOffsetCm);
-	GetMesh()->SetAnimInstanceClass(Anim);
+	if (!bExternalLocomotion)
+	{
+		GetMesh()->SetAnimInstanceClass(Anim);
+	}
 	bHandgun = true;
 	if (PistolMesh->GetBoneIndex(TEXT("Slide")) != INDEX_NONE)
 	{

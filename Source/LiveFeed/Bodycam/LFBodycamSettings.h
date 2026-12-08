@@ -44,6 +44,46 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount", meta=(ClampMin="0", ClampMax="1"))
 	float ChestRotationFollow = 1.f;
 
+	/** Full-body locomotion (the Game Animation Sample officer on the gasp branch): the vest bone when that anim graph drives
+	 *  the body. Its skeleton (UEFN mannequin) has the same bone names; spine_05 is the upper chest. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount|Full-body locomotion")
+	FName ExternalChestBone = TEXT("spine_05");
+
+	/** Full-body locomotion: standing calibration pose on that skeleton (sets the neutral lens height and angle). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount|Full-body locomotion")
+	TSoftObjectPtr<UAnimSequence> ExternalCalibrationPose = TSoftObjectPtr<UAnimSequence>(
+		FSoftObjectPath(TEXT("/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Loop.M_Neutral_Stand_Idle_Loop")));
+
+	/** Full-body locomotion: strength of LiveFeed's own walk layers on the chest camera (recorded chest twist, stride rock,
+	 *  sprint swing, standing sway). The animation already moves the chest, so these stay a light layer. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount|Full-body locomotion", meta=(ClampMin="0", ClampMax="1"))
+	float ExternalLayerScale = 0.2f;
+
+	/** Full-body locomotion: fraction of the animated chest twist (yaw) and roll shown in the view. Pitch uses ChestRotationFollow.
+	 *  The sample's walk swings its chest about twice as much as measured chest-camera footage (BWC_REFERENCE.md: 1-5 Hz RMS yaw
+	 *  1.23, roll 0.62 deg); a vest-mounted camera also rides out some of the torso twist. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount|Full-body locomotion", meta=(ClampMin="0", ClampMax="1"))
+	float ExternalChestYawFollow = 0.65f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount|Full-body locomotion", meta=(ClampMin="0", ClampMax="1"))
+	float ExternalChestRollFollow = 0.45f;
+
+	/** Full-body locomotion: the chest motion shown at a full sprint, as a fraction of the above (the sample sprints with free
+	 *  arm swing; holding a pistol, the torso turns far less: footage turns 80-110 deg/s RMS). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount|Full-body locomotion", meta=(ClampMin="0", ClampMax="1"))
+	float ExternalSprintChestFollow = 0.55f;
+
+	/** Full-body locomotion: gait speeds given to the sample Blueprint (X forward, Y sideways, Z backwards; cm/s). Its own are
+	 *  walk 200 / sprint 700, too fast for an officer in kit. Walk 140 gives about 1.5 steps/s, sprint 550 about 3.75-4. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount|Full-body locomotion")
+	FVector ExternalWalkSpeeds = FVector(125.f, 115.f, 100.f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount|Full-body locomotion")
+	FVector ExternalSprintSpeeds = FVector(600.f, 600.f, 600.f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount|Full-body locomotion")
+	FVector ExternalCrouchSpeeds = FVector(120.f, 110.f, 100.f);
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount", meta=(ClampMin="60", ClampMax="140", UIMin="80", UIMax="125"))
 	float FieldOfView = 124.f;
 

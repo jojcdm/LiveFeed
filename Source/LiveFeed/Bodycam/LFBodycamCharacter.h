@@ -65,6 +65,9 @@ public:
 	bool IsHandgun() const { return bHandgun; }
 	/** Either armed body (shown in the chest cam, head hidden, crouch pose). */
 	bool IsArmed() const { return bAnimatedGrip || bHandgun; }
+	/** An anim graph of a Blueprint subclass drives the legs, pelvis and torso (the Game Animation Sample officer): LiveFeed
+	 *  keeps the body mesh, its anim class and the gait speeds as that Blueprint sets them and layers only the arms and gun. */
+	bool HasExternalLocomotion() const { return bExternalLocomotion; }
 	/** Where the player is looking: control rotation where there is a controller, else the replicated view. */
 	FRotator GetAimRotation() const;
 	/** 0 = low/compressed ready, 1 = fully raised to aim. */
@@ -113,6 +116,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Weapon")
 	ELFWeaponKind StartingWeapon = ELFWeaponKind::Pistol;
 
+	/** Set by a Blueprint subclass whose own anim graph and movement logic drive the body (BP_LFOfficer_GASP, made by
+	 *  Scripts/create_gasp_officer.py). See HasExternalLocomotion. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Locomotion")
+	bool bExternalLocomotion = false;
+
 	/** Muzzle position and barrel direction right now (the bullet's real start point and heading). */
 	void GetMuzzle(FVector& OutOrigin, FVector& OutDirection) const;
 
@@ -155,6 +163,7 @@ public:
 	FVector GetPosedMuzzle() const { return PosedMuzzle; }
 	/** Tests: hold or release the aim as the aim button does. */
 	void SetAimHeldForTest(bool bAim) { SetAimHeld(bAim); }
+	void SetMoveForTest(const FVector2D& Move, bool bSprint) { LastMoveInput = Move; bWantsSprint = bSprint; }
 
 protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Bodycam")
@@ -290,6 +299,19 @@ private:
 	void TickGunSmokeWisp(float DeltaSeconds);
 	void BuildInput();
 	void UpdateMovementSpeed();
+	/** Full-body locomotion: feed our walk/sprint/crouch state to the sample Blueprint's CharacterInputState, keep its own
+	 *  input mapping and cameras out, and keep the body facing the aim. */
+	void SyncExternalLocomotion();
+	struct FExternalWishes
+	{
+		FStructProperty* State = nullptr;
+		FBoolProperty* Sprint = nullptr;
+		FBoolProperty* Walk = nullptr;
+		FBoolProperty* Strafe = nullptr;
+		FBoolProperty* Crouch = nullptr;
+		FBoolProperty* Aim = nullptr;
+		bool bLookedUp = false;
+	} ExternalWishes;
 	void SetSprinting(bool bNew);
 	void SetLean(float NewLean);
 	void FireOnce();

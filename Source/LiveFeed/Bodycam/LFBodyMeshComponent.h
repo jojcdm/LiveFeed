@@ -19,6 +19,12 @@ private:
 	};
 	void ApplyCrouch(TArray<FTransform>& Pose, float Drop) const;
 
+	/** Full-body locomotion: the anim graph's root-bone offset lets the body lag a turn and then turn in place. The torso is
+	 *  turned back to the aim over spine_01..spine_05 (hips stay planted), so the pistol arms and the chest camera face forward. */
+	void FaceTorsoToAim(TArray<FTransform>& Pose) const;
+	TArray<int32> SpineChain;
+	TArray<TArray<int32>> SpineSubtrees;
+
 	/** One arm for the handgun IK: shoulder, elbow and hand joints plus the bones each one carries along. */
 	struct FArm
 	{
@@ -51,6 +57,7 @@ private:
 	TArray<int32> ClavicleLBones, ClavicleRBones;   // clavicle and everything it carries
 	FTransform GripSocketLocal = FTransform::Identity;
 	bool bGripSocketOnHand = false;
+	bool bCachedArmed = false;
 	TArray<FLeg> Legs;
 	TArray<int32> UpperBody;
 	float CrouchDrop = 0.f;

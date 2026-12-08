@@ -11,11 +11,14 @@ void ULFBodyMeshComponent::FinalizeBoneTransform()
 {
 	const ALFBodycamCharacter* Character = Cast<ALFBodycamCharacter>(GetOwner());
 	USkeletalMesh* Mesh = GetSkeletalMeshAsset();
-	if (bNeedToFlipSpaceBaseBuffers && Character && Character->IsArmed() && Mesh)
+	if (bNeedToFlipSpaceBaseBuffers && Character && (Character->IsArmed() || Character->HasExternalLocomotion()) && Mesh)
 	{
-		if (CachedMesh.Get() != Mesh)
+		// Rebuilt when the weapon comes in too: with full-body locomotion this runs from the first frame, before BeginPlay
+		// sets up the pistol (and the grip socket it needs).
+		if (CachedMesh.Get() != Mesh || bCachedArmed != Character->IsArmed())
 		{
 			CachedMesh = Mesh;
+			bCachedArmed = Character->IsArmed();
 			LeftShoulder = GetBoneIndex(TEXT("upperarm_l"));
 			RightShoulder = GetBoneIndex(TEXT("upperarm_r"));
 			ArmBones.Reset();
@@ -85,6 +88,22 @@ void ULFBodyMeshComponent::FinalizeBoneTransform()
 				if (ClavicleL != INDEX_NONE && (i == ClavicleL || Skeleton.BoneIsChildOf(i, ClavicleL))) ClavicleLBones.Add(i);
 				if (ClavicleR != INDEX_NONE && (i == ClavicleR || Skeleton.BoneIsChildOf(i, ClavicleR))) ClavicleRBones.Add(i);
 			}
+			SpineChain.Reset();
+			SpineSubtrees.Reset();
+			for (const TCHAR* Name : { TEXT("spine_01"), TEXT("spine_02"), TEXT("spine_03"), TEXT("spine_04"), TEXT("spine_05") })
+			{
+				const int32 Bone = GetBoneIndex(Name);
+				if (Bone == INDEX_NONE)
+				{
+					continue;
+				}
+				TArray<int32>& Subtree = SpineSubtrees.AddDefaulted_GetRef();
+				for (int32 i = 0; i < Skeleton.GetNum(); ++i)
+				{
+					if (i == Bone || Skeleton.BoneIsChildOf(i, Bone)) Subtree.Add(i);
+				}
+				SpineChain.Add(Bone);
+			}
 			bGripSocketOnHand = false;
 			if (const USkeletalMeshSocket* Socket = Mesh->FindSocket(Character->GetBodycamSettings()->RifleGripSocket))
 			{
@@ -97,7 +116,15 @@ void ULFBodyMeshComponent::FinalizeBoneTransform()
 			Character->GetClass()->GetDefaultObject<ACharacter>()->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight()
 			- Character->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight() : 0.f;
 		CrouchDrop = FMath::FInterpTo(CrouchDrop, TargetDrop, GetWorld()->GetDeltaSeconds(), Character->GetBodycamSettings()->CrouchBlendSpeed);
-		if (CrouchDrop > 0.01f && UpperBody.Num() && Pose.Num() == Mesh->GetRefSkeleton().GetNum())
+		if (Character->HasExternalLocomotion())
+		{
+			// The anim graph crouches the legs itself; only the torso is turned to the aim.
+			if (Pose.Num() == Mesh->GetRefSkeleton().GetNum())
+			{
+				FaceTorsoToAim(Pose);
+			}
+		}
+		else if (CrouchDrop > 0.01f && UpperBody.Num() && Pose.Num() == Mesh->GetRefSkeleton().GetNum())
 		{
 			ApplyCrouch(Pose, CrouchDrop);
 		}
@@ -105,7 +132,7 @@ void ULFBodyMeshComponent::FinalizeBoneTransform()
 		{
 			ApplyHandgunIK(Pose, *Character);
 		}
-		else if (Pose.IsValidIndex(LeftShoulder) && Pose.IsValidIndex(RightShoulder))
+		else if (Character->IsArmed() && Pose.IsValidIndex(LeftShoulder) && Pose.IsValidIndex(RightShoulder))
 		{
 			// Both shoulder joints lie on this axis. Applying the same rotation to
 			// both arms preserves their lengths and the support hand's grip.
@@ -129,6 +156,33 @@ void ULFBodyMeshComponent::FinalizeBoneTransform()
 		}
 	}
 	Super::FinalizeBoneTransform();
+}
+
+void ULFBodyMeshComponent::FaceTorsoToAim(TArray<FTransform>& Pose) const
+{
+	if (SpineChain.IsEmpty() || !Pose.IsValidIndex(0))
+	{
+		return;
+	}
+	// Component space: the root bone's yaw against its reference is the graph's turn lag. Undo it in equal parts up the spine.
+	const FQuat RefRoot = GetSkeletalMeshAsset()->GetRefSkeleton().GetRefBonePose()[0].GetRotation();
+	const FQuat Lag = Pose[0].GetRotation() * RefRoot.Inverse();
+	const float LagYaw = FRotator::NormalizeAxis(Lag.Rotator().Yaw);
+	if (FMath::Abs(LagYaw) < 0.05f)
+	{
+		return;
+	}
+	const FQuat Step(FVector::UpVector, FMath::DegreesToRadians(-LagYaw / SpineChain.Num()));
+	for (int32 k = 0; k < SpineChain.Num(); ++k)
+	{
+		const FVector Pivot = Pose[SpineChain[k]].GetLocation();
+		for (int32 Index : SpineSubtrees[k])
+		{
+			FTransform& Bone = Pose[Index];
+			Bone.SetLocation(Pivot + Step.RotateVector(Bone.GetLocation() - Pivot));
+			Bone.SetRotation(Step * Bone.GetRotation());
+		}
+	}
 }
 
 void ULFBodyMeshComponent::ApplyCrouch(TArray<FTransform>& Pose, float Drop) const
