@@ -33,6 +33,13 @@
 #include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
 #include "Components/PointLightComponent.h"
+#include "Misc/ConfigCacheIni.h"
+
+namespace LFSightView
+{
+	const TCHAR* Section = TEXT("LiveFeed");
+	const TCHAR* Key = TEXT("bSightView");
+}
 
 ALFBodycamCharacter::ALFBodycamCharacter(const FObjectInitializer& Initializer)
 	: Super(Initializer.SetDefaultSubobjectClass<ULFBodyMeshComponent>(ACharacter::MeshComponentName))
@@ -189,6 +196,10 @@ void ALFBodycamCharacter::BeginPlay()
 	}
 	WeaponDynamics->SetProfile(Profile);
 	bLaserOn = S->bLaserStartsOn;
+	if (GConfig)
+	{
+		GConfig->GetBool(LFSightView::Section, LFSightView::Key, bSightView, GGameUserSettingsIni);
+	}
 	SpawnLaserDot();
 	WeaponDynamics->SetSeed(int32(FPlatformTime::Cycles() & 0x7fffffff));
 	ServerRoundsLoaded = WeaponDynamics->GetRoundsLoaded();
@@ -325,6 +336,7 @@ void ALFBodycamCharacter::Tick(float DeltaSeconds)
 	MuzzleFlash->GetBand(BandTop, BandBottom, BandStrength);
 	BodycamRig->SetFlashBand(BandTop, BandBottom, BandStrength);
 
+
 #if WITH_EDITOR
 	UpdateMovementSpeed();
 	ApplyFlashlightSettings();
@@ -383,6 +395,10 @@ void ALFBodycamCharacter::ApplyFlashlightSettings()
 	const FTransform LowReady(FRotator(S->LowReadyPitch, S->LowReadyYaw, 0.f), S->RifleOffset.GetLocation());
 	RifleMesh->SetRelativeTransform(bAnimatedGrip ? FTransform::Identity : Align * LowReady);
 	PistolMesh->SetRelativeTransform(FTransform(FQuat::Identity, FVector::ZeroVector, FVector(S->PistolMeshScale)));
+	if (bHandgun)
+	{
+		WeaponMount->SetRelativeLocation(S->PistolInHandOffsetCm);
+	}
 
 	// Weapon light: just in front of the muzzle (never behind rifle geometry), following the weapon mount,
 	// which already lags the camera a little, so the beam drifts in frame like a real bodycam.
@@ -721,6 +737,7 @@ void ALFBodycamCharacter::BuildInput()
 	RangeResetAction = MakeAction(this, TEXT("IA_RangeReset"), EInputActionValueType::Boolean);
 	RangeReadoutAction = MakeAction(this, TEXT("IA_RangeReadout"), EInputActionValueType::Boolean);
 	LaserAction = MakeAction(this, TEXT("IA_Laser"), EInputActionValueType::Boolean);
+	SightViewAction = MakeAction(this, TEXT("IA_SightView"), EInputActionValueType::Boolean);
 
 	auto Swizzle = [this]() { return NewObject<UInputModifierSwizzleAxis>(MappingContext); };
 	auto Negate = [this](bool bX, bool bY)
@@ -769,6 +786,7 @@ void ALFBodycamCharacter::BuildInput()
 	MappingContext->MapKey(RangeResetAction, EKeys::T);
 	MappingContext->MapKey(RangeReadoutAction, EKeys::F1);
 	MappingContext->MapKey(LaserAction, EKeys::K);
+	MappingContext->MapKey(SightViewAction, EKeys::B);
 }
 
 void ALFBodycamCharacter::PawnClientRestart()
@@ -834,6 +852,7 @@ void ALFBodycamCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 	EIC->BindAction(RangeResetAction, ETriggerEvent::Started, this, &ALFBodycamCharacter::Input_RangeReset);
 	EIC->BindAction(RangeReadoutAction, ETriggerEvent::Started, this, &ALFBodycamCharacter::Input_RangeReadout);
 	EIC->BindAction(LaserAction, ETriggerEvent::Started, this, &ALFBodycamCharacter::Input_Laser);
+	EIC->BindAction(SightViewAction, ETriggerEvent::Started, this, &ALFBodycamCharacter::Input_SightView);
 }
 
 void ALFBodycamCharacter::Input_Move(const FInputActionValue& Value)
@@ -894,6 +913,8 @@ void ALFBodycamCharacter::SetupPistol()
 	}
 	PistolMesh->SetSkinnedAssetAndUpdate(Pistol);
 	PistolMesh->SetRelativeTransform(FTransform(FQuat::Identity, FVector::ZeroVector, FVector(S->PistolMeshScale)));
+	// The gun sits a little low in the hand (web high under the beavertail); GetHandgunIK moves the hand to match.
+	WeaponMount->SetRelativeLocation(S->PistolInHandOffsetCm);
 	GetMesh()->SetAnimInstanceClass(Anim);
 	bHandgun = true;
 	if (PistolMesh->GetBoneIndex(TEXT("Slide")) != INDEX_NONE)
@@ -985,6 +1006,24 @@ void ALFBodycamCharacter::Input_RangeReset()
 
 void ALFBodycamCharacter::Input_RangeReadout() { bRangeReadout = !bRangeReadout; }
 void ALFBodycamCharacter::Input_Laser() { bLaserOn = !bLaserOn; }
+void ALFBodycamCharacter::Input_SightView() { SetSightView(!bSightView); }
+
+void ALFBodycamCharacter::SetSightView(bool bOn)
+{
+	bSightView = bOn;
+	if (GConfig)
+	{
+		GConfig->SetBool(LFSightView::Section, LFSightView::Key, bOn, GGameUserSettingsIni);
+		GConfig->Flush(false, GGameUserSettingsIni);
+	}
+}
+
+FVector ALFBodycamCharacter::GetSightEye() const
+{
+	const ULFBodycamSettings* S = GetBodycamSettings();
+	const FQuat BodyQ = FRotator(0.f, GetActorRotation().Yaw, 0.f).Quaternion();
+	return GetMesh()->GetBoneLocation(TEXT("head")) + BodyQ.RotateVector(S->EyeOffsetFromHead + S->SightViewEyeTrim);
+}
 
 void ALFBodycamCharacter::EndPlay(const EEndPlayReason::Type Reason)
 {
@@ -1222,6 +1261,10 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 	AimRaw = FMath::FInterpConstantTo(AimRaw, bAimHeld && bCanAim ? 1.f : 0.f, DeltaSeconds, 1.f / FMath::Max(S->AimRaiseSeconds, 0.05f));
 	AimAlpha = FMath::SmoothStep(0.f, 1.f, AimRaw);
 	CompressedRaw = FMath::FInterpConstantTo(CompressedRaw, bCompressedReady ? 1.f : 0.f, DeltaSeconds, 1.f / 0.3f);
+	// Sight view: only while aiming (low ready and walking stay on the chest camera).
+	SightRaw = FMath::FInterpConstantTo(SightRaw, bSightView && bAimHeld && bCanAim && IsLocallyControlled() ? 1.f : 0.f,
+		DeltaSeconds, 1.f / FMath::Max(S->SightViewSeconds, 0.05f));
+	SightAlpha = FMath::SmoothStep(0.f, 1.f, SightRaw);
 
 	// Low ready: muzzle ~45 deg down, gun low right; the barrel only partly follows the look pitch.
 	const float LowFollow = AimPitch * S->LowReadyPitchFollow;
@@ -1235,7 +1278,8 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 	// under screen centre. The chest camera sits well below the eyes, so the sights never line up with it.
 	FPose Aimed = Low;
 	{
-		const FVector Eye = Body->GetBoneLocation(HeadBone) + BodyQ.RotateVector(S->EyeOffsetFromHead);
+		// In sight view the sights come up onto the aiming eye's line, further out (arms nearly straight).
+		const FVector Eye = FMath::Lerp(Body->GetBoneLocation(HeadBone) + BodyQ.RotateVector(S->EyeOffsetFromHead), GetSightEye(), SightAlpha);
 		const FVector Look = Aim.Vector();
 		const FVector Up = FRotationMatrix(Aim).GetUnitAxis(EAxis::Z);
 		if (!bAimSpringValid || AimRaw <= 0.f)
@@ -1244,15 +1288,17 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 			bAimSpringValid = true;
 		}
 		// The sights go out along the eye line (held AimGunDropCm low) as far as the arms reach, at most AimSightDistanceCm.
-		const FVector EyeLine = Eye - Up * S->AimGunDropCm;
-		float SightDistance = S->AimSightDistanceCm;
+		const FVector EyeLine = Eye - Up * (S->AimGunDropCm * (1.f - SightAlpha));
+		const float MaxSight = FMath::Lerp(S->AimSightDistanceCm, S->SightViewSightCm, SightAlpha);
+		float SightDistance = MaxSight;
 		{
 			const FName GripSocket = S->RifleGripSocket;
 			const FVector Sh = Body->GetBoneLocation(UpperR), El = Body->GetBoneLocation(TEXT("lowerarm_r")), Wr = Body->GetBoneLocation(TEXT("hand_r"));
 			const float UpperLen = FVector::Dist(Sh, El), LowerLen = FVector::Dist(El, Wr), GripLen = FVector::Dist(Wr, Body->GetSocketLocation(GripSocket));
 			// With the elbow AimElbowDrop off the shoulder-hand line, each segment covers sqrt(len^2 - drop^2) of the reach.
-			const float Drop = FMath::Min(S->AimElbowDrop, 0.9f * FMath::Min(UpperLen, LowerLen));
-			const float Reach = S->AimElbowDrop > 0.f
+			const float ElbowDrop = FMath::Lerp(S->AimElbowDrop, FMath::Min(S->AimElbowDrop, 3.f), SightAlpha);
+			const float Drop = FMath::Min(ElbowDrop, 0.9f * FMath::Min(UpperLen, LowerLen));
+			const float Reach = ElbowDrop > 0.f
 				? FMath::Sqrt(FMath::Square(UpperLen) - FMath::Square(Drop)) + FMath::Sqrt(FMath::Square(LowerLen) - FMath::Square(Drop)) + GripLen
 				: S->AimArmExtension * (UpperLen + LowerLen + GripLen);
 			const FQuat GunPrev = FRotationMatrix::MakeFromYZ(AimSpring.Dir, Up).ToQuat();
@@ -1261,7 +1307,7 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 			const float Disc = B * B - (W.SizeSquared() - Reach * Reach);
 			if (Disc >= 0.f)
 			{
-				SightDistance = FMath::Clamp(-B + FMath::Sqrt(Disc), 25.f, S->AimSightDistanceCm);
+				SightDistance = FMath::Clamp(-B + FMath::Sqrt(Disc), 25.f, MaxSight);
 			}
 			AimSightUsed = SightDistance;
 		}
@@ -1275,9 +1321,29 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 			FCollisionQueryParams Params(SCENE_QUERY_STAT(LFAimPoint), false, this);
 			AimPoint = GetWorld()->LineTraceSingleByChannel(Hit, CamLoc, End, ECC_Visibility, Params) ? Hit.ImpactPoint : End;
 		}
-		const FVector Barrel = AimSpring.Step(AimPoint - Sight, DeltaSeconds, S->AimConvergeOmega);
-		const FQuat GunW = FRotationMatrix::MakeFromYZ(Barrel, Up).ToQuat();
-		const FVector GripW = Sight - GunW.RotateVector(S->PistolSightFromGrip);
+		FVector Barrel = AimSpring.Step(AimPoint - Sight, DeltaSeconds, S->AimConvergeOmega);
+		FVector Sight2 = Sight, Up2 = Up;
+		{
+			// The gun's weight: it trails the view when turning and drifts with the stride (see FLFAimLag). It turns
+			// about the forearms, so in sight view the front sight swings out of the rear notch and settles back.
+			const FVector V = GetVelocity();
+			const float Pace = V.Size2D() / FMath::Max(S->WalkSpeed, 1.f);
+			const float StrideCm = 120.f + 30.f * FMath::Min(Pace, 3.f);
+			StridePhase = FMath::Fmod(StridePhase + UE_TWO_PI * V.Size2D() / StrideCm * DeltaSeconds, UE_TWO_PI);
+			const float Amp = S->MoveSwayScale * FMath::Min(FMath::Pow(FMath::Min(Pace, 4.f), 1.3f), 3.5f);
+			const FVector Right = FRotationMatrix(Aim).GetUnitAxis(EAxis::Y);
+			const float Strafe = FMath::Clamp(-1.5f * FVector::DotProduct(V, Right) / FMath::Max(S->WalkSpeed, 1.f), -3.f, 3.f);
+			const FVector2D Target = FLFAimLag::Sway(StridePhase, 1.f * Amp, 0.7f * Amp) + FVector2D(Strafe * S->MoveSwayScale, 0.f);
+			const FVector2D L = AimLag.Step(FVector2D(Aim.Yaw, AimPitch), Target, DeltaSeconds, S->AimLagFreqHz, S->AimLagDamping, S->AimLagMaxDeg);
+			const FQuat AimQ = FRotator(AimPitch, Aim.Yaw, 0.f).Quaternion();
+			const FQuat LagQ = AimQ * FRotator(L.Y, L.X, 0.f).Quaternion() * AimQ.Inverse();
+			const FVector Pivot = Sight - Look * (0.4f * SightDistance);
+			Sight2 = Pivot + LagQ.RotateVector(Sight - Pivot);
+			Barrel = LagQ.RotateVector(Barrel);
+			Up2 = LagQ.RotateVector(Up);
+		}
+		const FQuat GunW = FRotationMatrix::MakeFromYZ(Barrel, Up2).ToQuat();
+		const FVector GripW = Sight2 - GunW.RotateVector(S->PistolSightFromGrip);
 		Aimed = FPose{ BodyFrame.InverseTransformPosition(GripW), BodyQ.Inverse() * GunW };
 	}
 	const FPose Ready = Blend(Blend(Low, Comp, FMath::SmoothStep(0.f, 1.f, CompressedRaw)), Aimed, AimAlpha);
@@ -1362,7 +1428,8 @@ bool ALFBodycamCharacter::GetHandgunIK(FTransform& OutGrip, FVector& OutSupportH
 	{
 		return false;
 	}
-	OutGrip = HandgunGrip;
+	// HandgunGrip is where the gun goes; the hand socket sits PistolInHandOffsetCm away from it (in the gun's frame).
+	OutGrip = FTransform(FQuat::Identity, -GetBodycamSettings()->PistolInHandOffsetCm) * HandgunGrip;
 	OutSupportHand = SupportHandTarget;
 	OutSupportOnGun = SupportOnGun;
 	return true;

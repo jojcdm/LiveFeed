@@ -233,8 +233,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="3"))
 	float ChromaticAberration = 0.5f;
 
+	/** Corner darkening: corners at 1 - 0.85 x this of the centre. 0.24 puts them at ~0.8, as measured on real Axon clips. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="1.5"))
-	float Vignette = 0.4f;
+	float Vignette = 0.24f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="1"))
 	float EdgeSoftness = 0.12f;
@@ -282,17 +283,21 @@ public:
 	float MaxEV100 = 8.5f;
 
 	// ---------- Sensor ----------
+	/** Old lens-pass noise. 0: section 14 Footage Look now does the measured sensor noise. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="2"))
-	float SensorNoise = 0.3f;
+	float SensorNoise = 0.f;
 
+	/** Camera sharpening: 0.12 gives a 1 px halo of ~12% (real native 720p Axon footage: 6-9%, target 10-15%). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="2"))
-	float Sharpen = 0.3f;
+	float Sharpen = 0.12f;
 
+	/** Old lens-pass block smear. 0: section 14 Footage Look now does the compression. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="1"))
-	float Compression = 0.08f;
+	float Compression = 0.f;
 
+	/** Lens-pass highlight push to white; kept low, as the footage pass compresses highlights (~0.2% clip). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="1"))
-	float HighlightClip = 0.6f;
+	float HighlightClip = 0.25f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="2"))
 	float Saturation = 0.88f;
@@ -476,7 +481,7 @@ public:
 
 	/** Aim (hold right mouse / left trigger): the sights sit this far in front of the eyes, at eye level. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="30", ClampMax="80"))
-	float AimSightDistanceCm = 60.f;
+	float AimSightDistanceCm = 47.f;
 
 	/** Rear sight relative to the grip, cm, in the gun's frame (Y = barrel, Z = up), at PistolMeshScale. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
@@ -491,9 +496,10 @@ public:
 	float AimShoulderProtractionCm = 10.f;
 
 	/** Upper arm and forearm length vs the mannequin. Mannequin 27.8 + 27.3 cm; ANSUR II male means are 33.6 + 26.9 cm
-	 *  (acromion-elbow, elbow-wrist), so a duty officer's arms are ~10% longer. Stretches along the bone only. */
+	 *  (acromion-elbow, elbow-wrist). 1.2 matches the upper arm; the forearm runs a little long, which lets the elbows
+	 *  bend out wide at a close hold. Stretches along the bone only. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0.9", ClampMax="1.25"))
-	float ArmLengthScale = 1.10f;
+	float ArmLengthScale = 1.20f;
 
 	/** Aimed elbows: how far each elbow sits below (and a little outside) the shoulder-to-hand line, in cm. Low, relaxed
 	 *  elbows bring the forearms up from the bottom of the chest-camera frame, as in real chest-cam footage. The arms'
@@ -504,23 +510,25 @@ public:
 	/** The aimed gun sits this far below the true eye line (a chin-height hold, as many officers shoot). The barrel
 	 *  still converges on the aim point. In the chest camera the gun then sits just above the target, not over it. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="20"))
-	float AimGunDropCm = 12.f;
+	float AimGunDropCm = 14.f;
 
 	/** How far the aimed arms extend when AimElbowDrop is 0: 1 = locked straight. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0.85", ClampMax="1"))
 	float AimArmExtension = 0.93f;
 
-	/** Elbow pole: below and outside the shoulder-hand line (cm), as in an isosceles hold. */
+	/** Elbow pole: below and outside the shoulder-hand line (cm), as in an isosceles hold. The chest camera sits
+	 *  ~18 cm below the shoulders, so elbows swung wide keep the forearms coming in from the sides of the frame
+	 *  rather than down over the lens (26% arm coverage at sights 47 cm, vs 39% with elbows tucked at 14). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
 	float ElbowPoleDownCm = 30.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
-	float ElbowPoleOutCm = 14.f;
+	float ElbowPoleOutCm = 40.f;
 
-	/** The support (left) elbow's outward pull, cm. More than ElbowPoleOutCm swings the support forearm wider, so it
-	 *  covers less of the chest-camera frame (24% arm coverage at 30, vs 32% at 14). */
+	/** The support (left) elbow's outward pull, cm. Wider than the gun elbow, so the support forearm comes in low
+	 *  from the left edge of the chest-camera frame. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
-	float SupportElbowPoleOutCm = 30.f;
+	float SupportElbowPoleOutCm = 45.f;
 
 	/** Share of the hand's roll about the forearm that the forearm twist bones take (stops candy-wrapper wrists). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="1"))
@@ -689,4 +697,110 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="10 Assets")
 	TSoftObjectPtr<UTexture2D> BloomKernel;
+
+	// ---------- Footage look: a cheap sensor recorded at a low H.264 bitrate. Measured on 8 frames of real Axon clips
+	// (720p at ~2.8 Mb/s): little static grain, shadow noise crawling frame to frame, compression smear and mild 8x8
+	// blocking in dark flat areas and in fast motion, lifted blacks, muted colour. Applies in both camera modes. ----------
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look")
+	bool bFootageLook = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look")
+	TSoftObjectPtr<UMaterialInterface> FootageMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/LiveFeed/Bodycam/M_FootageLook.M_FootageLook")));
+
+	/** Luma noise std in the shadows (luma under ~30/255), in 8-bit code values, re-randomised every frame. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="0", ClampMax="10"))
+	float NoiseShadowCodes = 2.5f;
+
+	/** Luma noise std in the mid-tones, code values. Highlights get none. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="0", ClampMax="10"))
+	float NoiseMidCodes = 1.f;
+
+	/** Chroma noise vs luma noise; it is blotchy (3 px cells). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="0", ClampMax="2"))
+	float ChromaNoise = 0.5f;
+
+	/** How much the noise grows with the auto-exposure gain (darker scene = more gain = more noise). 0 = fixed. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="0", ClampMax="2"))
+	float NoiseGainScale = 1.f;
+
+	/** Encoder smear: fine detail low-passed in 8x8 blocks, most in dark and flat areas. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="0", ClampMax="1"))
+	float CompressionSmear = 0.55f;
+
+	/** Pull toward the 8x8 block average in dark gradients: block edges at ~1.04-1.18x the interior contrast. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="0", ClampMax="1"))
+	float Blocking = 0.3f;
+
+	/** Fast camera motion starves the encoder: extra smear and blocking at full motion. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="0", ClampMax="2"))
+	float MotionStarve = 1.f;
+
+	/** Camera turn rate that counts as full motion, degrees per second. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="10", ClampMax="720"))
+	float MotionFullDegPerSec = 150.f;
+
+	/** Colour at half resolution (4:2:0): colour edges bleed slightly. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look")
+	bool bChroma420 = true;
+
+	/** Black floor, code values out of 255 (the darkest 0.5% of real pixels sit at 5-17). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="0", ClampMax="40"))
+	float BlackFloorCodes = 10.f;
+
+	/** Highlights roll off above this luma, so only ~0.2% of pixels clip. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="0.5", ClampMax="1"))
+	float HighlightKnee = 0.8f;
+
+	/** Colour removed on top of the grade (real chroma is muted: mean 5-21 on a +/-128 scale). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="0", ClampMax="1"))
+	float Desaturate = 0.3f;
+
+	/** Green-cyan cast in the shadows of dark scenes (street-light night footage). Grows with exposure gain. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="0", ClampMax="1"))
+	float NightShadowTint = 0.5f;
+
+	/** Slight softness above 720p, like a 720p/1080p low-bitrate recording. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look")
+	bool bSoft720 = true;
+
+	// ---------- Sight view (B toggles; remembered between sessions). While aiming, the view goes to the dominant eye
+	// and looks straight down the pistol's sights. Low ready and walking stay on the chest camera. ----------
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="15 Sight View", meta=(ClampMin="40", ClampMax="110"))
+	float SightViewFOV = 78.f;
+
+	/** Eye-to-chest blend time when raising or lowering the gun in sight view. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="15 Sight View", meta=(ClampMin="0.05", ClampMax="1"))
+	float SightViewSeconds = 0.25f;
+
+	/** Rear sight distance from the eye in sight view (arms nearly straight). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="15 Sight View", meta=(ClampMin="35", ClampMax="80"))
+	float SightViewSightCm = 58.f;
+
+	/** The eye's offset from EyeOffsetFromHead, cm (X forward, Y right, Z up): right eye, dominant. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="15 Sight View")
+	FVector SightViewEyeTrim = FVector(0.f, 3.2f, 0.f);
+
+	// ---------- Aim lag: the gun's weight against the view while aiming, in both aim modes. Turning, it trails behind
+	// and catches up with a slight overshoot; walking makes the sights drift in a figure-eight; strafing pushes the gun
+	// against the movement. Shots go where the barrel points, so a lagging gun puts them behind the turn. ----------
+	/** The arms' spring on the gun (natural frequency). Higher = stiffer, less lag. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="16 Aim Lag", meta=(ClampMin="1", ClampMax="20"))
+	float AimLagFreqHz = 7.f;
+
+	/** Damping ratio: 1 = no overshoot when a turn stops, lower = more swing-back. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="16 Aim Lag", meta=(ClampMin="0.2", ClampMax="1.5"))
+	float AimLagDamping = 0.65f;
+
+	/** The furthest the gun trails the view, degrees. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="16 Aim Lag", meta=(ClampMin="0", ClampMax="15"))
+	float AimLagMaxDeg = 6.f;
+
+	/** Movement sway and strafe lag (1 = about 0.7 deg bob and 1 deg side drift per stride at walking pace). 0 = off. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="16 Aim Lag", meta=(ClampMin="0", ClampMax="3"))
+	float MoveSwayScale = 1.f;
+
+	/** Where the gun sits in the gun hand, cm, in the gun's frame (X across, Y along the barrel, Z up): negative Z
+	 *  lowers the gun so the web of the hand is high under the beavertail and the fingers wrap the grip. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	FVector PistolInHandOffsetCm = FVector(0.f, -0.5f, -2.5f);
 };

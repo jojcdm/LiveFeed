@@ -1,4 +1,4 @@
-# LIVE FEED - creates the bodycam lens material and the DA_Bodycam tuning asset. Safe to re-run.
+# LIVE FEED - creates the bodycam lens material, the footage-look material and the DA_Bodycam tuning asset. Safe to re-run.
 import unreal
 
 FOLDER = "/Game/LiveFeed/Bodycam"
@@ -67,6 +67,143 @@ PARAMS = {
     "Noise": 0.3, "Sharpen": 0.3, "Compression": 0.08, "HighlightClip": 0.6,
     "FlashBand": 0.0, "FlashTop": 0.0, "FlashBottom": 1.0,
 }
+
+FOOTAGE_NAME = "M_FootageLook"
+
+# Real bodycam footage is a cheap sensor recorded at a low H.264 bitrate (720p at ~2.8 Mb/s). Measured on real Axon
+# clips: little static grain; shadow noise that crawls frame to frame; fine detail smeared to mush in dark, flat areas
+# and in fast motion, with mild 8x8 blocking; colour at half resolution; lifted blacks; muted colour.
+# Runs after tonemapping, after the lens pass, so the values are display code values (x255).
+FOOTAGE_HLSL = r"""
+float2 vs = View.ViewSizeAndInvSize.xy;
+float2 inv = View.ViewSizeAndInvSize.zw;
+const float3 L = float3(0.299, 0.587, 0.114);
+float sc = max(vs.y / 720.0, 1.0);
+float2 o = inv * sc;
+float3 c = SceneTextureLookup(ViewportUVToBufferUV(UV), 14, false).rgb;
+float3 bD = 0.25 * (SceneTextureLookup(ViewportUVToBufferUV(UV + float2( o.x,  o.y)), 14, false).rgb
+                  + SceneTextureLookup(ViewportUVToBufferUV(UV + float2(-o.x,  o.y)), 14, false).rgb
+                  + SceneTextureLookup(ViewportUVToBufferUV(UV + float2( o.x, -o.y)), 14, false).rgb
+                  + SceneTextureLookup(ViewportUVToBufferUV(UV + float2(-o.x, -o.y)), 14, false).rgb);
+// A 720p recording shown on a bigger screen is a little soft.
+c = lerp(c, lerp(c, bD, 0.35), Soft720 * saturate(sc - 1.0));
+float Y = dot(c, L);
+float Yb = dot(bD, L);
+float detail = Y - Yb;
+// 8x8 macroblocks at the recording's 720p.
+float bs = 8.0 * sc;
+float2 bc = (floor(UV * vs / bs) * bs + bs * 0.5) * inv;
+float2 q = inv * bs * 0.25;
+float3 bm = 0.25 * (SceneTextureLookup(ViewportUVToBufferUV(bc + float2( q.x,  q.y)), 14, false).rgb
+                  + SceneTextureLookup(ViewportUVToBufferUV(bc + float2(-q.x,  q.y)), 14, false).rgb
+                  + SceneTextureLookup(ViewportUVToBufferUV(bc + float2( q.x, -q.y)), 14, false).rgb
+                  + SceneTextureLookup(ViewportUVToBufferUV(bc + float2(-q.x, -q.y)), 14, false).rgb);
+float Ybk = dot(bm, L);
+float dark = 1.0 - smoothstep(0.08, 0.45, Yb);
+float flatness = 1.0 - saturate(abs(detail) * 20.0);
+float mot = saturate(Motion) * MotionStarve;
+// Encoder smear: the fine detail goes first where it is dark and flat, and everywhere in fast motion.
+float starve = saturate(Smear * (0.3 + 0.7 * dark) * (0.4 + 0.6 * flatness) + mot * 0.6);
+float Yq = Yb + detail * (1.0 - starve);
+// Blocking: a pull toward the block's average leaves faint 8x8 steps in dark gradients.
+float blk = saturate(Blocking * dark * flatness + mot * 0.3);
+Yq = lerp(Yq, Ybk, blk * 0.5);
+// Colour at half resolution (4:2:0), smeared with the blocks too.
+float2 cq = (floor(UV * vs / (2.0 * sc)) * (2.0 * sc) + sc) * inv;
+float3 cc = lerp(c, SceneTextureLookup(ViewportUVToBufferUV(cq), 14, false).rgb, Chroma420);
+cc = lerp(cc, bm, blk * 0.5);
+float Ycc = dot(cc, L);
+float Cb = (cc.b - Ycc) * 0.564 * (1.0 - Desaturate);
+float Cr = (cc.r - Ycc) * 0.713 * (1.0 - Desaturate);
+// Exposure gain: ~0 in the lit range (EV ~7), 1 in the dark (EV ~0). Noise and the night cast grow with it.
+float gain = saturate((log2(max(EA, 1e-6)) + 7.0) / 7.0);
+float nMul = max(0.5, 1.0 + NoiseGainScale * (2.0 * gain - 0.4));
+float2 pix = floor(UV * vs / sc);
+float t = frac(FrameTime * 0.37) * 1000.0;
+float h1 = frac(sin(dot(pix + t, float2(12.9898, 78.233))) * 43758.5453);
+float h2 = frac(sin(dot(pix + t * 1.31, float2(63.7264, 10.873))) * 24634.6345);
+float n = (h1 + h2 - 1.0) * 2.449;    // roughly unit std
+float sigma = lerp(NoiseShadow, NoiseMid, smoothstep(0.06, 0.3, Yq)) * (1.0 - smoothstep(0.55, 0.9, Yq)) / 255.0 * nMul;
+Yq += n * sigma;
+float2 cell = floor(pix / 3.0);
+float c1 = frac(sin(dot(cell + t * 0.7, float2(39.3468, 11.135))) * 24634.6345) - 0.5;
+float c2 = frac(sin(dot(cell + t * 1.9, float2(73.156, 52.235))) * 43758.5453) - 0.5;
+Cb += c1 * 3.46 * sigma * ChromaNoise;
+Cr += c2 * 3.46 * sigma * ChromaNoise;
+// Night: a faint green-cyan cast in the shadows.
+float tint = NightTint * gain * (1.0 - smoothstep(0.0, 0.35, Yq));
+Cb += 0.004 * tint;
+Cr -= 0.02 * tint;
+// Highlights roll off so few pixels clip (saturated light sources still do).
+float k = Knee;
+float ht = saturate((Yq - k) / max(0.995 - k, 0.01));
+float sh = k + (0.975 - k) * (1.0 - exp(-0.8 * ht)) / (1.0 - exp(-0.8));
+Yq = (Yq > k && Yq < 0.995) ? sh : Yq;
+// Lifted black floor.
+float fl = BlackFloor / 255.0;
+Yq = fl + max(Yq, 0.0) * (1.0 - fl);
+float3 o3;
+o3.r = Yq + Cr / 0.713;
+o3.b = Yq + Cb / 0.564;
+o3.g = (Yq - 0.299 * o3.r - 0.114 * o3.b) / 0.587;
+return saturate(o3);
+"""
+
+FOOTAGE_PARAMS = {
+    "Soft720": 1.0, "Smear": 0.55, "Blocking": 0.3, "Motion": 0.0, "MotionStarve": 1.0, "Chroma420": 1.0,
+    "NoiseShadow": 2.5, "NoiseMid": 1.0, "ChromaNoise": 0.5, "NoiseGainScale": 1.0,
+    "BlackFloor": 10.0, "Knee": 0.8, "Desaturate": 0.3, "NightTint": 0.5,
+}
+
+
+def build_footage_material():
+    path = f"{FOLDER}/{FOOTAGE_NAME}"
+    if EAL.does_asset_exist(path):
+        mat = EAL.load_asset(path)
+        MEL.delete_all_material_expressions(mat)
+    else:
+        mat = tools.create_asset(FOOTAGE_NAME, FOLDER, unreal.Material, unreal.MaterialFactoryNew())
+    mat.set_editor_property("material_domain", unreal.MaterialDomain.MD_POST_PROCESS)
+    mat.set_editor_property("blendable_location", unreal.BlendableLocation.BL_SCENE_COLOR_AFTER_TONEMAPPING)
+    mat.set_editor_property("blendable_priority", 10)   # after the lens pass (priority 0)
+
+    custom = MEL.create_material_expression(mat, unreal.MaterialExpressionCustom, -300, 0)
+    custom.set_editor_property("code", FOOTAGE_HLSL)
+    custom.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+    custom.set_editor_property("description", "FootageLook")
+    names = ["UV", "FrameTime", "SceneDummy", "EA"] + list(FOOTAGE_PARAMS.keys())
+    inputs = []
+    for n in names:
+        ci = unreal.CustomInput()
+        ci.set_editor_property("input_name", n)
+        inputs.append(ci)
+    custom.set_editor_property("inputs", inputs)
+    screen = MEL.create_material_expression(mat, unreal.MaterialExpressionScreenPosition, -700, -300)
+    MEL.connect_material_expressions(screen, "ViewportUV", custom, "UV")
+    time = MEL.create_material_expression(mat, unreal.MaterialExpressionTime, -700, -200)
+    MEL.connect_material_expressions(time, "", custom, "FrameTime")
+    scene = MEL.create_material_expression(mat, unreal.MaterialExpressionSceneTexture, -700, -100)
+    scene.set_editor_property("scene_texture_id", unreal.SceneTextureId.PPI_POST_PROCESS_INPUT0)
+    mask = MEL.create_material_expression(mat, unreal.MaterialExpressionComponentMask, -550, -100)
+    mask.set_editor_property("r", True)
+    MEL.connect_material_expressions(scene, "Color", mask, "")
+    MEL.connect_material_expressions(mask, "", custom, "SceneDummy")
+    ea = MEL.create_material_expression(mat, unreal.MaterialExpressionEyeAdaptation, -700, 0)
+    MEL.connect_material_expressions(ea, "", custom, "EA")
+    y = 100
+    for name, default in FOOTAGE_PARAMS.items():
+        p = MEL.create_material_expression(mat, unreal.MaterialExpressionScalarParameter, -700, y)
+        p.set_editor_property("parameter_name", name)
+        p.set_editor_property("default_value", default)
+        p.set_editor_property("group", "Footage")
+        MEL.connect_material_expressions(p, "", custom, name)
+        y += 80
+    MEL.connect_material_property(custom, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    MEL.recompile_material(mat)
+    EAL.save_loaded_asset(mat)
+    unreal.log(f"LIVE FEED: built {path}")
+    return mat
+
 
 WEAPON_FOLDER = "/Game/LiveFeed/Weapon"
 FLAME_NAME = "M_MuzzleFlame"
@@ -315,4 +452,5 @@ def build_streak_kernel():
 
 ensure_folder()
 build_flame_material()
+build_footage_material()
 build_settings(build_material())

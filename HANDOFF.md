@@ -36,6 +36,8 @@ The first location is the **Bluebird Motor Inn**, a rainy, run-down motel at nig
 | R | Reload (tactical if rounds are left, slide-lock reload if empty) |
 | H | Holster / draw the handgun |
 | V | Compressed ready (gun tucked to the chest) on/off |
+| B | Sight view on/off (remembered between sessions): while aiming, the view goes to the right eye and looks straight down the sights |
+| K | Laser on/off |
 | F | Weapon light on/off |
 | L | Range only: range lights on/off (night mode) |
 | T | Range only: reset the targets (clears holes and the shot counter) |
@@ -81,6 +83,19 @@ Motion layers, all summed per frame:
   - FFT "dirty lens" streak bloom (`T_BodycamStreakKernel`)
   - motion blur, film toe, white balance
   - the lens material `M_BodycamLens`: barrel distortion, chromatic fringe, vignette, sensor noise, sharpening, compression blocks, highlight clipping
+  - the footage material `M_FootageLook` (after the lens, before the overlay, which stays crisp): DA_Bodycam section **14 Footage Look**. See *Footage look* below.
+- **Sight view** (B): while aiming, the camera blends in 0.25 s from the chest to the right eye (head bone + `EyeOffsetFromHead` + `SightViewEyeTrim`) and looks along the aim; FOV 124 → 78°. Low ready, walking and reloads stay on the chest camera. Recoil, flip, flinch and the footage look all still apply. The sights go out to 58 cm (`SightViewSightCm`). Section **15 Sight View**. Saved in `GameUserSettings.ini` ([LiveFeed] bSightView). Not replicated: other players see the same arms either way.
+
+### Footage look (2026-12-08): `M_FootageLook`, built by `Scripts/create_bodycam_assets.py`
+
+Matched to measurements of real 720p H.264 chest-cam clips (about 2.8 Mb/s): low static grain, shadow noise that changes every frame, compression smear, faint 8×8 blocks, lifted blacks, muted colour.
+- Sensor noise: luma σ 2.5 code values in the shadows (`NoiseShadowCodes`), 1 in the mids (`NoiseMidCodes`), 0 in the highlights; new every frame. Chroma noise at half (`ChromaNoise` 0.5) in 3 px blotches. All of it grows with the auto-exposure gain (`NoiseGainScale`), so dark scenes get noisier.
+- Compression: fine detail is smeared (`CompressionSmear` 0.55), more in dark and flat areas; a pull toward the 8×8 block average (`Blocking` 0.3) leaves faint block edges; fast camera turns starve the detail further (`MotionStarve`, full at `MotionFullDegPerSec` 150°/s). 4:2:0 chroma (`bChroma420`).
+- Tone: black floor 10/255 (`BlackFloorCodes`), soft highlight shoulder above 0.8 (`HighlightKnee`) so only about 0.2% of pixels clip, 30% desaturation (`Desaturate`), a green-cyan night cast in the shadows that grows with exposure gain (`NightShadowTint` 0.5).
+- 720p softness above 720p (`bSoft720`, on).
+- Lens material retuned so the two don't double up: `Vignette` 0.4 → 0.24 (corners about 0.8), `SensorNoise` 0.3 → 0 (the footage material's noise replaces it), `Sharpen` 0.3 → 0.12 (10–15% halo), `Compression` 0.08 → 0, `HighlightClip` 0.6 → 0.25.
+- Untick `bFootageLook` to compare. Before/after shots: `Saved/FootageLook/` (lit range, night with the weapon light, fast turn, and one 1280×720 frame for statistics).
+- Not done: ghost trails behind moving objects (needs the previous frame).
 
 ### Character: `LFBodycamCharacter.*`
 
@@ -136,8 +151,14 @@ Motion layers, all summed per frame:
   - Impacts: a miss kicks up a dust puff (10 puffs, 20–40 cm across within 0.25 s, settling). Steel gives a short orange spark flash, rubber and wood a smaller puff, paper almost none.
   - Laser module (optional, off by default): **K** toggles a green dot where the beam lands. It is zeroed to cross the bore at 10 m, sits 4 cm below and 3 cm ahead of the muzzle, and the dot is drawn at least 10 mrad wide (`LaserBloomMrad`), as a small camera sensor blooms it to a few pixels. There is no visible beam (a real one only shows in smoke). Section **13 Laser** in DA_Bodycam. Only the shooter sees it for now (not replicated).
   - The weapon-light hotspot is unchanged.
+- **Grip, arms, sight view, aim lag (2026-12-08, shots in `Saved/Grip/`):** Jack: "fix the hands on the gun", "a mode that is just like first person that i can look straight down the sights", "arms should be pulled in a bit", and "the sights should lag behind".
+  - Hands on the gun: the gun sat high in the hand (web about 1.5 cm below the beavertail, fingers under the trigger guard). The gun now sits `PistolInHandOffsetCm` (0, −0.5, −2.5) lower and back in the gun hand (the weapon mount moves; the IK moves the hand to match), so the web is high under the beavertail and the fingers wrap the grip. The support hand keeps its pistol-anim grip over the gun-hand fingers.
+  - Thumbs: the cuff mask cut across the thumbs (navy thumbs). It is now a plane across the forearm 0.8 cm above the wrist bone (`CuffX`, M_Uniform), so the whole hand is skin.
+  - Arms pulled in: sights 52 → 47 cm from the eye, muzzle 73 → 69 cm. Tucking the elbows at that distance pushed arm coverage to 39–44%, so the elbows now swing wide (`ElbowPoleOutCm` 14 → 40, `SupportElbowPoleOutCm` 30 → 45), with `ArmLengthScale` 1.1 → 1.2 (matches the ANSUR upper arm) for a real elbow bend and `AimGunDropCm` 12 → 14. Coverage 26% (was 23% at 52 cm). The forearms come in from the sides; the gun-arm elbow is still about 5 cm above the lens, because the lens is 18 cm below the shoulders.
+  - Sight view: see the camera rig section above (key B).
+  - Aim lag (`Weapon/LFAimLag.h`, section **16 Aim Lag**): a spring-damper on the gun's yaw and pitch against the view, damped on the gun's own speed, so it trails a turn by 2 × damping × rate / ω and swings back with a slight overshoot. `AimLagFreqHz` 7, `AimLagDamping` 0.65, `AimLagMaxDeg` 6: 2.7° behind at 90°/s, 0.27° overshoot, settled in 0.1 s; clamped at 6°. The gun turns about the forearms, so in sight view the front sight swings out of the notch and settles. Walking adds a figure-eight on the stride (1° side, 0.7° bob per stride at walking pace, up to 3.5× at a run) and strafing pushes the gun 1.5° against the movement (`MoveSwayScale`). Shots go where the barrel points, so a lagging gun puts them behind the turn. Test `LiveFeed.Weapon.Pistol.AimLag`.
 - **Limits:** the chest lens is 27 cm below the eyes and 13 cm below the shoulders, so the arms still fill the lower sides of the frame; they enter from the lower corners and side edges rather than straight up from the bottom centre. One-handed mode has no key yet (`SetOneHanded`). No magazine mesh in the hand during reload. Other players don't see the slide lock. Sound is a placeholder.
-- **Files of the hands agent touched:** `LFBodyMeshComponent.*` (arm IK), `LFBodycamSettings.*` (sections 11 Handgun, 12 Handgun Recoil, 13 Laser), `LFBodycamCharacter.*`, `LFBodycamRigComponent.cpp`.
+- **Files of the hands agent touched:** `LFBodyMeshComponent.*` (arm IK), `LFBodycamSettings.*` (sections 11 Handgun, 12 Handgun Recoil, 13 Laser, 14 Footage Look, 15 Sight View, 16 Aim Lag), `LFBodycamCharacter.*`, `LFBodycamRigComponent.*`, `Weapon/LFAimLag.h`.
 
 ### Shooting range: `Lvl_Range` (the default map since 2026-12-07), `Source/LiveFeed/Range/`
 
@@ -248,7 +269,8 @@ The burned-in overlay:
 | `e0c8e5f` | Handgun states, arm IK, chest-cam aiming, reload, holster, brass |
 | `8c2710c` | Shooting range map, bullet holes, range keys and readout, aimed-arm fix, gun smoke |
 | `2f6b0bd` | Aimed arms: lower elbows (`AimElbowDrop`, `AimGunDropCm`) |
-| (this commit) | Visibility: arm hold and uniform, faster underdamped recoil with camera flinch, impact dust, hole rings, laser module |
+| `32cfdaa` | Visibility: arm hold and uniform, faster underdamped recoil with camera flinch, impact dust, hole rings, laser module |
+| (this commit) | Gun sits in the hand, sight view (B), arms pulled in, footage look, aim lag and movement sway |
 
 ## In progress / next
 

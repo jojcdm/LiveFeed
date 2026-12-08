@@ -69,6 +69,15 @@ protected:
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> LensMID;
 
+	/** Footage look (sensor noise and low-bitrate compression), after the lens pass. */
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> FootageMID;
+
+	/** Camera turn rate (deg/s, smoothed): fast motion starves the simulated encoder. */
+	float CamTurnRate = 0.f;
+	FQuat LastCamQuat = FQuat::Identity;
+	bool bHaveCamQuat = false;
+
 private:
 	bool GetChestMount(const ALFBodycamCharacter& Character, FVector& Location, FRotator& Rotation);
 	TWeakObjectPtr<USkeletalMesh> CachedMesh;

@@ -316,9 +316,13 @@ def build_smoke():
 
 
 UNIFORM_HLSL = r"""
-// Bare hands below the cuffs. Reference pose of the mannequin: the wrists sit at |X| ~ 47.8 cm (X = across the body).
-float skin = smoothstep(CuffX - 0.6, CuffX + 0.6, abs(P.x));
-return skin;
+// Bare hands below the cuffs. The cuff is a plane across the forearm (reference pose of the mannequin, both arms
+// mirrored onto the right one): CuffX is the cuff's distance along the forearm from the wrist bone, in cm
+// (negative = towards the elbow). The thumb root sits ~2 cm past the wrist, so it is always skin.
+float3 Pm = float3(-abs(P.x), P.y, P.z);
+float3 Dir = normalize(float3(-12.76, 17.61, -16.42));   // lowerarm_r -> hand_r
+float s = dot(Pm - float3(-47.77, 15.70, 104.47), Dir);  // hand_r
+return smoothstep(CuffX - 0.4, CuffX + 0.4, s);
 """
 
 
@@ -332,7 +336,7 @@ def build_uniform():
     mask = custom(mat, UNIFORM_HLSL, ["P", "CuffX"], unreal.CustomMaterialOutputType.CMOT_FLOAT1, -500, 300, "HandMask")
     pre = MEL.create_material_expression(mat, unreal.MaterialExpressionPreSkinnedPosition, -800, 300)
     MEL.connect_material_expressions(pre, "", mask, "P")
-    MEL.connect_material_expressions(scalar(mat, "CuffX", 46.5, -800, 400, "Uniform"), "", mask, "CuffX")
+    MEL.connect_material_expressions(scalar(mat, "CuffX", -0.8, -800, 400, "Uniform"), "", mask, "CuffX")
     # Pre-skinned position exists only in the vertex shader: compute the mask there and interpolate it.
     vi = MEL.create_material_expression(mat, unreal.MaterialExpressionVertexInterpolator, -350, 300)
     MEL.connect_material_expressions(mask, "", vi, "")

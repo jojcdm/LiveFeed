@@ -144,6 +144,7 @@ void ULFBodycamRigComponent::SetSettings(ULFBodycamSettings* InSettings)
 {
 	Settings = InSettings;
 	LensMID = nullptr;
+	FootageMID = nullptr;
 	if (HasBegunPlay())
 	{
 		ApplyPostProcess();
@@ -536,11 +537,37 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 	}
 	// Recoil shoves the chest (and the camera on it) back a little.
 	Loc.X -= WeaponCameraBackCm;
+
+	// Sight view: while aiming, the view moves to the dominant eye and looks along the aim, down the pistol's sights.
+	// The head doesn't ride the gun: the sights move in the view (sway, flip) and the eye stays on the target.
+	const float SightA = Char ? Char->GetSightAlpha() : 0.f;
+	if (SightA > 0.f && GetAttachParent())
+	{
+		const FTransform ParentW = GetAttachParent()->GetComponentTransform();
+		const FVector EyeRel = ParentW.InverseTransformPosition(Char->GetSightEye());
+		const FRotator HeadW(Aim.Pitch + WeaponCameraKick.Pitch + IdleSway.X * 0.3f, Aim.Yaw + WeaponCameraKick.Yaw, WeaponCameraKick.Roll);
+		const FQuat EyeRot = ParentW.GetRotation().Inverse() * HeadW.Quaternion();
+		Loc = FMath::Lerp(Loc, EyeRel, SightA);
+		Rot = FQuat::Slerp(Rot.Quaternion(), EyeRot, SightA).Rotator();
+	}
 	SetRelativeLocationAndRotation(Loc, Rot);
 
 	if (Camera)
 	{
-		Camera->SetFieldOfView(S->FieldOfView);
+		Camera->SetFieldOfView(FMath::Lerp(S->FieldOfView, S->SightViewFOV, SightA));
+		// Turn rate for the encoder-starve effect.
+		const FQuat CamQ = Camera->GetComponentQuat();
+		if (bHaveCamQuat)
+		{
+			const float Rate = FMath::RadiansToDegrees(CamQ.AngularDistance(LastCamQuat)) / DeltaTime;
+			CamTurnRate = FMath::FInterpTo(CamTurnRate, Rate, DeltaTime, 12.f);
+		}
+		LastCamQuat = CamQ;
+		bHaveCamQuat = true;
+		if (FootageMID)
+		{
+			FootageMID->SetScalarParameterValue(TEXT("Motion"), FMath::Clamp(CamTurnRate / FMath::Max(S->MotionFullDegPerSec, 1.f), 0.f, 1.f));
+		}
 		ExposurePump = FMath::FInterpTo(ExposurePump, 0.f, DeltaTime, 10.f);   // ~0.3 s to recover
 		Camera->PostProcessSettings.AutoExposureBias = S->ExposureBias + ExposurePump;
 	}
@@ -741,6 +768,7 @@ void ULFBodycamRigComponent::ApplyPostProcess()
 			LensMID = UMaterialInstanceDynamic::Create(Base, this);
 			PP.WeightedBlendables.Array.Reset();
 			PP.AddBlendable(LensMID, 1.f);
+			FootageMID = nullptr;
 		}
 	}
 	if (LensMID)
@@ -754,5 +782,37 @@ void ULFBodycamRigComponent::ApplyPostProcess()
 		LensMID->SetScalarParameterValue(TEXT("Sharpen"), S->Sharpen);
 		LensMID->SetScalarParameterValue(TEXT("Compression"), S->Compression);
 		LensMID->SetScalarParameterValue(TEXT("HighlightClip"), S->HighlightClip);
+	}
+	if (!FootageMID && S->bFootageLook)
+	{
+		if (UMaterialInterface* Base = S->FootageMaterial.LoadSynchronous())
+		{
+			FootageMID = UMaterialInstanceDynamic::Create(Base, this);
+			PP.AddBlendable(FootageMID, 1.f);
+		}
+	}
+	if (FootageMID)
+	{
+		// Turn the pass off without rebuilding the blendables list.
+		for (FWeightedBlendable& B : PP.WeightedBlendables.Array)
+		{
+			if (B.Object == FootageMID)
+			{
+				B.Weight = S->bFootageLook ? 1.f : 0.f;
+			}
+		}
+		FootageMID->SetScalarParameterValue(TEXT("Soft720"), S->bSoft720 ? 1.f : 0.f);
+		FootageMID->SetScalarParameterValue(TEXT("Smear"), S->CompressionSmear);
+		FootageMID->SetScalarParameterValue(TEXT("Blocking"), S->Blocking);
+		FootageMID->SetScalarParameterValue(TEXT("MotionStarve"), S->MotionStarve);
+		FootageMID->SetScalarParameterValue(TEXT("Chroma420"), S->bChroma420 ? 1.f : 0.f);
+		FootageMID->SetScalarParameterValue(TEXT("NoiseShadow"), S->NoiseShadowCodes);
+		FootageMID->SetScalarParameterValue(TEXT("NoiseMid"), S->NoiseMidCodes);
+		FootageMID->SetScalarParameterValue(TEXT("ChromaNoise"), S->ChromaNoise);
+		FootageMID->SetScalarParameterValue(TEXT("NoiseGainScale"), S->NoiseGainScale);
+		FootageMID->SetScalarParameterValue(TEXT("BlackFloor"), S->BlackFloorCodes);
+		FootageMID->SetScalarParameterValue(TEXT("Knee"), S->HighlightKnee);
+		FootageMID->SetScalarParameterValue(TEXT("Desaturate"), S->Desaturate);
+		FootageMID->SetScalarParameterValue(TEXT("NightTint"), S->NightShadowTint);
 	}
 }

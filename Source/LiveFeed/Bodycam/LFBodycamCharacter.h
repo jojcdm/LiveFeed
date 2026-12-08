@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "Weapon/LFAimSpring.h"
+#include "Weapon/LFAimLag.h"
 #include "LFBodycamCharacter.generated.h"
 
 class ULFBodycamRigComponent;
@@ -68,6 +69,14 @@ public:
 	FRotator GetAimRotation() const;
 	/** 0 = low/compressed ready, 1 = fully raised to aim. */
 	float GetAimAlpha() const { return bHandgun ? AimAlpha : 0.f; }
+	/** Sight view (B): aiming puts the view at the dominant eye, looking down the sights. 0..1 while it blends in. */
+	bool IsSightView() const { return bSightView; }
+	float GetSightAlpha() const { return bHandgun ? SightAlpha : 0.f; }
+	/** The gun's lag behind the view while aiming, deg (X yaw, Y pitch). */
+	FVector2D GetAimLag() const { return AimLag.Lag; }
+	void SetSightView(bool bOn);
+	/** The aiming eye (world), where the sight-view camera sits. */
+	FVector GetSightEye() const;
 	ELFGunState GetGunState() const { return GunState; }
 	/** Handgun IK targets for this frame (world): the HandGrip_R socket transform the gun should be at, the support
 	 *  hand's target when off the gun, and how much the support hand is on the gun (1 = two-handed grip). */
@@ -225,6 +234,7 @@ private:
 	void Input_RangeReset();
 	void Input_RangeReadout();
 	void Input_Laser();
+	void Input_SightView();
 	void UpdateLaser();
 	void SpawnLaserDot();
 	void EmitGunSmoke();
@@ -271,9 +281,13 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UInputAction> RangeResetAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> RangeReadoutAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> LaserAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> SightViewAction;
 
 	// Range readout and gun-smoke wisp bookkeeping (local).
 	bool bRangeReadout = false;
+	bool bSightView = false;   // local, saved in GameUserSettings.ini
+	float SightRaw = 0.f;
+	float SightAlpha = 0.f;
 	bool bLaserOn = false;   // local only: other players don't see this player's laser yet
 	int32 ShotCount = 0;
 	double LastShotTime = -1.0;
@@ -298,6 +312,8 @@ private:
 	float CompressedRaw = 0.f;
 	FLFAimSpring AimSpring;        // barrel onto the point under screen centre
 	bool bAimSpringValid = false;
+	FLFAimLag AimLag;              // the gun trailing the view (inertia), movement sway
+	float StridePhase = 0.f;       // walking figure-eight phase, rad
 	float AimSightUsed = 0.f;      // sights' distance in front of the eyes this frame (arm reach limited)
 
 	// Handgun IK output for the body mesh (world space), and the gun's visibility.

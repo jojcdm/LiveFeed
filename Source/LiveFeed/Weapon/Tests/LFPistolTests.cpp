@@ -4,6 +4,7 @@
 #include "Misc/AutomationTest.h"
 #include "Bodycam/LFBodycamSettings.h"
 #include "Weapon/LFAimSpring.h"
+#include "Weapon/LFAimLag.h"
 #include "Weapon/LFWeaponDynamicsComponent.h"
 #include "Weapon/LFWeaponProfile.h"
 
@@ -274,6 +275,61 @@ bool FLFPistolRecoilKnobsTest::RunTest(const FString&)
 	TestTrue(TEXT("peak time follows FlipPeakMs"), FMath::Abs(F.PeakMs - 45.f) <= 5.f);
 	TestTrue(TEXT("stressed flip follows FlipStressedDeg"), FMath::IsNearlyEqual(P->MuzzleRiseDeg * P->StressedRiseMultiplier, 18.f, 0.01f));
 	TestTrue(TEXT("one-handed flip unchanged"), FMath::IsNearlyEqual(P->MuzzleRiseDeg * P->OneHandedRiseMultiplier, OneHandedBefore, 0.01f));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLFPistolAimLagTest, "LiveFeed.Weapon.Pistol.AimLag",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FLFPistolAimLagTest::RunTest(const FString&)
+{
+	// A 90 deg/s turn for 0.5 s with the default spring: the gun trails, inside the clamp; after the stop it swings
+	// back (slight overshoot) and settles within 0.4 s. Same result at 30 and 144 fps.
+	const ULFBodycamSettings* S = GetDefault<ULFBodycamSettings>();
+	auto Run = [S](float Fps, float& OutMaxLag, float& OutLagAtStop, float& OutOvershoot, float& OutSettle)
+	{
+		FLFAimLag G;
+		G.Reset(FVector2D::ZeroVector);
+		const float Dt = 1.f / Fps;
+		float Yaw = 0.f, T = 0.f;
+		OutMaxLag = OutOvershoot = 0.f;
+		OutSettle = -1.f;
+		for (; T < 0.5f - 1e-4f; T += Dt)
+		{
+			Yaw += 90.f * Dt;
+			const FVector2D L = G.Step(FVector2D(Yaw, 0.f), FVector2D::ZeroVector, Dt, S->AimLagFreqHz, S->AimLagDamping, S->AimLagMaxDeg);
+			OutMaxLag = FMath::Max(OutMaxLag, float(L.Size()));
+		}
+		OutLagAtStop = float(G.Lag.X);
+		float LastOut = 0.f;
+		for (float U = 0.f; U < 1.f; U += Dt)
+		{
+			const FVector2D L = G.Step(FVector2D(Yaw, 0.f), FVector2D::ZeroVector, Dt, S->AimLagFreqHz, S->AimLagDamping, S->AimLagMaxDeg);
+			OutOvershoot = FMath::Max(OutOvershoot, float(L.X));
+			if (L.Size() > 0.1f) { LastOut = U + Dt; }
+		}
+		OutSettle = LastOut;
+	};
+	float Max30, Stop30, Over30, Settle30, Max144, Stop144, Over144, Settle144;
+	Run(30.f, Max30, Stop30, Over30, Settle30);
+	Run(144.f, Max144, Stop144, Over144, Settle144);
+	AddInfo(FString::Printf(TEXT("90 deg/s: max lag %.2f deg, at stop %.2f deg, overshoot %.2f deg, within 0.1 deg after %.3f s (144 fps: %.2f / %.3f s)"),
+		Max30, Stop30, Over30, Settle30, Max144, Settle144));
+	TestTrue(TEXT("trails the turn (gun behind, to the left)"), Stop30 < -1.5f && Stop30 > -4.f);
+	TestTrue(TEXT("inside the clamp"), Max30 <= S->AimLagMaxDeg + 1e-3f && Max144 <= S->AimLagMaxDeg + 1e-3f);
+	TestTrue(TEXT("slight overshoot when the turn stops"), Over30 > 0.02f && Over30 < 1.f);
+	TestTrue(TEXT("settled within 0.4 s of stopping"), Settle30 <= 0.4f && Settle144 <= 0.4f);
+	TestTrue(TEXT("frame-rate independent"), FMath::Abs(Stop30 - Stop144) < 0.15f);
+
+	// A hard 400 deg/s flick hits the clamp and stays there.
+	FLFAimLag G;
+	G.Reset(FVector2D::ZeroVector);
+	float Yaw = 0.f, MaxFlick = 0.f;
+	for (int32 i = 0; i < 30; ++i)
+	{
+		Yaw += 400.f / 60.f;
+		MaxFlick = FMath::Max(MaxFlick, float(G.Step(FVector2D(Yaw, 0.f), FVector2D::ZeroVector, 1.f / 60.f, S->AimLagFreqHz, S->AimLagDamping, S->AimLagMaxDeg).Size()));
+	}
+	TestTrue(TEXT("flick clamped"), MaxFlick <= S->AimLagMaxDeg + 1e-3f && MaxFlick > S->AimLagMaxDeg - 0.5f);
 	return true;
 }
 
