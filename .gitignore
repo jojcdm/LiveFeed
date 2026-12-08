@@ -22,3 +22,12 @@ __pycache__/
 Import/Pistol/build/
 Import/Pistol/*.glb
 Import/Pistol/*.obj
+
+# Game Animation Sample content (gasp branch): Epic sample assets, copied in by Scripts/migrate_gasp.py, never committed
+Content/Characters/UEFN_Mannequin/
+Content/Audio/
+Content/Blueprints/
+Content/Levels/
+Content/Misc/
+Content/Input/IA_*.uasset
+Content/Input/IMC_Sandbox.uasset

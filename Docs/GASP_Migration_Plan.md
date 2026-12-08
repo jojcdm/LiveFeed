@@ -1,4 +1,4 @@
-# Game Animation Sample (GASP) → LiveFeed: migration plan
+﻿# Game Animation Sample (GASP) â†’ LiveFeed: migration plan
 
 Checked 2026-12-08. GASP is at `C:\Dev\GASP` and is built for **UE 5.8**, the same engine version as LiveFeed.
 
@@ -60,7 +60,7 @@ Steps 1 and 2 are mechanical and reversible. Steps 3 to 5 change the player char
 1. **Bring it in on a `gasp` branch.**
    - Enable the plugins.
    - Merge the DDCvars, tags and collision channels.
-   - Copy the 2,030 hard-reference packages from `C:\Dev\GASP\Content` using a script (`Scripts/migrate_gasp.ps1`, still to write).
+   - Copy the 2,030 hard-reference packages from `C:\Dev\GASP\Content` using a script (`python Scripts/migrate_gasp.py in`; `out` stashes it again).
    - Keep the copied content **out of git**, the same way `Content/Fab` and `Content/Megascans` are. It is Epic sample content and 2 GB of LFS, and anyone can re-copy it with the script.
 2. **Verify.**
    - A commandlet loads `SandboxCharacter_CMC` and its anim BP with no missing classes.
