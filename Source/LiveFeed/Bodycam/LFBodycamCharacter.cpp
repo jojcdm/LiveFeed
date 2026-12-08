@@ -334,6 +334,7 @@ void ALFBodycamCharacter::Tick(float DeltaSeconds)
 		WeaponDynamics->GetCameraKick(), WeaponDynamics->GetCameraKickBackCm());
 	TickGunState(DeltaSeconds);
 	TickGunSmokeWisp(DeltaSeconds);
+	TickFlashlightNearField();
 	UpdateLaser();
 	if (bHandgun)
 	{
@@ -454,10 +455,12 @@ void ALFBodycamCharacter::ApplyFlashlightSettings()
 		L->SetSoftSourceRadius(S->FlashlightSoftSourceRadius);
 		L->SetVolumetricScatteringIntensity(S->FlashlightVolumetric);
 	}
-	Flashlight->SetIntensity(MainCd);
+	FlashlightMainCd = MainCd;
+	FlashlightSpillCd = SpillCd;
+	Flashlight->SetIntensity(MainCd * FlashlightNearScale);
 	Flashlight->SetInnerConeAngle(Inner);
 	Flashlight->SetOuterConeAngle(Outer);
-	FlashlightSpill->SetIntensity(SpillCd);
+	FlashlightSpill->SetIntensity(SpillCd * FlashlightNearScale);
 	FlashlightSpill->SetInnerConeAngle(SpillInner);
 	FlashlightSpill->SetOuterConeAngle(Spill);
 	SetFlashlightVisible(bFlashlightOn);
@@ -574,6 +577,37 @@ void ALFBodycamCharacter::EmitGunSmoke()
 		LastSmokeShotTime = Now;
 		WispAccumulator = 0.f;
 		bThreading = false;
+	}
+}
+
+void ALFBodycamCharacter::TickFlashlightNearField()
+{
+	const ULFBodycamSettings* S = GetBodycamSettings();
+	if (!Flashlight || !Flashlight->IsVisible() || FlashlightMainCd <= 0.f)
+	{
+		return;
+	}
+	const float Near = S->FlashlightNearFieldCm;
+	float Scale = 1.f;
+	FlashlightHitCm = 1.0e5f;
+	if (Near > 0.f)
+	{
+		const float MaxCm = Near * 6.f;   // beyond this the limit is under 3%
+		const FVector From = Flashlight->GetComponentLocation();
+		FHitResult Hit;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(LFLightNearField), false, this);
+		if (GetWorld()->LineTraceSingleByChannel(Hit, From, From + Flashlight->GetForwardVector() * MaxCm, ECC_Visibility, Params))
+		{
+			FlashlightHitCm = Hit.Distance;
+			const float D2 = FMath::Square(FMath::Max(Hit.Distance, 1.f));
+			Scale = D2 / (D2 + Near * Near);
+		}
+	}
+	if (!FMath::IsNearlyEqual(Scale, FlashlightNearScale, 0.002f))
+	{
+		FlashlightNearScale = Scale;
+		Flashlight->SetIntensity(FlashlightMainCd * Scale);
+		FlashlightSpill->SetIntensity(FlashlightSpillCd * Scale);
 	}
 }
 

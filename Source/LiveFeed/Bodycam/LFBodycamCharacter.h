@@ -295,6 +295,12 @@ private:
 	void SpawnLaserDot();
 	void EmitGunSmoke();
 	void TickGunSmokeWisp(float DeltaSeconds);
+public:
+	/** Weapon light intensity scale from the near-field limit (1 = far field), and the beam's traced distance. */
+	float GetFlashlightNearScale() const { return FlashlightNearScale; }
+	float GetFlashlightHitDistanceCm() const { return FlashlightHitCm; }
+private:
+	float FlashlightHitCm = 1.0e5f;
 	void BuildInput();
 	void UpdateMovementSpeed();
 	void SetSprinting(bool bNew);
@@ -304,6 +310,11 @@ private:
 	void PlayShotFX(const FLFShotInfo& Shot);
 	void AttachMuzzleFlash();
 	void ApplyFlashlightSettings();
+	/** Near-field limit of the weapon light (FlashlightNearFieldCm): scales both beams by d^2 / (d^2 + Near^2). */
+	void TickFlashlightNearField();
+	float FlashlightMainCd = 0.f;
+	float FlashlightSpillCd = 0.f;
+	float FlashlightNearScale = 1.f;
 	void SetFlashlightVisible(bool bOn);
 
 	void Input_Move(const FInputActionValue& Value);

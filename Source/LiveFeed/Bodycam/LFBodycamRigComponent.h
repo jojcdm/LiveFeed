@@ -89,6 +89,8 @@ protected:
 	TObjectPtr<UTexture2D> MeterMask;
 	FVector2f MeterMaskKey = FVector2f::ZeroVector;
 	float MeterViewDistanceCm = 1.0e5f;
+	float MeterFarBlend = 1.f;   // 0 = near-surface metering, 1 = distant subject
+	void ApplyMeterWindow(FPostProcessSettings& PP) const;
 	/** Picks the mask for the distance the camera looks at (traced each tick). */
 	void UpdateMeterMask();
 	UTexture2D* BuildMeterMask(float Weight) const;

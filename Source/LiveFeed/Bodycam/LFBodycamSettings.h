@@ -1,4 +1,4 @@
-// LIVE FEED - bodycam tuning asset. Every slider for the camera look and feel lives here.
+﻿// LIVE FEED - bodycam tuning asset. Every slider for the camera look and feel lives here.
 // Edit DA_Bodycam in the editor while playing (PIE) and changes apply on the next frame.
 
 #pragma once
@@ -279,6 +279,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="8"))
 	float BloomThreshold = 0.75f;
 
+	/** Brightest value (after exposure) that feeds the dirty-lens bloom. Without a cap a clipped hotspot a few cm from
+	 *  a wall is hundreds of times over white and its glow covers the frame in a solid white blob. 0 = no cap. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Post", meta=(ClampMin="0", ClampMax="100"))
+	float BloomPreFilterMax = 8.f;
+
 	/** Dirty-lens convolution bloom: diagonal oil-smear streaks + milky glare on bright lights. Needs BloomKernel. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens")
 	bool bDirtyLensStreaks = true;
@@ -317,8 +322,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="-6", ClampMax="10"))
 	float MinEV100 = -2.5f;
 
+	/** High enough that AE can stop down for the weapon light on a wall at 0.5 m (it was 11 in DA_Bodycam, which left
+	 *  the near beam a solid white disc). Daylight scenes meter well under this. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="0", ClampMax="20"))
-	float MaxEV100 = 8.5f;
+	float MaxEV100 = 18.f;
 
 	/** Metering window: the auto exposure averages the scene between these brightness percentiles. A small, bright
 	 *  subject (a target in the weapon light) sits in the top percent of the frame, so the top of the window decides
@@ -328,6 +335,14 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="50", ClampMax="100"))
 	float MeterHighPercent = 99.9f;
+
+	/** The metering window when the camera faces a near surface (closer than MeterNearCm, blended out by MeterFarCm):
+	 *  the lit wall fills much of the frame, so the meter averages more of it and the hotspot doesn't run to white. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="50", ClampMax="100"))
+	float MeterNearLowPercent = 90.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="50", ClampMax="100"))
+	float MeterNearHighPercent = 98.f;
 
 	/** Local highlight compression (engine local exposure; 1 = off, 0.8 = the project default). Tried for the
 	 *  weapon-light washout (2026-12-08): 0.5 stopped the hotspot clipping but turned a lit near wall nearly black
@@ -460,6 +475,13 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="20"))
 	float FlashlightSoftSourceRadius = 3.f;
+
+	/** Near field of the light's reflector: candela ratings hold only a metre or more out. Closer, a real beam does
+	 *  not keep brightening with the inverse square (the reflector is several cm wide), so the on-axis irradiance is
+	 *  limited to that at this distance: I / (d^2 + Near^2), from a trace along the beam each tick. 0 = off.
+	 *  2026-12-08 (player feedback "up close it is super bright, way too bright, it should not be so solid"). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Flashlight", meta=(ClampMin="0", ClampMax="300"))
+	float FlashlightNearFieldCm = 60.f;
 
 	/** Visible beam shaft in the air. Keep 0 in clear air; raise for rain, fog or smoke. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="4"))

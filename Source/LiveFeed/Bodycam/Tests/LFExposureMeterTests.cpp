@@ -1,4 +1,4 @@
-// LIVE FEED - automation tests for the bodycam exposure meter (player feedback 2026-12-08: "the flashlight lighting is
+﻿// LIVE FEED - automation tests for the bodycam exposure meter (player feedback 2026-12-08: "the flashlight lighting is
 // sometimes blinding and I can't see the target"). A lit target is a small patch in a dark night frame; a whole-frame
 // meter exposes for the dark and the target blows out. The meter is centre-weighted for distant subjects and
 // whole-frame when the camera faces a near surface the light fills the frame with.
@@ -20,6 +20,14 @@ bool FLFExposureMeterTest::RunTest(const FString&)
 		S->MeterHighPercent >= 99.5f && S->MeterLowPercent >= 95.f && S->MeterLowPercent < S->MeterHighPercent);
 	TestTrue(TEXT("centre weighting is on, and fades in between near and far"),
 		S->MeterCentreWeight > 4.f && S->MeterNearCm < S->MeterFarCm);
+	// Close range (player feedback "up close it is super bright, it should not be so solid"): a near lit wall is
+	// metered over a wider window, the light's near field is limited, and the lens bloom input is capped.
+	TestTrue(TEXT("near-surface metering window averages more of the lit wall than the far window"),
+		S->MeterNearLowPercent < S->MeterLowPercent && S->MeterNearHighPercent <= S->MeterHighPercent
+		&& S->MeterNearLowPercent < S->MeterNearHighPercent);
+	TestTrue(TEXT("weapon light near-field limit is on"), S->FlashlightNearFieldCm > 20.f);
+	TestTrue(TEXT("dirty-lens bloom input is capped"), S->BloomPreFilterMax > 0.f && S->BloomPreFilterMax < 50.f);
+	TestTrue(TEXT("AE may stop down far enough for a lit wall at 0.5 m"), S->MaxEV100 >= 14.f);
 
 	ULFBodycamRigComponent* Rig = NewObject<ULFBodycamRigComponent>();
 	// Facing a wall 66 cm away (the light fills the frame): whole-frame metering, no mask.
