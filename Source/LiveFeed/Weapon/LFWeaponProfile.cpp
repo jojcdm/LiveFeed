@@ -46,6 +46,10 @@ ULFPistolProfile::ULFPistolProfile()
 	PowderMassGrams = 0.667f;
 	GasVelocityFactor = 1.5f;
 	FirearmMassKg = 0.945f;
+	BulletDiameterMm = 9.02f;
+	DragCoefficient = 0.29f;   // round-nose FMJ, subsonic: 350 -> ~326 m/s at 50 m
+	CoreHardness = 1.f;
+	TumbleFactor = 1.f;        // round nose: stays nose-on in tissue
 
 	// Short-recoil locked breech (estimate): a small push while the bullet is in the barrel, the main hit when the
 	// slide bottoms out on the frame (~16-20 ms), a small forward tap as it returns into battery (~45 ms).

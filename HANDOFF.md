@@ -226,8 +226,34 @@ Matched to measurements of real 720p H.264 chest-cam clips (about 2.8 Mb/s): low
 - Hold sway is band-limited noise (posture, arm drift, tremor), a breathing cycle and a heartbeat; long aimed holds tire the arms. Moving raises it, crouching lowers it, and sprinting builds exertion.
 - Muzzle flash: 2.2 ms at 2200 K, as a 30 fps rolling-shutter bodycam captures it. The flash shows for one or two frames and lights only the rows that were exposing, then auto-exposure dips. 18% of shots get a secondary flash.
 - Semi-auto by default: one shot per click. Set `bSemiAuto` off in a weapon profile for full-auto at 800 rpm.
-- Tests: `Automation RunTests LiveFeed` (33 tests, all passing: 6 rifle, 11 pistol, 7 smoke, 1 muzzle-flash odds, 1 range bullet holes, 4 reload, 2 obstruction, 1 lens).
+- Tests: `Automation RunTests LiveFeed` (41 tests, all passing: 6 rifle, 11 pistol, 7 smoke, 1 muzzle-flash odds, 1 range bullet holes, 4 reload, 2 obstruction, 1 lens, 8 ballistics).
 - **Known issue (hands owner):** the animated rifle pose (`ABP_TP_Rifle`) points the barrel about 16° away from where you look. Shots go where the barrel points, so they land off view-centre. The rifle pose needs to shoulder or aim the gun along the control rotation.
+
+### Ballistics (2026-12-08): `Source/LiveFeed/Weapon/LFBallistics.*`
+
+- Bullets are projectiles now, not an instant trace. `ULFBallisticsSubsystem` (one per world, server side) flies each one in 2 ms steps with gravity and quadratic drag (k = ½ρ·Cd·A/m). 9 mm 124 gr: 350 → 326 m/s and 11 cm of drop at 50 m. 5.56 M855: 913 → 828 m/s and 6.5 cm at 100 m. Ammunition comes from the weapon profile (`BulletDiameterMm`, `DragCoefficient`, `CoreHardness`, `TumbleFactor`, new in "1 Ballistics"), so a rifle profile works as is.
+- In a material, energy falls as dE/dx = −a(1 + E/Eref). That is a cutting term plus a speed-squared term (the Poncelet form), scaled by frontal area, core hardness and, in flesh, tumbling. Per-material resistance, skin thickness, ricochet angle and deflection are in one table in `LFBallistics.cpp`. For the 9 mm:
+
+  | Material | What happens |
+  |---|---|
+  | Drywall stud wall (two panels) | Goes through, 347 → 307 m/s |
+  | Solid wood door (4.4 cm) | Goes through, keeps 71% of its energy. 25 cm of timber stops it; the 5.56 goes through |
+  | Car body (two 0.8 mm skins) | Goes through, 347 → 231 m/s |
+  | Glass pane | Goes through, keeps 81% of its energy, turned about 2° |
+  | Concrete | Stops, with a 1.7 mm crater (the 5.56 goes deeper) |
+  | Steel | Stops |
+  | Flesh | Torso 25 cm: goes through at 252 m/s and does 34 damage. Gel: stops at 65 cm (5.56: 57 cm) |
+  | Rubber berm | Stops in about 27 cm |
+
+- **Ricochet** happens below a critical grazing angle for each material: concrete 15°, steel 35°, sheet metal 20°, glass 8°, wood 6°, drywall 3°. It is certain below half that angle. The bullet leaves flatter, with scatter and less energy, and is deformed afterwards (more drag, more resistance). It can ricochet at most 3 times.
+- **How thick something is:** the subsystem traces the hit component backwards from 2, 5, 12, 30 … 400 cm beyond the hit point and takes the first far face it finds. Walls, car bodies and panes are treated as skins: a body thicker than two skins costs two skins. Tag an actor or component `LF_Mat_<Material>` (for example `LF_Mat_Glass`) to set its material. Otherwise the material is taken from the range target, then the pawn, then the physical material name, then keywords in the material name; anything else counts as concrete.
+- **Damage:** point damage is energy left in the body × the material's `DamagePerJoule` (flesh 0.15). Each actor is damaged once per bullet, so a paper target and its backer make one hole. Physics bodies are pushed by the momentum the bullet loses.
+- **Effects:** each entry, exit and ricochet is multicast (`MulticastImpactFX`). It plays:
+  - debris per material: a white gypsum cloud for drywall (a new pale "powder" dust actor), glitter for glass, a small spark for sheet metal, chips for concrete, a faint mist for flesh;
+  - a bullet mark from `M_ImpactDecal`, a deferred decal whose dynamic instance sets the hole, rim, ragged edge, glass cracks and a metal ring for each material. Exit holes are bigger; ricochets leave a stretched scuff. The newest 160 marks stay.
+- Rebuild the decal with `Scripts/create_range_assets.py`.
+- Tests (8): `LiveFeed.Ballistics.*` covers flight, drywall, concrete, wood door and rifle, car body and glass, flesh and gel, ricochet by angle, and a real world (the tagged walls through physics traces, plus one hole per bullet in a paper target).
+- **Known:** runtime-spawned engine cubes did not show in the bodycam capture, although they had collision and the bullets hit them. Range surfaces show the marks.
 
 ### Real bodycam reference: `BWC_REFERENCE.md`
 

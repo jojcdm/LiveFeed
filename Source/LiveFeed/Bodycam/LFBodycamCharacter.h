@@ -232,8 +232,13 @@ protected:
 	UFUNCTION(Server, Reliable)
 	void ServerFire(FVector_NetQuantize Origin, FVector_NetQuantizeNormal Direction);
 
+	/** The shot itself (flash for everyone but the shooter). Impacts follow as the bullet flies (MulticastImpactFX). */
 	UFUNCTION(NetMulticast, Unreliable)
-	void MulticastFireFX(FVector_NetQuantize Impact, FVector_NetQuantizeNormal ImpactNormal, bool bHit, uint8 Surface);
+	void MulticastFireFX();
+
+	/** A bullet entered, left or glanced off something: debris and a mark (ELFBallisticMaterial, ELFBulletEventKind). */
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastImpactFX(FVector_NetQuantize Point, FVector_NetQuantizeNormal Normal, FVector_NetQuantizeNormal Dir, uint8 Material, uint8 Kind);
 
 	UPROPERTY(ReplicatedUsing=OnRep_GunState, BlueprintReadOnly, Category="Weapon")
 	ELFGunState GunState = ELFGunState::Ready;

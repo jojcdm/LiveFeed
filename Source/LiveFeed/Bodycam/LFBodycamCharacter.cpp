@@ -6,6 +6,7 @@
 #include "Range/LFRangeManager.h"
 #include "Range/LFRangeTarget.h"
 #include "Weapon/LFGunSmoke.h"
+#include "Weapon/LFBallistics.h"
 #include "Weapon/LFMuzzleFlashComponent.h"
 #include "Weapon/LFWeaponDynamicsComponent.h"
 #include "Weapon/LFWeaponProfile.h"
@@ -711,60 +712,53 @@ void ALFBodycamCharacter::ServerFire_Implementation(FVector_NetQuantize Origin, 
 		return;
 	}
 
-	FHitResult Hit;
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(LFFire), true, this);
-	const FVector Start = FVector(Origin);
-	const FVector End = Start + Dir * 50000.f;
-	const bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params);
-	if (bHit)
+	// The bullet flies as a projectile (LFBallistics): drag and drop, penetration, ricochets. Damage lands as it hits.
+	if (ULFBallisticsSubsystem* Ballistics = World->GetSubsystem<ULFBallisticsSubsystem>())
 	{
-		UGameplayStatics::ApplyPointDamage(Hit.GetActor(), 35.f, Dir, Hit, GetController(), this, nullptr);
-		if (UPrimitiveComponent* Comp = Hit.GetComponent())
-		{
-			if (Comp->IsSimulatingPhysics())
+		TWeakObjectPtr<ALFBodycamCharacter> WeakThis(this);
+		Ballistics->Fire(FLFAmmo::FromProfile(Profile), FVector(Origin), Dir, this, GetController(),
+			[WeakThis](const FLFBulletEvent& E)
 			{
-				// Bullet momentum (kg*m/s) -> UE impulse (kg*cm/s).
-				const float Momentum = Profile.BulletMassGrams * 0.001f * Profile.MuzzleVelocityMps * 100.f;
-				Comp->AddImpulseAtLocation(Dir * Momentum, Hit.ImpactPoint);
-			}
-		}
+				if (E.Kind != ELFBulletEventKind::Stop && WeakThis.IsValid())
+				{
+					WeakThis->MulticastImpactFX(E.Point, E.Normal, E.Dir, uint8(E.Material), uint8(E.Kind));
+				}
+			});
 	}
-	// What the bullet hit, for the impact effect everyone sees: paper, steel (sparks) or dust off concrete, rubber, earth.
-	ELFImpactSurface Surface = ELFImpactSurface::Dust;
-	if (bHit)
-	{
-		const UPrimitiveComponent* Comp = Hit.GetComponent();
-		const UMaterialInterface* Mat = Comp ? Comp->GetMaterial(0) : nullptr;
-		const FString MatName = Mat ? Mat->GetName() : FString();
-		if (Cast<ALFRangeTarget>(Hit.GetActor()))
-		{
-			Surface = MatName.Contains(TEXT("Wood")) ? ELFImpactSurface::Wood : ELFImpactSurface::Paper;
-		}
-		else if (MatName.Contains(TEXT("Steel")))
-		{
-			Surface = ELFImpactSurface::Steel;
-		}
-		else if (MatName.Contains(TEXT("Baffle")) || MatName.Contains(TEXT("Berm")))
-		{
-			Surface = ELFImpactSurface::Rubber;
-		}
-		else if (Cast<APawn>(Hit.GetActor()))
-		{
-			Surface = ELFImpactSurface::None;
-		}
-	}
-	MulticastFireFX(bHit ? FVector(Hit.ImpactPoint) : End, bHit ? FVector(Hit.ImpactNormal) : -Dir, bHit, uint8(Surface));
+	MulticastFireFX();
 }
 
-void ALFBodycamCharacter::MulticastFireFX_Implementation(FVector_NetQuantize Impact, FVector_NetQuantizeNormal ImpactNormal, bool bHit, uint8 Surface)
+void ALFBodycamCharacter::MulticastImpactFX_Implementation(FVector_NetQuantize Point, FVector_NetQuantizeNormal Normal,
+	FVector_NetQuantizeNormal Dir, uint8 Material, uint8 Kind)
 {
-	if (bHit)
+	const ELFBallisticMaterial Mat = ELFBallisticMaterial(FMath::Min<uint8>(Material, uint8(ELFBallisticMaterial::Count) - 1));
+	const ELFBulletEventKind EventKind = ELFBulletEventKind(FMath::Min<uint8>(Kind, uint8(ELFBulletEventKind::Stop)));
+	if (ULFGunSmokeSubsystem* Smoke = GetWorld()->GetSubsystem<ULFGunSmokeSubsystem>())
 	{
-		if (ULFGunSmokeSubsystem* Smoke = GetWorld()->GetSubsystem<ULFGunSmokeSubsystem>())
+		ELFImpactSurface Surface = ELFImpactSurface::Concrete;
+		switch (Mat)
 		{
-			Smoke->EmitImpact(FVector(Impact), FVector(ImpactNormal), ELFImpactSurface(Surface));
+		case ELFBallisticMaterial::Drywall:    Surface = ELFImpactSurface::Drywall; break;
+		case ELFBallisticMaterial::Wood:       Surface = ELFImpactSurface::Wood; break;
+		case ELFBallisticMaterial::Glass:      Surface = ELFImpactSurface::Glass; break;
+		case ELFBallisticMaterial::SheetMetal: Surface = ELFImpactSurface::SheetMetal; break;
+		case ELFBallisticMaterial::Steel:      Surface = ELFImpactSurface::Steel; break;
+		case ELFBallisticMaterial::Flesh:      Surface = ELFImpactSurface::Flesh; break;
+		case ELFBallisticMaterial::Rubber:     Surface = ELFImpactSurface::Rubber; break;
+		case ELFBallisticMaterial::Paper:      Surface = ELFImpactSurface::Paper; break;
+		default: break;
 		}
+		// Debris blows out of the face the bullet came through: back towards the shooter on entry, onward on exit.
+		Smoke->EmitImpact(FVector(Point), FVector(Normal), Surface);
 	}
+	if (ULFBallisticsSubsystem* Ballistics = GetWorld()->GetSubsystem<ULFBallisticsSubsystem>())
+	{
+		Ballistics->SpawnImpactDecal(FVector(Point), FVector(Normal), FVector(Dir), Mat, EventKind);
+	}
+}
+
+void ALFBodycamCharacter::MulticastFireFX_Implementation()
+{
 	if (!IsLocallyControlled())
 	{
 		// Other players see this rifle's flash (the shooter already played it when the shot broke).

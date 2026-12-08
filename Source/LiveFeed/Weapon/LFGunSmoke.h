@@ -32,8 +32,13 @@ enum class ELFImpactSurface : uint8
 	Steel,    // the deflector and steel plates: a spark flash and a little dust
 	Rubber,   // baffles and the berm: a small dark puff
 	Paper,    // a paper target: a few fibres
-	Wood,     // target stands
-	None      // nothing to show (people)
+	Wood,     // target stands, doors: brown dust and splinters
+	Drywall,  // a white cloud of gypsum powder
+	Glass,    // a glitter of fine glass, almost no dust
+	SheetMetal, // car bodies, thin steel: a small spark and a little paint dust
+	Concrete, // a hard grey puff with chips (the same as Dust, a little stronger)
+	Flesh,    // a faint mist
+	None      // nothing to show
 };
 
 /** Every gun-smoke number, as a data asset (DA_GunSmoke). All values are estimates [E]; tune by eye. */
@@ -518,6 +523,8 @@ public:
 private:
 	ALFGunSmokeActor* GetActor();
 	ALFGunSmokeActor* GetDustActor();
+	/** Pale powder (drywall gypsum, glass): its own cards in a near-white colour. */
+	ALFGunSmokeActor* GetPowderActor();
 	ALFGunSmokeActor* SpawnSmokeActor(const FLinearColor& Color);
 	/** Re-probes the enclosure around a shot (at most once a second unless the shooter moved 3 m). */
 	void RefreshEnclosure(const FVector& At);
@@ -533,6 +540,9 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<ALFGunSmokeActor> DustActor;
+
+	UPROPERTY(Transient)
+	TObjectPtr<ALFGunSmokeActor> PowderActor;
 
 	UPROPERTY(Transient)
 	TObjectPtr<const ULFGunSmokeSettings> Settings;
