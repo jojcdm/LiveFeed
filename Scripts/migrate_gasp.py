@@ -66,9 +66,18 @@ def move_made(src_root, dst_root):
 
 
 def prune_empty(root):
-    for d, subs, files in os.walk(root, topdown=False):
-        if d != root and not os.listdir(d):
-            os.rmdir(d)
+    # Only the folders the sample's packages live in (LiveFeed's own empty folders, such as Collections, stay).
+    tops = {p[len("/Game/"):].split("/")[0] for p in packages()} | {d.split(os.sep)[0] for d in MADE_DIRS}
+    for top in tops:
+        base = os.path.join(root, top)
+        if not os.path.isdir(base):
+            continue
+        for d, subs, files in os.walk(base, topdown=False):
+            if not os.listdir(d):
+                try:
+                    os.rmdir(d)
+                except OSError:
+                    pass
 
 
 def main():
