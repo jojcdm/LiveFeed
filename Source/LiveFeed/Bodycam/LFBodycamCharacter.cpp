@@ -597,7 +597,7 @@ void ALFBodycamCharacter::TickGunSmokeWisp(float DeltaSeconds)
 	const float Since = float(GetWorld()->GetTimeSeconds() - LastSmokeShotTime);
 	const bool bLocked = IsLocallyControlled() ? WeaponDynamics->IsSlideLocked() : false;
 
-	// The barrel thread: a thin ribbon from the muzzle and the port for 2-4 s (longer and denser the hotter the barrel),
+	// The barrel thread: a thin ribbon from the muzzle and the port for 0.25-0.9 s (longer and denser the hotter the barrel),
 	// thinning out towards the end.
 	const float Heat = FMath::Clamp((BarrelHeat - 1.f) / FMath::Max(Set.ThreadFullHeatShots - 1.f, 0.1f), 0.f, 1.f);
 	const float ThreadSeconds = FMath::Lerp(Set.ThreadSecondsMin, Set.ThreadSecondsMax, Heat);

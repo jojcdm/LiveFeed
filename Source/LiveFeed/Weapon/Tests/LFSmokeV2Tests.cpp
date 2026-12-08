@@ -69,10 +69,10 @@ bool FLFSmokeBloomTest::RunTest(const FString&)
 	float Z1 = 0.f; for (const FLFSmokeSim::FPuff& P : Sim.GetPuffs()) Z1 += P.Pos.Z / FMath::Max(Sim.Num(), 1);
 	AddInfo(FString::Printf(TEXT("cloud rose %.1f cm from 0.3 s to 1.3 s"), Z1 - Z0));
 	TestTrue(TEXT("rises 10-30 cm in that second"), Z1 - Z0 > 8.f && Z1 - Z0 < 32.f);
-	// Outdoors it has thinned away by about 2.5 s (the longest-lived puff, +28%).
+	// Outdoors it has thinned away by about 1.8 s (the longest-lived puff, +28%).
 	LFSmokeV2Tests::Run(Sim, Set.LifeSecondsIndoor * Set.OutdoorLifeScale * (1.f + Set.Variation) - 1.3f + 0.05f);
-	TestEqual(TEXT("outdoors gone by ~2.7 s"), Sim.Num(), 0);
-	TestTrue(TEXT("outdoor life 1.5-2.5 s"), Set.LifeSecondsIndoor * Set.OutdoorLifeScale > 1.5f && Set.LifeSecondsIndoor * Set.OutdoorLifeScale < 2.5f);
+	TestEqual(TEXT("outdoors gone by ~1.8 s"), Sim.Num(), 0);
+	TestTrue(TEXT("outdoor life 1-1.5 s"), Set.LifeSecondsIndoor * Set.OutdoorLifeScale >= 1.f && Set.LifeSecondsIndoor * Set.OutdoorLifeScale <= 1.5f);
 	return true;
 }
 
@@ -97,7 +97,8 @@ bool FLFSmokeThreadTest::RunTest(const FString&)
 		return false;
 	}
 	const TArray<FLFSmokeSim::FNode>& Nodes = Sim.GetStrands()[0].Nodes;
-	TestTrue(TEXT("nodes at about ThreadNodesPerSecond"), Nodes.Num() > 60 && Nodes.Num() < Set.ThreadNodesPerSecond * Set.ThreadLifeSeconds * 1.2f);
+	TestTrue(TEXT("nodes at about ThreadNodesPerSecond"), Nodes.Num() > Set.ThreadNodesPerSecond * Set.ThreadLifeSeconds * 0.7f
+		&& Nodes.Num() < Set.ThreadNodesPerSecond * Set.ThreadLifeSeconds * 1.2f);
 	float Top = 0.f, MaxSide = 0.f, MaxW = 0.f;
 	float SideYoung = 0.f; int32 NYoung = 0;
 	for (const FLFSmokeSim::FNode& N : Nodes)
@@ -139,6 +140,59 @@ bool FLFSmokeThreadTest::RunTest(const FString&)
 	Jump.Step(0.1f);
 	Jump.FeedThread(0, FVector(200, 0, 0), 1.f, 0.1f);
 	TestEqual(TEXT("a 2 m jump starts a new strand"), Jump.GetStrands().Num(), 2);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLFSmokeTrailLifeTest, "LiveFeed.Weapon.Smoke.TrailLife",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FLFSmokeTrailLifeTest::RunTest(const FString&)
+{
+	// Player feedback 2026-12-08: "the smoke trail lingers for too long". The trail after the shot (the barrel thread and
+	// the hot-barrel wisp, fed the way the character feeds them) must be gone ~1.2 s after a single shot and within 2 s
+	// after a fast string (a hot barrel threads longest). It used to last 4.7-6.7 s.
+	const ULFGunSmokeSettings& Set = *GetDefault<ULFGunSmokeSettings>();
+	auto TrailEnd = [&](float ThreadSeconds, int32& OutLeftAtCheck, float CheckAt)
+	{
+		FLFSmokeSim Sim;
+		Sim.SetAmbient(FVector::ZeroVector, true);
+		const float Dt = 1.f / 60.f;
+		float WispAcc = 0.f, Last = -1.f;
+		for (float T = 0.f; T < 8.f; T += Dt)
+		{
+			const float Since = T;   // seconds since the last shot
+			if (Since >= Set.WispDelay && Since <= Set.WispDelay + ThreadSeconds)
+			{
+				Sim.FeedThread(0, FVector(0, 0, 0), 1.f, Dt);
+			}
+			else
+			{
+				Sim.EndThread(0);
+			}
+			if (Since >= Set.WispDelay && Since <= Set.WispDelay + Set.WispSeconds)
+			{
+				for (WispAcc += Dt * Set.WispPuffsPerSecond; WispAcc >= 1.f; WispAcc -= 1.f)
+				{
+					Sim.EmitWisp(FVector(0, 0, 0), FVector::UpVector, 1.f);
+				}
+			}
+			Sim.Step(Dt);
+			if (Sim.NumThreadNodes() + Sim.Num() > 0)
+			{
+				Last = T;
+			}
+			if (FMath::Abs(T - CheckAt) < 0.5f * Dt)
+			{
+				OutLeftAtCheck = Sim.NumThreadNodes() + Sim.Num();
+			}
+		}
+		return Last;
+	};
+	int32 LeftSingle = -1, LeftString = -1;
+	const float Single = TrailEnd(Set.ThreadSecondsMin, LeftSingle, 1.4f);
+	const float String = TrailEnd(Set.ThreadSecondsMax, LeftString, 2.05f);
+	AddInfo(FString::Printf(TEXT("trail gone %.2f s after a single shot, %.2f s after a string (was 4.7-6.7 s)"), Single, String));
+	TestTrue(TEXT("single shot: gone by 1.4 s"), Single > 0.5f && Single <= 1.4f && LeftSingle == 0);
+	TestTrue(TEXT("after a string: gone by 2.05 s"), String > Single && String <= 2.05f && LeftString == 0);
 	return true;
 }
 

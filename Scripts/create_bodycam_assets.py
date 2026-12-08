@@ -10,7 +10,35 @@ EAL = unreal.EditorAssetLibrary
 tools = unreal.AssetToolsHelpers.get_asset_tools()
 
 LENS_HLSL = r"""
+// Resampling (2026-12-08, player feedback "the smoke looks pixelated and not fluid"): the barrel distortion keeps the
+// corners in frame by magnifying the centre ~1.33x (fc ~1.32 at K1 0.25, K2 0.06). That fetch used to be a point
+// sample, so every third row and column in the middle of the picture was doubled: thin smoke strands came out
+// stair-stepped and shimmered as they moved. Now a Catmull-Rom bicubic built from 5 bilinear taps (sharp, no blocks).
+struct FLFLensSample
+{
+    float3 S(float2 uv) { return SceneTextureLookup(ViewportUVToBufferUV(uv), 14, true).rgb; }
+    float3 Bicubic(float2 uv, float2 size, float2 inv)
+    {
+        float2 sp = uv * size;
+        float2 tc = floor(sp - 0.5) + 0.5;
+        float2 f = sp - tc;
+        float2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+        float2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+        float2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+        float2 w3 = f * f * (-0.5 + 0.5 * f);
+        float2 w12 = w1 + w2;
+        float2 t0 = (tc - 1.0) * inv;
+        float2 t3 = (tc + 2.0) * inv;
+        float2 t12 = (tc + w2 / w12) * inv;
+        float a = w12.x * w0.y, b = w0.x * w12.y, m = w12.x * w12.y, e = w3.x * w12.y, g = w12.x * w3.y;
+        float3 r = S(float2(t12.x, t0.y)) * a + S(float2(t0.x, t12.y)) * b + S(t12) * m + S(float2(t3.x, t12.y)) * e
+                 + S(float2(t12.x, t3.y)) * g;
+        return max(r / (a + b + m + e + g), 0.0);
+    }
+};
+FLFLensSample ls;
 float2 inv = View.ViewSizeAndInvSize.zw;
+float2 vsz = View.ViewSizeAndInvSize.xy;
 float aspect = View.ViewSizeAndInvSize.x * inv.y;
 float2 c = UV - 0.5;
 float2 p = float2(c.x * aspect, c.y);
@@ -25,9 +53,9 @@ float2 uvR = d * (1.0 + ca) + 0.5;
 float2 uvG = d + 0.5;
 float2 uvB = d * (1.0 - ca) + 0.5;
 float3 col;
-col.r = SceneTextureLookup(ViewportUVToBufferUV(uvR), 14, false).r;
-col.g = SceneTextureLookup(ViewportUVToBufferUV(uvG), 14, false).g;
-col.b = SceneTextureLookup(ViewportUVToBufferUV(uvB), 14, false).b;
+col.r = ls.Bicubic(uvR, vsz, inv).r;
+col.g = ls.Bicubic(uvG, vsz, inv).g;
+col.b = ls.Bicubic(uvB, vsz, inv).b;
 // Fixed-focus lens: the near field (hands, gun, flashlight at 30-40 cm) is a little soft. Thin-lens blur circle
 // ~ (FocusCm / depth - 1), NearBlurPx across (at 1280 wide) at NearAtCm, at most twice that; 12-tap disc gather that
 // ignores taps much further away, so the sharp background is not smeared into the near edge. Done here, after
@@ -45,16 +73,18 @@ if (rad > 0.35)
         float2 uv2 = uvG + float2(cos(a), sin(a)) * rad * sqrt((i + 0.5) / 12.0) * inv;
         float dd = SceneTextureLookup(ViewportUVToBufferUV(uv2), 1, false).r;
         float w = dd < dep * 1.5 + 5.0 ? 1.0 : 0.0;
-        acc += SceneTextureLookup(ViewportUVToBufferUV(uv2), 14, false).rgb * w;
+        acc += ls.S(uv2) * w;
         wsum += w;
     }
     col = acc / wsum;
 }
 float2 px = inv * (1.0 + EdgeSoft * 3.0 * rn);
-float3 n0 = SceneTextureLookup(ViewportUVToBufferUV(uvG + float2(px.x, 0)), 14, false).rgb;
-float3 n1 = SceneTextureLookup(ViewportUVToBufferUV(uvG - float2(px.x, 0)), 14, false).rgb;
-float3 n2 = SceneTextureLookup(ViewportUVToBufferUV(uvG + float2(0, px.y)), 14, false).rgb;
-float3 n3 = SceneTextureLookup(ViewportUVToBufferUV(uvG - float2(0, px.y)), 14, false).rgb;
+// The sharpen's neighbours are at the same magnified spot, so they are filtered too (a point sample here put the
+// doubled-pixel steps straight back through the sharpen).
+float3 n0 = ls.S(uvG + float2(px.x, 0));
+float3 n1 = ls.S(uvG - float2(px.x, 0));
+float3 n2 = ls.S(uvG + float2(0, px.y));
+float3 n3 = ls.S(uvG - float2(0, px.y));
 float3 blur = (n0 + n1 + n2 + n3) * 0.25;
 float sharpAmt = (Sharpen * (1.0 - rn) - EdgeSoft * rn * 1.5) * saturate(1.0 - rad);
 col = max(col + (col - blur) * sharpAmt, 0.0);
@@ -117,11 +147,18 @@ float detail = Y - Yb;
 float bs = 8.0 * sc;
 float2 bc = (floor(UV * vs / bs) * bs + bs * 0.5) * inv;
 float2 q = inv * bs * 0.25;
-float3 bm = 0.25 * (SceneTextureLookup(ViewportUVToBufferUV(bc + float2( q.x,  q.y)), 14, false).rgb
-                  + SceneTextureLookup(ViewportUVToBufferUV(bc + float2(-q.x,  q.y)), 14, false).rgb
-                  + SceneTextureLookup(ViewportUVToBufferUV(bc + float2( q.x, -q.y)), 14, false).rgb
-                  + SceneTextureLookup(ViewportUVToBufferUV(bc + float2(-q.x, -q.y)), 14, false).rgb);
+float3 b0 = SceneTextureLookup(ViewportUVToBufferUV(bc + float2( q.x,  q.y)), 14, false).rgb;
+float3 b1 = SceneTextureLookup(ViewportUVToBufferUV(bc + float2(-q.x,  q.y)), 14, false).rgb;
+float3 b2 = SceneTextureLookup(ViewportUVToBufferUV(bc + float2( q.x, -q.y)), 14, false).rgb;
+float3 b3 = SceneTextureLookup(ViewportUVToBufferUV(bc + float2(-q.x, -q.y)), 14, false).rgb;
+float3 bm = 0.25 * (b0 + b1 + b2 + b3);
 float Ybk = dot(bm, L);
+// 2026-12-08 (player feedback "smoke looks pixelated"): a block that holds a visible gradient (faint smoke, a light's
+// falloff) is no longer pulled to one flat value. An encoder spends its few bits on exactly those low-frequency
+// gradients; the steps it leaves are in near-flat dark areas, which is where the blocking stays.
+float4 bl = float4(dot(b0, L), dot(b1, L), dot(b2, L), dot(b3, L));
+float bspread = max(max(bl.x, bl.y), max(bl.z, bl.w)) - min(min(bl.x, bl.y), min(bl.z, bl.w));
+float gate = 1.0 - smoothstep(0.003, 0.015, bspread);
 float dark = 1.0 - smoothstep(0.08, 0.45, Yb);
 float flatness = 1.0 - saturate(abs(detail) * 20.0);
 float mot = saturate(Motion) * MotionStarve;
@@ -129,7 +166,7 @@ float mot = saturate(Motion) * MotionStarve;
 float starve = saturate(Smear * (0.3 + 0.7 * dark) * (0.4 + 0.6 * flatness) + mot * 0.6);
 float Yq = Yb + detail * (1.0 - starve);
 // Blocking: a pull toward the block's average leaves faint 8x8 steps in dark gradients.
-float blk = saturate(Blocking * dark * flatness + mot * 0.3);
+float blk = saturate(Blocking * dark * flatness + mot * 0.3) * gate;
 Yq = lerp(Yq, Ybk, blk * 0.5);
 // Colour at half resolution (4:2:0), smeared with the blocks too.
 float2 cq = (floor(UV * vs / (2.0 * sc)) * (2.0 * sc) + sc) * inv;

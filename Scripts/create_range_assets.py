@@ -301,12 +301,14 @@ if (Thread > 0.5)
 {
     // Barrel thread (2026-12-08): a card stretched along one segment of the strand (local X along, Y across, the plane
     // spans -50..50). Smooth gaussian profile across, soft ends so neighbouring cards blend into one continuous line,
-    // and a slow density variation along it (P is the card's own position, so it differs from segment to segment).
+    // and a slow density variation along it.
     float along = L.x / 50.0;
     float across = L.y / 50.0;
     float prof = exp(-across * across * 5.0) * saturate(1.0 - across * across);
     float ends = saturate((1.0 - abs(along)) * 2.5);
-    float tex = 0.65 + 0.7 * sn.N(P * 0.35 + float3(0.0, 0.0, t * 2.0));
+    // Texture along the strand from each pixel's own world position (WP), so it flows continuously from card to card
+    // (2026-12-08: it was sampled at the card's centre, one flat value per card, which stepped along the line).
+    float tex = 0.65 + 0.7 * sn.N(WP * 0.35 + float3(0.0, 0.0, t * 2.0));
     return alpha * prof * ends * tex * nearFade;
 }
 return alpha * dens * nearFade;
@@ -323,7 +325,12 @@ def build_smoke():
     mat.set_editor_property("translucency_lighting_mode", unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
     mat.set_editor_property("two_sided", True)
     mat.set_editor_property("used_with_instanced_static_meshes", True)
-    c = custom(mat, SMOKE_HLSL, ["UV", "P", "Z", "T", "D", "Thread", "L"], unreal.CustomMaterialOutputType.CMOT_FLOAT1, desc="SmokeDensity")
+    # Responsive AA (2026-12-08): the cards move and fade every frame but write no velocity, so TSR used to blend them
+    # with stale history (smeared, crawling edges); this makes it trust the current frame where the smoke is.
+    mat.set_editor_property("enable_responsive_aa", True)
+    c = custom(mat, SMOKE_HLSL, ["UV", "P", "Z", "T", "D", "Thread", "L", "WP"], unreal.CustomMaterialOutputType.CMOT_FLOAT1, desc="SmokeDensity")
+    wp = MEL.create_material_expression(mat, unreal.MaterialExpressionWorldPosition, -1100, 560)
+    MEL.connect_material_expressions(wp, "", c, "WP")
     MEL.connect_material_expressions(scalar(mat, "Thread", 0.0, -1100, 400, "Smoke"), "", c, "Thread")
     lp = MEL.create_material_expression(mat, unreal.MaterialExpressionLocalPosition, -1100, 480)
     MEL.connect_material_expressions(lp, "", c, "L")
