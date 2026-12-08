@@ -34,13 +34,30 @@ Source: `bwc_clips.zip` from Jack, 2026-12-07. These are six Chicago Police Depa
 | Measure | Real footage | Game before | Game now (measured in a test run) |
 |---|---|---|---|
 | Walk cadence | median 1.5 steps/s (10th–90th percentile 1.25–2.0) | 150 cm/s ÷ 72 cm = 2.1 | 115 cm/s ÷ 74 cm = 1.55 by design (counted 1.4 in an 8 s test) |
-| Sprint cadence | 2.75–3.3 Hz | 450 ÷ 150 = 3.0 | unchanged |
+| Sprint cadence | 2.75–3.3 Hz | 450 ÷ 150 = 3.0 | unchanged (2026-12-08: 3.75 from the newer clips, see 1c) |
 | Crouch speed | — | 100 cm/s | 77 cm/s (scaled with walk) |
 | Walk roll, once per stride | sine amplitude ±3° (per-clip medians 2.8–4.7, calm walk 1.6). My own rougher estimate: 1.9° | anim only | ±3°, varied ±30% per stride, plus 0.6° jitter per step. Measured 3.3° |
 | Walk pitch bob, per step | about 1.0° (range 0.6–1.35). My own estimate: 1.16° | already from the animation | measured 1.14° (unchanged) |
 | Standing sway | about 0.4° RMS in pitch and roll (0.2–0.6). My own estimate: 0.64 / 0.30 | about 0 in chest-bone mode | 0.4° setting, measured 0.48 / 0.44 (breathing at 0.25 Hz plus slow drift) |
 | Night motion blur | trails as long as the frame-to-frame motion, so a full 1/30 s shutter | Motion Blur 0.3 | 1.0. The overlay is drawn after post-processing, so it is not blurred |
 | Weapon light on a near wall | blows white for about 3 frames (about 100 ms), then recovers | brightening adapt speed 1.7 | 8 |
+
+### 1c. Movement and optics clips (Jack's batch of 2026-12-08, no gunfire; analysed in the project chat, applied 2026-12-08)
+
+Game numbers measured in a hidden 1280x720 run at a fixed 60 fps: 6 s of sprinting and 6 s of walking on the range (camera rotation relative to the aim, steady-speed frames only; `Saved/Batch_refclips/`).
+
+| Measure | Real footage | Game before | Game now |
+|---|---|---|---|
+| Sprint step rate | 3.75–4.0 steps/s | 2.7 (the 150 cm sprint stride was also stretched 1.1x by the speed factor) | `SprintStepsPerSecond` 3.75: stride = speed ÷ 3.75. Measured stride rhythm 1.82 Hz = 3.64 steps/s |
+| Sprint vertical swing | about ±9–12° | 6.5° peak to peak (±3.2°) | 14.3° peak to peak (±7°, about 70% of the real swing): a nod down at each footfall (`SprintNodDegrees` 2) plus a pitch rock that alternates with the feet (`SprintRockPitchDegrees` 5), each step ±20% |
+| Sprint camera turn rate | 80–110°/s RMS | 90°/s | 95°/s. The faster steps would push it to about 125°/s, so the chest twist and roll are scaled by `SprintTwistScale` 0.7 at a full sprint (yaw 22.4° → 16.9° p2p, roll 14.9° → 9.5° p2p) |
+| Walk step rate | 1.25–1.75 Hz | 1.55 by design | unchanged |
+| Calm-walk vertical wobble | 1–3° p2p | 4.1° p2p (98th–2nd percentile, includes the slow drift) | unchanged, as asked |
+| Near-field focus | fixed focus: hands, flashlight and gun at 30–40 cm are slightly soft | everything sharp | gun and hands soft (2.5 px blur at 35 cm, up to 5 px closer in); 1 m and beyond under 1 px. Done in the lens material after tonemapping (engine depth of field made the auto exposure darken night frames by a third). Off in sight view (B). `NearBlurPx`, `NearBlurAtCm`, `FocusDistanceCm` (section 5) |
+| Barrel distortion | horizons bow near the frame edges | already present: lens pass `BarrelK1` 0.25, `BarrelK2` 0.06 | unchanged |
+| Night colour | slight magenta cast in dark areas | faint green-cyan cast | faint magenta cast, `NightShadowTint` 0.5 (negative = the old green-cyan). Night near-wall frame mean RGB 41.5/37.7/32.6 → 44.7/39.4/34.5 |
+| Night noise | more sensor noise in the dark areas | gain-scaled shadow noise | +35% more at full exposure gain (`NightNoiseBoost` 0.35, grows with the square of the gain; daytime unchanged) |
+| Weapon-light hotspot on a near wall | blooms | dirty-lens FFT bloom 1.1, threshold 0.75 | unchanged. Raising the bloom to 1.35 made the auto-exposure meter darken the whole night frame by about 35% (mean 41.5 → 26.0) in one run, so I left it at 1.1 |
 
 ### 2. Burned-in overlay (used)
 

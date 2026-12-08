@@ -28,13 +28,35 @@ float3 col;
 col.r = SceneTextureLookup(ViewportUVToBufferUV(uvR), 14, false).r;
 col.g = SceneTextureLookup(ViewportUVToBufferUV(uvG), 14, false).g;
 col.b = SceneTextureLookup(ViewportUVToBufferUV(uvB), 14, false).b;
+// Fixed-focus lens: the near field (hands, gun, flashlight at 30-40 cm) is a little soft. Thin-lens blur circle
+// ~ (FocusCm / depth - 1), NearBlurPx across (at 1280 wide) at NearAtCm, at most twice that; 12-tap disc gather that
+// ignores taps much further away, so the sharp background is not smeared into the near edge. Done here, after
+// tonemapping, so it cannot change what the auto exposure meters.
+float dep = SceneTextureLookup(ViewportUVToBufferUV(uvG), 1, false).r;
+float rad = 0.5 * NearBlurPx * View.ViewSizeAndInvSize.x / 1280.0
+    * min(max(FocusCm / max(dep, 1.0) - 1.0, 0.0) / max(FocusCm / NearAtCm - 1.0, 0.01), 2.0);
+if (rad > 0.35)
+{
+    float3 acc = col;
+    float wsum = 1.0;
+    for (int i = 0; i < 12; i++)
+    {
+        float a = i * 2.39996;
+        float2 uv2 = uvG + float2(cos(a), sin(a)) * rad * sqrt((i + 0.5) / 12.0) * inv;
+        float dd = SceneTextureLookup(ViewportUVToBufferUV(uv2), 1, false).r;
+        float w = dd < dep * 1.5 + 5.0 ? 1.0 : 0.0;
+        acc += SceneTextureLookup(ViewportUVToBufferUV(uv2), 14, false).rgb * w;
+        wsum += w;
+    }
+    col = acc / wsum;
+}
 float2 px = inv * (1.0 + EdgeSoft * 3.0 * rn);
 float3 n0 = SceneTextureLookup(ViewportUVToBufferUV(uvG + float2(px.x, 0)), 14, false).rgb;
 float3 n1 = SceneTextureLookup(ViewportUVToBufferUV(uvG - float2(px.x, 0)), 14, false).rgb;
 float3 n2 = SceneTextureLookup(ViewportUVToBufferUV(uvG + float2(0, px.y)), 14, false).rgb;
 float3 n3 = SceneTextureLookup(ViewportUVToBufferUV(uvG - float2(0, px.y)), 14, false).rgb;
 float3 blur = (n0 + n1 + n2 + n3) * 0.25;
-float sharpAmt = Sharpen * (1.0 - rn) - EdgeSoft * rn * 1.5;
+float sharpAmt = (Sharpen * (1.0 - rn) - EdgeSoft * rn * 1.5) * saturate(1.0 - rad);
 col = max(col + (col - blur) * sharpAmt, 0.0);
 float luma = dot(col, float3(0.2126, 0.7152, 0.0722));
 float knee = 1.0 - HighlightClip * 0.35;
@@ -66,6 +88,7 @@ PARAMS = {
     "K1": 0.25, "K2": 0.06, "Chroma": 0.5, "Vignette": 0.4, "EdgeSoft": 0.12,
     "Noise": 0.3, "Sharpen": 0.3, "Compression": 0.08, "HighlightClip": 0.6,
     "FlashBand": 0.0, "FlashTop": 0.0, "FlashBottom": 1.0,
+    "NearBlurPx": 2.5, "NearAtCm": 35.0, "FocusCm": 300.0,
 }
 
 FOOTAGE_NAME = "M_FootageLook"
@@ -117,7 +140,7 @@ float Cb = (cc.b - Ycc) * 0.564 * (1.0 - Desaturate);
 float Cr = (cc.r - Ycc) * 0.713 * (1.0 - Desaturate);
 // Exposure gain: ~0 in the lit range (EV ~7), 1 in the dark (EV ~0). Noise and the night cast grow with it.
 float gain = saturate((log2(max(EA, 1e-6)) + 7.0) / 7.0);
-float nMul = max(0.5, 1.0 + NoiseGainScale * (2.0 * gain - 0.4));
+float nMul = max(0.5, 1.0 + NoiseGainScale * (2.0 * gain - 0.4)) * (1.0 + NightNoise * gain * gain);
 float2 pix = floor(UV * vs / sc);
 float t = frac(FrameTime * 0.37) * 1000.0;
 float h1 = frac(sin(dot(pix + t, float2(12.9898, 78.233))) * 43758.5453);
@@ -130,10 +153,11 @@ float c1 = frac(sin(dot(cell + t * 0.7, float2(39.3468, 11.135))) * 24634.6345) 
 float c2 = frac(sin(dot(cell + t * 1.9, float2(73.156, 52.235))) * 43758.5453) - 0.5;
 Cb += c1 * 3.46 * sigma * ChromaNoise;
 Cr += c2 * 3.46 * sigma * ChromaNoise;
-// Night: a faint green-cyan cast in the shadows.
+// Night: a faint magenta cast in the shadows (cheap sensors' dark-level offset in red and blue: real night chest-cam
+// footage). Negative NightTint gives the older green-cyan street-light cast instead.
 float tint = NightTint * gain * (1.0 - smoothstep(0.0, 0.35, Yq));
-Cb += 0.004 * tint;
-Cr -= 0.02 * tint;
+Cb += 0.012 * tint;
+Cr += 0.014 * tint;
 // Highlights roll off so few pixels clip (saturated light sources still do).
 float k = Knee;
 float ht = saturate((Yq - k) / max(0.995 - k, 0.01));
@@ -152,7 +176,7 @@ return saturate(o3);
 FOOTAGE_PARAMS = {
     "Soft720": 1.0, "Smear": 0.55, "Blocking": 0.3, "Motion": 0.0, "MotionStarve": 1.0, "Chroma420": 1.0,
     "NoiseShadow": 2.5, "NoiseMid": 1.0, "ChromaNoise": 0.5, "NoiseGainScale": 1.0,
-    "BlackFloor": 10.0, "Knee": 0.8, "Desaturate": 0.3, "NightTint": 0.5,
+    "BlackFloor": 10.0, "Knee": 0.8, "Desaturate": 0.3, "NightTint": 0.5, "NightNoise": 0.35,
 }
 
 
@@ -274,7 +298,7 @@ def build_material():
     custom.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
     custom.set_editor_property("description", "BodycamLens")
 
-    names = ["UV", "FrameTime", "SceneDummy"] + list(PARAMS.keys())
+    names = ["UV", "FrameTime", "SceneDummy", "DepthDummy"] + list(PARAMS.keys())
     inputs = []
     for n in names:
         ci = unreal.CustomInput()
@@ -295,6 +319,13 @@ def build_material():
     mask.set_editor_property("r", True)
     MEL.connect_material_expressions(scene, "Color", mask, "")
     MEL.connect_material_expressions(mask, "", custom, "SceneDummy")
+    # And one for scene depth (the near-field blur reads it).
+    depth = MEL.create_material_expression(mat, unreal.MaterialExpressionSceneTexture, -700, -300)
+    depth.set_editor_property("scene_texture_id", unreal.SceneTextureId.PPI_SCENE_DEPTH)
+    dmask = MEL.create_material_expression(mat, unreal.MaterialExpressionComponentMask, -550, -300)
+    dmask.set_editor_property("r", True)
+    MEL.connect_material_expressions(depth, "Color", dmask, "")
+    MEL.connect_material_expressions(dmask, "", custom, "DepthDummy")
 
     y = 100
     for name, default in PARAMS.items():

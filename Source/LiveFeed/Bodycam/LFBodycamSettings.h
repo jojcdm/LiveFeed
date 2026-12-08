@@ -99,9 +99,28 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="30", ClampMax="150"))
 	float WalkStrideCm = 74.f;   // 115 cm/s / 74 cm = 1.55 steps/s (real officers: median 1.5, BWC_REFERENCE.md)
 
-	/** Distance between footfalls when sprinting. */
+	/** Distance between footfalls when sprinting; only used when SprintStepsPerSecond is 0. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="50", ClampMax="250"))
 	float SprintStrideCm = 150.f;
+
+	/** Footfalls per second at a sprint, whatever the speed (real officers running in BWC footage: 3.75-4.0). 0 = use
+	 *  SprintStrideCm. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="5"))
+	float SprintStepsPerSecond = 3.75f;
+
+	/** Sprint camera swing on top of the chest motion, deg (sine amplitudes, x a random 0.8-1.2 per step): a nod down
+	 *  at every footfall, and a pitch rock that alternates with the feet (one cycle per stride, as the chest twists
+	 *  over each leg). Real running BWC footage swings about +/-9-12 deg vertically. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="15"))
+	float SprintNodDegrees = 2.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="15"))
+	float SprintRockPitchDegrees = 5.f;
+
+	/** At a full sprint, the chest's yaw twist and roll are scaled by this (they speed up with the faster steps; this
+	 *  keeps the camera's turn rate near the real 80-110 deg/s RMS). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="2"))
+	float SprintTwistScale = 0.7f;
 
 	/** Stride multiplier while crouched. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0.3", ClampMax="1"))
@@ -265,6 +284,19 @@ public:
 	/** How much light leaks into the streaks/glare (convolution Scatter Dispersion). Higher = smearier image. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="1"))
 	float StreakScatter = 0.06f;
+
+	/** Near-field softness of a fixed-focus bodycam lens: things closer than ~30-40 cm (hands, gun, flashlight) are
+	 *  slightly soft, everything past ~1 m sharp. Blur diameter in pixels (at 1280 wide) at NearBlurAtCm; 0 = off.
+	 *  Off in sight view (the sights must stay crisp). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="12"))
+	float NearBlurPx = 2.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="10", ClampMax="100"))
+	float NearBlurAtCm = 35.f;
+
+	/** Where the fixed-focus lens is sharpest, cm (beyond the hyperfocal-ish distance the blur stays tiny). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="50", ClampMax="2000"))
+	float FocusDistanceCm = 300.f;
 
 	// ---------- Exposure ----------
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="0.1", ClampMax="20"))
@@ -782,6 +814,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="0", ClampMax="2"))
 	float NoiseGainScale = 1.f;
 
+	/** Extra noise in really dark scenes only (grows with the square of the exposure gain), on top of NoiseGainScale:
+	 *  night chest-cam footage is noticeably grainier in the dark areas. 0.35 = +35% at full gain; day unchanged. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="0", ClampMax="2"))
+	float NightNoiseBoost = 0.35f;
+
 	/** Encoder smear: fine detail low-passed in 8x8 blocks, most in dark and flat areas. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="0", ClampMax="1"))
 	float CompressionSmear = 0.55f;
@@ -814,8 +851,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="0", ClampMax="1"))
 	float Desaturate = 0.3f;
 
-	/** Green-cyan cast in the shadows of dark scenes (street-light night footage). Grows with exposure gain. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="0", ClampMax="1"))
+	/** Slight magenta cast in the shadows of dark scenes, growing with exposure gain (real night chest-cam footage: the
+	 *  cheap sensor's dark level sits a little high in red and blue). Negative = the older green-cyan cast. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="-1", ClampMax="1"))
 	float NightShadowTint = 0.5f;
 
 	/** Slight softness above 720p, like a 720p/1080p low-bitrate recording. */

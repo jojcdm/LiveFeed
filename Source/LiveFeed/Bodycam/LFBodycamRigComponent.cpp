@@ -393,9 +393,10 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 	// ---- Footsteps: driven by distance travelled, each one an impulse into springs ----
 	if (bGrounded)
 	{
-		float StrideLen = FMath::Lerp(S->WalkStrideCm, S->SprintStrideCm, SprintBlend);
-		StrideLen *= bCrouched ? S->CrouchStrideScale : 1.f;
-		StrideLen *= FMath::Clamp(0.7f + 0.3f * SpeedRatio, 0.7f, 1.1f);
+		float StrideLen = S->WalkStrideCm * (bCrouched ? S->CrouchStrideScale : 1.f) * FMath::Clamp(0.7f + 0.3f * SpeedRatio, 0.7f, 1.1f);
+		// Sprinting: a fixed step rate (real runners raise cadence to ~3.75-4 steps/s), so the stride follows the speed.
+		const float SprintStride = S->SprintStepsPerSecond > 0.f ? FMath::Max(Speed2D, 1.f) / S->SprintStepsPerSecond : S->SprintStrideCm * 1.1f;
+		StrideLen = FMath::Lerp(StrideLen, SprintStride, SprintBlend);
 		if (Speed2D < 10.f)
 		{
 			DistAccum = StrideLen * 0.5f;   // first step lands half a stride after starting to move
@@ -451,6 +452,9 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 		StrideRoll = (FootSide * FMath::Sin(PI * StepPhase) * StrideRollAmp + StepJitter) * StrideWeight
 			* (bCrouched ? S->CrouchStepScale : 1.f);
 		// Standing: slow breathing (~0.25 Hz) plus a random weight-shift drift; RMS ~= IdleSwayDegrees.
+		// Sprint swing: a nod down at each footfall plus a pitch rock alternating with the feet.
+		SprintPitch = SprintBlend * StrideWeight * SprintStepVar
+			* (-S->SprintNodDegrees * FMath::Cos(2.f * PI * StepPhase) + FootSide * S->SprintRockPitchDegrees * FMath::Sin(PI * StepPhase));
 		const float Idle = S->IdleSwayDegrees * (1.f - StrideWeight);
 		const float Tb = TimeAccum * 2.f * PI * 0.25f;
 		IdleSway.X = Idle * (0.8f * FMath::Sin(Tb) + 1.4f * FMath::PerlinNoise1D(TimeAccum * 0.09f + 11.f));
@@ -497,11 +501,12 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 	const float BodyPitch = AimPitch * S->PitchFollow;
 	Loc = FRotator(BodyPitch * 0.35f, 0.f, 0.f).RotateVector(Loc);
 
+	const float SprintTwist = FMath::Lerp(1.f, S->SprintTwistScale, SprintBlend);
 	FRotator Rot;
 	Rot.Pitch = BodyPitch + S->MountPitchBias + LookSpring.Offset.X + RecoilSpring.Offset.X + WeaponCameraKick.Pitch
-		+ StepRotSpring.Offset.X + MRot.X + BreathPitch + WalkNoisePitch + InertiaPitch;
-	Rot.Yaw = LookSpring.Offset.Y + RecoilSpring.Offset.Y + WeaponCameraKick.Yaw + MRot.Y + BreathYaw + WalkNoiseYaw;
-	Rot.Roll = CurrentLean * S->LeanRollDegrees + StepRotSpring.Offset.Y + MRot.Z + TurnRoll + InertiaRoll + WeaponCameraKick.Roll;
+		+ StepRotSpring.Offset.X + MRot.X + BreathPitch + WalkNoisePitch + InertiaPitch + SprintPitch;
+	Rot.Yaw = LookSpring.Offset.Y + RecoilSpring.Offset.Y + WeaponCameraKick.Yaw + MRot.Y * SprintTwist + BreathYaw + WalkNoiseYaw;
+	Rot.Roll = CurrentLean * S->LeanRollDegrees + (StepRotSpring.Offset.Y + MRot.Z) * SprintTwist + TurnRoll + InertiaRoll + WeaponCameraKick.Roll;
 
 	FVector ChestLocation;
 	FRotator ChestRotation;
@@ -530,9 +535,9 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 		// Aiming the handgun, the chest comes forward over the gun: less lens up-tilt, so the gun shows high in frame.
 		const float PitchBias = FMath::Lerp(S->MountPitchBias, S->AimMountPitchBias, Char->GetAimAlpha());
 		Rot = FRotator(BodyPitch + PitchBias + LookSpring.Offset.X + RecoilSpring.Offset.X + WeaponCameraKick.Pitch
-				+ ChestRotation.Pitch * S->ChestRotationFollow,
-			LookSpring.Offset.Y + RecoilSpring.Offset.Y + WeaponCameraKick.Yaw + MocapTwist * MocapWeight * S->ChestTwistFromMocap,
-			LeanRotation.Roll + ChestRotation.Roll * S->ChestRotationFollow + StrideRoll + IdleSway.Y + WeaponCameraKick.Roll);
+				+ ChestRotation.Pitch * S->ChestRotationFollow + SprintPitch,
+			LookSpring.Offset.Y + RecoilSpring.Offset.Y + WeaponCameraKick.Yaw + MocapTwist * MocapWeight * S->ChestTwistFromMocap * SprintTwist,
+			LeanRotation.Roll + (ChestRotation.Roll * S->ChestRotationFollow + StrideRoll) * SprintTwist + IdleSway.Y + WeaponCameraKick.Roll);
 		Rot.Pitch += IdleSway.X;
 	}
 	// Recoil shoves the chest (and the camera on it) back a little.
@@ -562,6 +567,7 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 	if (Camera)
 	{
 		Camera->SetFieldOfView(FMath::Lerp(S->FieldOfView, S->SightViewFOV, SightA));
+		UpdateNearBlur(SightA);
 		// Turn rate for the encoder-starve effect.
 		const FQuat CamQ = Camera->GetComponentQuat();
 		if (bHaveCamQuat)
@@ -611,6 +617,7 @@ void ULFBodycamRigComponent::FireFootstep(float Speed2D, float SpeedRatio, bool 
 		StrideRollAmp = S->StrideRollDegrees * FMath::FRandRange(1.f - S->StrideRollVariation, 1.f + S->StrideRollVariation);
 	}
 	StepJitterTarget = FMath::FRandRange(-1.f, 1.f) * S->StepRollJitterDegrees;
+	SprintStepVar = FMath::FRandRange(0.8f, 1.2f);
 
 	float Intensity = FMath::Clamp(SpeedRatio, 0.f, 1.3f);
 	Intensity *= FMath::Lerp(1.f, S->SprintStepScale, SprintBlend);
@@ -693,6 +700,37 @@ void ULFBodycamRigComponent::SampleMocap(float StepPhase, FVector& OutPos, FVect
 	OutRot = FVector(LFMocap::Sample(St.Ch[3], U), M * LFMocap::Sample(St.Ch[4], U), M * LFMocap::Sample(St.Ch[5], U));
 }
 
+float ULFBodycamRigComponent::NearBlurPxAt(float DepthCm, float NearBlurPx, float AtCm, float FocusCm)
+{
+	// Thin lens focused at FocusCm: the blur circle grows as (FocusCm / depth - 1). Same as the lens material's pass.
+	if (NearBlurPx <= 0.f || AtCm >= FocusCm)
+	{
+		return 0.f;
+	}
+	const float Ratio = FMath::Max(FocusCm / FMath::Max(DepthCm, 1.f) - 1.f, 0.f) / FMath::Max(FocusCm / AtCm - 1.f, 0.01f);
+	return NearBlurPx * FMath::Min(Ratio, 2.f);
+}
+
+void ULFBodycamRigComponent::UpdateNearBlur(float SightAlpha)
+{
+	if (!Camera)
+	{
+		return;
+	}
+	const ULFBodycamSettings* S = GetSettings();
+	// Done in the lens material after tonemapping (engine depth of field changes what the auto exposure meters: it
+	// darkened night scenes by a third). The engine's own depth of field stays off (0 focal distance).
+	FPostProcessSettings& PP = Camera->PostProcessSettings;
+	PP.bOverride_DepthOfFieldFocalDistance = true;
+	PP.DepthOfFieldFocalDistance = 0.f;
+	if (LensMID)
+	{
+		LensMID->SetScalarParameterValue(TEXT("NearBlurPx"), S->NearBlurPx * (1.f - SightAlpha));
+		LensMID->SetScalarParameterValue(TEXT("NearAtCm"), S->NearBlurAtCm);
+		LensMID->SetScalarParameterValue(TEXT("FocusCm"), S->FocusDistanceCm);
+	}
+}
+
 void ULFBodycamRigComponent::ApplyPostProcess()
 {
 	if (!Camera)
@@ -750,9 +788,8 @@ void ULFBodycamRigComponent::ApplyPostProcess()
 	PP.SceneFringeIntensity = 0.f;
 	PP.bOverride_FilmGrainIntensity = true;
 	PP.FilmGrainIntensity = 0.f;
-	// Fixed-focus bodycam lens: no depth of field (0 focal distance disables DOF).
-	PP.bOverride_DepthOfFieldFocalDistance = true;
-	PP.DepthOfFieldFocalDistance = 0.f;
+	// Fixed-focus bodycam lens: only the near field is soft (UpdateNearBlur, every frame).
+	UpdateNearBlur(0.f);
 
 	PP.bOverride_MotionBlurAmount = true;
 	PP.MotionBlurAmount = S->MotionBlur;
@@ -821,5 +858,6 @@ void ULFBodycamRigComponent::ApplyPostProcess()
 		FootageMID->SetScalarParameterValue(TEXT("Knee"), S->HighlightKnee);
 		FootageMID->SetScalarParameterValue(TEXT("Desaturate"), S->Desaturate);
 		FootageMID->SetScalarParameterValue(TEXT("NightTint"), S->NightShadowTint);
+		FootageMID->SetScalarParameterValue(TEXT("NightNoise"), S->NightNoiseBoost);
 	}
 }

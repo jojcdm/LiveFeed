@@ -59,6 +59,10 @@ public:
 
 	FLFOnFootstep OnFootstep;
 
+	/** Near-field blur diameter (pixels of a 1280-wide frame) at DepthCm for a fixed-focus lens focused at FocusCm that
+	 *  blurs AtCm by NearBlurPx; at most twice NearBlurPx. The lens material does the same per pixel. */
+	static float NearBlurPxAt(float DepthCm, float NearBlurPx, float AtCm, float FocusCm);
+
 protected:
 	UPROPERTY(Transient)
 	TObjectPtr<UCameraComponent> Camera;
@@ -86,6 +90,8 @@ private:
 	int32 ChestIndex = INDEX_NONE;
 	FTransform ReferenceChest;
 	void ApplyPostProcess();
+	/** Near-field softness of the fixed-focus lens (off in sight view). */
+	void UpdateNearBlur(float SightAlpha);
 	void UpdateRig(float DeltaTime);
 	void FireFootstep(float Speed2D, float SpeedRatio, bool bCrouched);
 	void PickMocapStride(float Speed2D, bool bCrouched);
@@ -129,6 +135,8 @@ private:
 	float StrideRoll = 0.f;          // chest-bone mode extra roll (deg)
 	FVector2D IdleSway = FVector2D::ZeroVector;   // chest-bone mode standing sway (pitch, roll deg)
 	float MocapTwist = 0.f;                   // recorded chest yaw at 1x (deg), used in chest-bone mode
+	float SprintStepVar = 1.f;                // this step's sprint-swing strength (random per footfall)
+	float SprintPitch = 0.f;                  // sprint swing layer, pitch deg
 
 	// Body inertia
 	FVector LastVelocity = FVector::ZeroVector;
