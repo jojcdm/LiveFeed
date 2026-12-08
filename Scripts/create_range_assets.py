@@ -249,36 +249,55 @@ def build_hole():
 # opacity = |instance Z axis| / 100. The noise drifts with the card's position. Soft fade against geometry.
 
 SMOKE_HLSL = r"""
-// A soft, wispy smoke card: value noise (drifting with the puff's world position) both breaks the density into
-// threads and pushes the round edge around, so no card reads as a disc. Very thin overall; it shows in a strong beam.
-float2 q = UV * 2.6 + float2(P.x + P.y, P.z) * 0.02;
-float n = 0.0;
-float n2 = 0.0;
-float a = 0.5;
-for (int o = 0; o < 4; o++)
+// Soft, fluid smoke card (2026-12-08 rework: "more fluid, less patterned, higher quality"). Smooth 3D value noise
+// with quintic fade and rotated octaves (no grid-aligned blocks), domain-warped by itself so the density curls like
+// stirred smoke, and evolving over time (T) so a puff's texture flows while it lives. Sampled in 3D at the card's
+// world position (P), so every puff, and every moment of a puff, shows different smoke. Gaussian falloff pushed
+// around by the warp: no card reads as a disc, and the card's square edge is never reached. Faded out where the
+// card is very close to the lens (D), where a flat card would show.
+struct FLFSmokeNoise
 {
-    float2 i0 = floor(q);
-    float2 f = frac(q);
-    f = f * f * (3.0 - 2.0 * f);
-    float2 k = float2(127.1, 311.7);
-    float h00 = frac(sin(dot(i0, k)) * 43758.5453);
-    float h10 = frac(sin(dot(i0 + float2(1, 0), k)) * 43758.5453);
-    float h01 = frac(sin(dot(i0 + float2(0, 1), k)) * 43758.5453);
-    float h11 = frac(sin(dot(i0 + float2(1, 1), k)) * 43758.5453);
-    float v = lerp(lerp(h00, h10, f.x), lerp(h01, h11, f.x), f.y);
-    n += a * v;
-    n2 += a * frac(v * 7.31 + 0.37);
-    q = q * 2.1 + float2(1.7, 9.2);
-    a *= 0.5;
-}
-float2 c = UV - 0.5 + (float2(n, n2) - 0.47) * 0.45;
-float r = length(c) * 2.0;
-float soft = saturate(1.0 - r);
-soft = soft * soft;
-float wisp = saturate((n - 0.3) * 2.4);
-wisp *= wisp;
+    float H(float3 p)
+    {
+        p = frac(p * 0.3183099 + 0.1);
+        p *= 17.0;
+        return frac(p.x * p.y * p.z * (p.x + p.y + p.z));
+    }
+    float N(float3 x)
+    {
+        float3 i = floor(x);
+        float3 f = frac(x);
+        f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+        return lerp(lerp(lerp(H(i), H(i + float3(1, 0, 0)), f.x), lerp(H(i + float3(0, 1, 0)), H(i + float3(1, 1, 0)), f.x), f.y),
+                    lerp(lerp(H(i + float3(0, 0, 1)), H(i + float3(1, 0, 1)), f.x), lerp(H(i + float3(0, 1, 1)), H(i + float3(1, 1, 1)), f.x), f.y), f.z);
+    }
+    float Fbm(float3 x)
+    {
+        const float3x3 m = float3x3(0.00, 0.80, 0.60, -0.80, 0.36, -0.48, -0.60, -0.48, 0.64);
+        float s = 0.0;
+        float a = 0.5;
+        for (int o = 0; o < 5; o++)
+        {
+            s += a * N(x);
+            x = mul(m, x) * 2.03 + 1.7;
+            a *= 0.5;
+        }
+        return s / 0.97;
+    }
+};
+FLFSmokeNoise sn;
+float2 c = UV - 0.5;
+float t = T * 0.22;
+float3 q = float3(c * 2.4, 0.0) + P * 0.045 + float3(0.0, 0.0, t);
+float2 w = float2(sn.Fbm(q + float3(1.7, 9.2, 0.5 * t)), sn.Fbm(q + float3(8.3, 2.8, -0.4 * t))) - 0.5;
+float d = sn.Fbm(q + float3(w * 1.8, 0.0));
+float2 cw = c + w * 0.2;
+float r2 = dot(cw, cw) * 4.0;                       // 0 at the centre, ~1 at the card's edge
+float body = exp(-r2 * 3.0) * saturate(1.0 - r2);   // gaussian, reaching 0 before the edge
+float dens = body * saturate(0.15 + 1.7 * (d - 0.32));
 float alpha = saturate(length(Z) / 100.0);
-return alpha * soft * lerp(1.0, wisp, 0.85);
+float nearFade = saturate((D - 12.0) / 25.0);
+return alpha * dens * nearFade;
 """
 
 
@@ -290,7 +309,7 @@ def build_smoke():
     mat.set_editor_property("translucency_lighting_mode", unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
     mat.set_editor_property("two_sided", True)
     mat.set_editor_property("used_with_instanced_static_meshes", True)
-    c = custom(mat, SMOKE_HLSL, ["UV", "P", "Z"], unreal.CustomMaterialOutputType.CMOT_FLOAT1, desc="SmokeDensity")
+    c = custom(mat, SMOKE_HLSL, ["UV", "P", "Z", "T", "D"], unreal.CustomMaterialOutputType.CMOT_FLOAT1, desc="SmokeDensity")
     uv = MEL.create_material_expression(mat, unreal.MaterialExpressionTextureCoordinate, -800, -100)
     MEL.connect_material_expressions(uv, "", c, "UV")
     origin = MEL.create_material_expression(mat, unreal.MaterialExpressionConstant3Vector, -1100, 0)
@@ -307,6 +326,10 @@ def build_smoke():
     zax.set_editor_property("transform_type", unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD)
     MEL.connect_material_expressions(up, "", zax, "")
     MEL.connect_material_expressions(zax, "", c, "Z")
+    tm = MEL.create_material_expression(mat, unreal.MaterialExpressionTime, -800, 240)
+    MEL.connect_material_expressions(tm, "", c, "T")
+    pd = MEL.create_material_expression(mat, unreal.MaterialExpressionPixelDepth, -800, 320)
+    MEL.connect_material_expressions(pd, "", c, "D")
     fade = MEL.create_material_expression(mat, unreal.MaterialExpressionDepthFade, 50, 60)
     MEL.connect_material_expressions(c, "", fade, "Opacity")
     MEL.connect_material_expressions(scalar(mat, "SoftFade", 25.0, -150, 200, "Smoke"), "", fade, "FadeDistance")
@@ -319,7 +342,6 @@ def build_smoke():
     one.set_editor_property("r", 1.0)
     MEL.connect_material_property(one, "", unreal.MaterialProperty.MP_ROUGHNESS)
     finish(mat, path)
-
 
 UNIFORM_HLSL = r"""
 // Bare hands below the cuffs. The cuff is a plane across the forearm (reference pose of the mannequin, both arms

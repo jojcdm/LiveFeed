@@ -151,4 +151,102 @@ bool FLFReloadTenInARow::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLFReloadNewMagazineSeen, "LiveFeed.Bodycam.ReloadNewMagazineSeen",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FLFReloadNewMagazineSeen::RunTest(const FString&)
+{
+	// The LF-9 reload with a separate magazine: the empty one drops free as its own object, the new one is in the
+	// support hand from the pouch to the magwell (in front of the chest, never inside it), goes up the well and seats,
+	// and then the gun's own magazine is back and the hand's copy is gone.
+	LFReloadTests::FTestWorld W;
+	W.World->SpawnActor<ALFRangeManager>();
+	APlayerController* PC = W.World->SpawnActor<APlayerController>();
+	ALFBodycamCharacter* Char = W.World->SpawnActor<ALFBodycamCharacter>(FVector(0.f, 0.f, 100.f), FRotator::ZeroRotator);
+	if (!TestNotNull(TEXT("character spawned"), Char) || !TestNotNull(TEXT("controller spawned"), PC))
+	{
+		return false;
+	}
+	PC->SetAsLocalPlayerController();
+	PC->Possess(Char);
+	W.Tick(1.5f, Char);
+	if (!Char->IsLF9() || !Char->GetHandMagazine())
+	{
+		AddWarning(TEXT("LF-9 (or its magazine slot) not available: nothing to check"));
+		Char->Destroy();
+		PC->Destroy();
+		return true;
+	}
+	ULFWeaponDynamicsComponent* C = Char->GetWeaponDynamics();
+	C->TryFire();
+	W.Tick(0.3f, Char);
+	TestTrue(TEXT("reload started"), Char->TryStartReload());
+	const float D = C->IsTacticalReload() ? C->GetProfile().TacticalReloadSeconds : C->GetProfile().EmptyReloadSeconds;
+	const ALFBodycamCharacter::FReloadMagState& M = Char->GetReloadMagState();
+
+	bool bSawDrop = false, bSawCarry = false, bSawInsert = false, bHandOnMag = true, bGunMagHiddenWhileOut = true;
+	float MinAheadCm = 1e6f, PrevOut = 1e6f, MaxHandErr = 0.f;
+	bool bOutNeverRises = true;
+	FVector DropStart = FVector::ZeroVector;
+	for (int32 Frame = 0; Frame < FMath::CeilToInt(D * 60.f) + 30 && Char->IsReloading(); ++Frame)
+	{
+		W.Tick(1.f / 60.f, Char);
+		const float U = M.Phase;
+		if (M.bOldMagDropped && M.DroppedMag.IsValid() && !bSawDrop)
+		{
+			bSawDrop = true;
+			DropStart = M.DroppedMag->GetActorLocation();
+		}
+		if (M.bHandMagVisible)
+		{
+			bGunMagHiddenWhileOut &= !M.bGunMagVisible;
+			TestTrue(TEXT("hand magazine component shown while held"), Char->GetHandMagazine()->IsVisible());
+			FTransform Grip; FVector SupportHand; float OnGun = 1.f;
+			if (Char->GetHandgunIK(Grip, SupportHand, OnGun))
+			{
+				const float Err = float(FVector::Dist(SupportHand, M.HandOnMagWorld));
+				MaxHandErr = FMath::Max(MaxHandErr, Err);
+				bHandOnMag &= Err < 0.5f;
+			}
+			if (U >= 0.42f)
+			{
+				bSawCarry = true;
+				MinAheadCm = FMath::Min(MinAheadCm, float(M.HandMagTopInBody.X));
+			}
+			if (U >= 0.6f)
+			{
+				bSawInsert = true;
+				// (until the seat, where it overtravels 1.5 mm past the catch and settles back)
+				bOutNeverRises &= U >= 0.7f || M.HandMagOutCm <= PrevOut + 0.01f;
+				PrevOut = M.HandMagOutCm;
+			}
+		}
+	}
+	AddInfo(FString::Printf(TEXT("reload %.1f s: new magazine at least %.1f cm in front of the shoulders while carried; hand target off the magazine by at most %.2f cm"),
+		D, MinAheadCm, MaxHandErr));
+	TestTrue(TEXT("the empty magazine dropped as its own object"), bSawDrop);
+	TestTrue(TEXT("the new magazine was carried up from the pouch"), bSawCarry);
+	TestTrue(TEXT("the new magazine went up the magwell"), bSawInsert);
+	TestTrue(TEXT("the support hand holds the new magazine (target on it)"), bHandOnMag);
+	TestTrue(TEXT("no magazine shown in the gun while the new one is out"), bGunMagHiddenWhileOut);
+	TestTrue(TEXT("the new magazine only moves inward once lined up"), bOutNeverRises);
+	// The pouch sits on the belt surface 12 cm ahead of the shoulder line; from there it only goes further out.
+	TestTrue(TEXT("carried in front of the body (never behind the belt surface the pouch is on)"), MinAheadCm >= 11.f);
+	TestFalse(TEXT("reload finished"), Char->IsReloading());
+	TestTrue(TEXT("seated: the gun's own magazine is back"), M.bGunMagVisible && !M.bHandMagVisible && M.HandMagOutCm == 0.f);
+	TestFalse(TEXT("the hand's copy is hidden after the reload"), Char->GetHandMagazine()->IsVisible());
+	TestEqual(TEXT("gun topped up"), C->GetRoundsLoaded(), C->GetProfile().MagazineCapacity + 1);
+	if (bSawDrop && M.DroppedMag.IsValid())
+	{
+		const float Fell = float(DropStart.Z - M.DroppedMag->GetActorLocation().Z);
+		AddInfo(FString::Printf(TEXT("dropped magazine fell %.0f cm"), Fell));
+		if (Fell < 5.f)
+		{
+			AddWarning(TEXT("the dropped magazine did not fall in this bare test world (no physics tick?)"));
+		}
+	}
+	Char->Destroy();
+	PC->Destroy();
+	return true;
+}
+
 #endif

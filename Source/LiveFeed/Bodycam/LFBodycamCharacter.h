@@ -130,6 +130,22 @@ public:
 	 *  says why. Returns true if the reload started. */
 	bool TryStartReload();
 	bool IsReloading() const { return GunState == ELFGunState::Reloading; }
+
+	/** Reload magazines, for tests and the debug readout. */
+	struct FReloadMagState
+	{
+		float Phase = 0.f;              // reload progress 0..1 (0 when not reloading)
+		bool bGunMagVisible = true;     // the magazine in the gun (seated, or sliding out)
+		bool bHandMagVisible = false;   // the new magazine, separate, in the support hand
+		bool bOldMagDropped = false;    // the empty one has been let go as its own physics object
+		float HandMagOutCm = 0.f;       // how far below its seat the new magazine is, along the magwell (0 = seated)
+		FVector HandMagTopWorld = FVector::ZeroVector;
+		FVector HandOnMagWorld = FVector::ZeroVector;   // where the support hand's wrist is told to be to hold it
+		FVector HandMagTopInBody = FVector::ZeroVector; // body frame (X forward from the shoulders, Z up), cm
+		TWeakObjectPtr<AActor> DroppedMag;
+	};
+	const FReloadMagState& GetReloadMagState() const { return MagState; }
+	USkeletalMeshComponent* GetHandMagazine() const { return HandMagazine; }
 	ULFWeaponDynamicsComponent* GetWeaponDynamics() const { return WeaponDynamics; }
 
 protected:
@@ -148,6 +164,11 @@ protected:
 	/** The pistol: a poseable mesh so the slide and magazine bones can move. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Weapon")
 	TObjectPtr<UPoseableMeshComponent> PistolMesh;
+
+	/** The new magazine during a reload (LF-9): a second copy of the gun mesh showing only its magazine part, attached
+	 *  to the gun and moved by the support hand from the pouch into the magwell. Made in SetupPistol. */
+	UPROPERTY(Transient)
+	TObjectPtr<USkeletalMeshComponent> HandMagazine;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Weapon")
 	TObjectPtr<USpotLightComponent> Flashlight;
@@ -352,6 +373,13 @@ private:
 	FVector BarrelRestLocation = FVector::ZeroVector;
 	FVector MagazineRestLocation = FVector::ZeroVector;
 	float MagazineDropCm = 0.f;    // the stripped magazine falling out of the well
+	int32 MagazineSlot = INDEX_NONE;   // the LF-9's magazine material slot (the only part HandMagazine shows)
+	FReloadMagState MagState;
+	float ChestCamAheadOfEyeCm = -3.6f;
+	FRotator AppliedSway = FRotator::ZeroRotator;   // the hold sway actually put on the gun this frame   // chest lens ahead of the eyes along the look (measured each frame)
+	void UpdateReloadMagazines(float U, float D, const FTransform& BodyFrame);
+	void DropOldMagazine(const FTransform& MeshWorld, const FVector& Velocity);
+	USkeletalMeshComponent* MakeMagazineOnly(UObject* Outer, FName Name) const;
 	FVector LF9NotchInMesh = FVector::ZeroVector;   // RearSightNotch marker, LF-9 mesh space
 	bool bLF9 = false;
 	float TriggerPull = 0.f;       // 0 = forward, 1 = pulled through TriggerPullMm

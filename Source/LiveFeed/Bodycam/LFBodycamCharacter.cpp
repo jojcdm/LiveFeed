@@ -11,6 +11,7 @@
 #include "Weapon/LFWeaponProfile.h"
 #include "Weapon/LFHoldMotion.h"
 #include "Camera/CameraComponent.h"
+#include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/PoseableMeshComponent.h"
@@ -961,6 +962,31 @@ void ALFBodycamCharacter::SetupPistol()
 	{
 		LF9NotchInMesh = PistolMesh->GetBoneLocationByName(TEXT("RearSightNotch"), EBoneSpaces::ComponentSpace);
 	}
+	if (bLF9 && GetNetMode() != NM_DedicatedServer)
+	{
+		// The LF-9's parts each have their own material slot: find the magazine's.
+		const TArray<FSkeletalMaterial>& Slots = Pistol->GetMaterials();
+		for (int32 i = 0; i < Slots.Num(); ++i)
+		{
+			if (Slots[i].MaterialSlotName.ToString().Contains(TEXT("Magazine"))
+				|| (Slots[i].MaterialInterface && Slots[i].MaterialInterface->GetName().Contains(TEXT("Magazine"))))
+			{
+				MagazineSlot = i;
+				break;
+			}
+		}
+		if (MagazineSlot == INDEX_NONE)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("LIVE FEED: LF-9 has no Magazine material slot; the reload shows no separate magazine."));
+		}
+		else if (!HandMagazine)
+		{
+			HandMagazine = MakeMagazineOnly(this, TEXT("HandMagazine"));
+			HandMagazine->SetupAttachment(PistolMesh);
+			HandMagazine->RegisterComponent();
+			HandMagazine->SetVisibility(false);
+		}
+	}
 	if (HasAuthority())
 	{
 		GunState = ELFGunState::Ready;
@@ -1302,6 +1328,171 @@ namespace LFHandgun
 	}
 }
 
+USkeletalMeshComponent* ALFBodycamCharacter::MakeMagazineOnly(UObject* Outer, FName Name) const
+{
+	// A copy of the gun mesh in its reference pose (magazine seated) with every part but the magazine hidden.
+	USkeletalMeshComponent* M = NewObject<USkeletalMeshComponent>(Outer, Name);
+	M->SetSkinnedAssetAndUpdate(PistolMesh->GetSkinnedAsset());
+	M->SetAnimationMode(EAnimationMode::AnimationCustomMode);
+	M->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	M->SetGenerateOverlapEvents(false);
+	M->SetCastShadow(true);
+	const int32 NumSlots = PistolMesh->GetSkinnedAsset()->GetMaterials().Num();
+	for (int32 Lod = 0; Lod < FMath::Max(M->GetNumLODs(), 1); ++Lod)
+	{
+		for (int32 i = 0; i < NumSlots; ++i)
+		{
+			M->ShowMaterialSection(i, i, i == MagazineSlot, Lod);
+		}
+	}
+	return M;
+}
+
+void ALFBodycamCharacter::DropOldMagazine(const FTransform& MeshWorld, const FVector& Velocity)
+{
+	// The empty magazine falls free of the gun as its own object: a physics box the size of the magazine carrying the
+	// magazine-only mesh. It bounces off the floor and is cleaned up after DroppedMagazineLifeSeconds. Cosmetic: each
+	// machine drops its own.
+	const ULFBodycamSettings* S = GetBodycamSettings();
+	UWorld* World = GetWorld();
+	if (!World || GetNetMode() == NM_DedicatedServer || MagazineSlot == INDEX_NONE)
+	{
+		return;
+	}
+	const FVector Down = S->LF9MagazineDropDir.GetSafeNormal();
+	const FQuat MagQ = FRotationMatrix::MakeFromZY(-Down, FVector(0.f, 1.f, 0.f)).ToQuat();   // mag frame in the mesh
+	const FVector CentreMesh = S->LF9MagTopCm + Down * (0.5f * S->LF9MagLengthCm);
+	const FTransform BoxInMesh(MagQ, CentreMesh);
+	const FTransform BoxWorld = BoxInMesh * MeshWorld;
+
+	FActorSpawnParameters P;
+	P.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	P.ObjectFlags |= RF_Transient;
+	AActor* Mag = World->SpawnActor<AActor>(AActor::StaticClass(), BoxWorld, P);
+	if (!Mag)
+	{
+		return;
+	}
+	Mag->SetReplicates(false);
+	UBoxComponent* Box = NewObject<UBoxComponent>(Mag, TEXT("MagBody"));
+	// 27 x 20 mm body (33 x 25 base plate), along the magazine's own axes.
+	Box->SetBoxExtent(FVector(1.15f, 1.45f, 0.5f * S->LF9MagLengthCm));
+	Box->SetCollisionProfileName(TEXT("PhysicsActor"));
+	Box->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+	Box->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+	Box->SetCollisionResponseToChannel(ECC_Visibility, ECR_Ignore);
+	Box->SetHiddenInGame(true);
+	Box->BodyInstance.bUseCCD = true;
+	Mag->SetRootComponent(Box);
+	Box->SetWorldTransform(BoxWorld);
+	Box->RegisterComponent();
+	USkeletalMeshComponent* Visual = MakeMagazineOnly(Mag, TEXT("MagVisual"));
+	Visual->SetupAttachment(Box);
+	Visual->SetRelativeTransform(BoxInMesh.Inverse());
+	Visual->RegisterComponent();
+	Box->SetSimulatePhysics(true);
+	Box->SetMassOverrideInKg(NAME_None, 0.09f, true);   // an empty 17-round steel magazine, ~90 g
+	Box->SetPhysicsLinearVelocity(Velocity);
+	Box->SetPhysicsAngularVelocityInDegrees(MeshWorld.TransformVectorNoScale(FVector(FMath::FRandRange(-120.f, 120.f), FMath::FRandRange(-60.f, 60.f), 0.f)));
+	Mag->SetLifeSpan(S->DroppedMagazineLifeSeconds);
+	MagState.DroppedMag = Mag;
+}
+
+void ALFBodycamCharacter::UpdateReloadMagazines(float U, float D, const FTransform& BodyFrame)
+{
+	// The reload, LF-9 (U = 0..1 over the reload's D seconds):
+	//  0.13-0.19  the magazine release: the empty magazine slides out of the well under gravity, then drops free as
+	//             its own physics object (DropOldMagazine).
+	//  0.36-0.42  the support hand, at the belt pouch, takes the new magazine (HandMagazine shows from here).
+	//  0.42-0.60  it brings it up in front of the chest lens and lines it up ReloadMagApproachCm below the magwell.
+	//  0.60-0.72  it pushes it up the well, overtravels 1.5 mm as it seats, and lets go. The gun's own magazine
+	//             (seated) takes over at 0.72; the rounds count at 0.75 (the slide release if it was locked open).
+	const ULFBodycamSettings* S = GetBodycamSettings();
+	using namespace LFHandgun;
+	const FVector Down = S->LF9MagazineDropDir.GetSafeNormal();
+	const FTransform MeshWorld = GetPistolMeshRelative() * HandgunGrip;   // the gun this frame (as the IK will place it)
+	const FQuat MagQ = FRotationMatrix::MakeFromZY(-Down, FVector(0.f, 1.f, 0.f)).ToQuat();
+	const FTransform MagFrameInMesh(MagQ, S->LF9MagTopCm);   // the magazine's own frame, seated, in the gun mesh
+
+	MagState.Phase = U;
+	MagState.bGunMagVisible = true;
+	MagState.bHandMagVisible = false;
+	MagState.HandMagOutCm = 0.f;
+	MagazineDropCm = 0.f;
+
+	constexpr float ReleaseU = 0.13f, DropU = 0.19f, GraspU = 0.36f, LiftU = 0.42f, LinedUpU = 0.60f, SeatU = 0.70f, LetGoU = 0.72f;
+	if (U >= ReleaseU && U < DropU)
+	{
+		const float Fall = (U - ReleaseU) * D;
+		MagazineDropCm = 0.5f * 981.f * Fall * Fall;
+	}
+	if (U >= DropU && !MagState.bOldMagDropped)
+	{
+		MagState.bOldMagDropped = true;
+		const float Fall = (DropU - ReleaseU) * D;
+		const FTransform Out = FTransform(Down * 0.5f * 981.f * Fall * Fall) * MeshWorld;
+		DropOldMagazine(Out, MeshWorld.TransformVectorNoScale(Down) * (981.f * Fall) + GetVelocity());
+	}
+	MagState.bGunMagVisible = U < DropU || U >= LetGoU;
+
+	// The new magazine, as a transform of the magazine-only mesh relative to the gun mesh (identity = seated).
+	FTransform Rel = FTransform::Identity;
+	bool bShow = false;
+	if (U >= GraspU && U < LetGoU)
+	{
+		bShow = true;
+		// At the pouch: upright on the belt, front facing forward, held so the hand point is at MagPouch.
+		const FQuat BodyQ = BodyFrame.GetRotation();
+		// Magazine frame in the pouch: Z up, Y forward, X to the body's left (as in the gun, muzzle forward).
+		const FQuat PouchQ = FRotationMatrix::MakeFromZY(BodyQ.GetUpVector(), BodyQ.GetForwardVector()).ToQuat();
+		const FVector HandW = BodyFrame.TransformPosition(S->MagPouch);
+		const FVector PouchTop = HandW - PouchQ.RotateVector(S->LF9HandOnMagCm);
+		const FTransform PouchMagWorld(PouchQ, PouchTop);
+		const FTransform PouchRel = MagFrameInMesh.Inverse() * PouchMagWorld * MeshWorld.Inverse();
+		// Lined up below the magwell, and on the way in.
+		const float Approach = S->ReloadMagApproachCm;
+		float Out = Approach;
+		if (U >= LinedUpU)
+		{
+			const float In = Phase(U, LinedUpU, SeatU);
+			Out = FMath::Lerp(Approach, 0.f, In);
+			if (U >= SeatU)
+			{
+				// Seat: a short overtravel past the catch and back.
+				Out = -0.15f * FMath::Sin(PI * FMath::Clamp((U - SeatU) / (LetGoU - SeatU), 0.f, 1.f));
+			}
+		}
+		const FTransform LinedRel(Down * Out);
+		if (U < LiftU)
+		{
+			Rel = PouchRel;
+		}
+		else
+		{
+			// Up from the belt to below the magwell: a smooth blend, bowed out in front of the chest so neither the
+			// hand nor the magazine passes through the body.
+			const float A = Phase(U, LiftU, LinedUpU);
+			Rel.Blend(PouchRel, LinedRel, A);
+			const FVector Bow = MeshWorld.InverseTransformVectorNoScale(BodyFrame.GetRotation().GetForwardVector()) * (14.f * FMath::Sin(PI * A));
+			Rel.AddToTranslation(Bow);
+		}
+		MagState.HandMagOutCm = U >= LiftU ? Out : Approach + 20.f;
+	}
+	MagState.bHandMagVisible = bShow;
+
+	const FTransform MagMeshWorld = Rel * MeshWorld;
+	const FTransform MagFrameWorld = MagFrameInMesh * MagMeshWorld;
+	MagState.HandMagTopWorld = MagFrameWorld.GetLocation();
+	// Before it has the magazine the hand is on its way to the pouch.
+	MagState.HandOnMagWorld = U < GraspU ? BodyFrame.TransformPosition(S->MagPouch) : MagFrameWorld.TransformPosition(S->LF9HandOnMagCm);
+	MagState.HandMagTopInBody = BodyFrame.InverseTransformPosition(MagState.HandMagTopWorld);
+	if (HandMagazine)
+	{
+		HandMagazine->SetRelativeTransform(Rel);
+		HandMagazine->SetVisibility(bShow && bGunVisible);
+	}
+}
+
 void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 {
 	using namespace LFHandgun;
@@ -1342,7 +1533,7 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 	const FPose Comp = Make(FRotator(CompFollow * 0.5f, 0.f, 0.f).RotateVector(S->CompressedGrip),
 		FRotator(S->CompressedPitch + CompFollow, 0.f, 0.f));
 
-	// Aimed: sights at eye level AimSightDistanceCm ahead of the eyes; the barrel converges (with lag) on the point
+	// Aimed: sights AimGunFromCameraCm ahead of the chest lens, AimGunDropCm below the eye line; the barrel converges (with lag) on the point
 	// under screen centre. The chest camera sits well below the eyes, so the sights never line up with it.
 	FPose Aimed = Low;
 	{
@@ -1355,9 +1546,15 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 			AimSpring.Reset(Look);
 			bAimSpringValid = true;
 		}
-		// The sights go out along the eye line (held AimGunDropCm low) as far as the arms reach, at most AimSightDistanceCm.
+		// The sights go out along the eye line (held AimGunDropCm low) as far as the arms reach, at most
+		// AimGunFromCameraCm in front of the chest lens. The lens sits a few cm behind or ahead of the eyes along the
+		// look (it depends on the stance); that offset is measured while the camera is on the chest.
+		if (BodycamCamera && SightAlpha <= 0.f)
+		{
+			ChestCamAheadOfEyeCm = FVector::DotProduct(BodycamCamera->GetComponentLocation() - Eye, Look);
+		}
 		const FVector EyeLine = Eye - Up * (S->AimGunDropCm * (1.f - SightAlpha));
-		const float MaxSight = FMath::Lerp(S->AimSightDistanceCm, S->SightViewSightCm, SightAlpha);
+		const float MaxSight = FMath::Lerp(FMath::Max(S->AimGunFromCameraCm + ChestCamAheadOfEyeCm, 20.f), S->SightViewSightCm, SightAlpha);
 		float SightDistance = MaxSight;
 		{
 			const FName GripSocket = S->RifleGripSocket;
@@ -1467,8 +1664,15 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 		const float InPose = Phase(U, 0.f, 0.15f) * (1.f - Phase(U, 0.85f, 1.f));
 		Out = Blend(Ready, ReloadPose, InPose);
 		ElbowTuckAlpha = FMath::Max(ElbowTuckAlpha, InPose * S->ReloadElbowTuck);
-		OnGun = FMath::Clamp(1.f - Phase(U, 0.15f, 0.3f) + Phase(U, 0.45f, 0.62f), 0.f, 1.f);
 		Support = S->MagPouch;
+		if (bLF9 && HandMagazine)
+		{
+			// The support hand leaves the gun at the magazine release, fetches the new magazine and carries it into the
+			// well (UpdateReloadMagazines, once the gun's place is known), then goes back onto the gun.
+			OnGun = FMath::Clamp(1.f - Phase(U, 0.12f, 0.24f) + Phase(U, 0.72f, 0.84f), 0.f, 1.f);
+			break;
+		}
+		OnGun = FMath::Clamp(1.f - Phase(U, 0.15f, 0.3f) + Phase(U, 0.45f, 0.62f), 0.f, 1.f);
 		bMagazineVisible = U < 0.2f || U >= 0.6f;
 		if (bLF9 && U >= 0.2f && U < 0.36f)
 		{
@@ -1498,14 +1702,39 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 	// The shot's flip, side kick and cant turn the gun about the grip (the wrist); hold sway turns the whole gun about
 	// the shoulders; the shot pushes it back along the barrel. Identical in both aim modes (see FLFHoldMotion).
 	const FRotator Dev = WeaponDynamics->GetAimDeviation();
-	const FRotator Sway = WeaponDynamics->GetSwayDeviation();
+	// While aiming the hold is steadier than the profile's raw sway (AimSwayScale; the camera's own motion is not
+	// touched). Shots still go where the barrel points, so they get the same, smaller sway.
+	const FRotator RawSway = WeaponDynamics->GetSwayDeviation();
+	const FRotator Sway = RawSway * FMath::Lerp(1.f, S->AimSwayScale, AimAlpha);
+	AppliedSway = Sway;
 	FTransform Grip = FLFHoldMotion::Apply(FTransform(BodyQ * Out.Rot, BodyFrame.TransformPosition(Out.Loc)),
-		FRotator(Dev.Pitch - Sway.Pitch, Dev.Yaw - Sway.Yaw, 0.f), WeaponDynamics->GetCantDeg(), Sway, S->SwayPivotBackCm,
+		FRotator(Dev.Pitch - RawSway.Pitch, Dev.Yaw - RawSway.Yaw, 0.f), WeaponDynamics->GetCantDeg(), Sway, S->SwayPivotBackCm,
 		-WeaponDynamics->GetWeaponOffset().GetLocation().X);
 
 	HandgunGrip = Grip;
 	SupportHandTarget = BodyFrame.TransformPosition(Support);
 	SupportOnGun = OnGun;
+	if (GunState == ELFGunState::Reloading && bLF9 && HandMagazine)
+	{
+		const float D = bReloadTactical ? P.TacticalReloadSeconds : P.EmptyReloadSeconds;
+		const float U = GunStateTime / FMath::Max(D, 0.1f);
+		UpdateReloadMagazines(U, D, BodyFrame);
+		bMagazineVisible = MagState.bGunMagVisible;
+		// Off the gun, the hand goes to the pouch, then holds the new magazine wherever it goes, and lets go under the
+		// seated magazine before it goes back onto the gun (SupportOnGun).
+		SupportHandTarget = MagState.HandOnMagWorld;
+	}
+	else if (MagState.Phase > 0.f || MagState.bOldMagDropped || (HandMagazine && HandMagazine->IsVisible()))
+	{
+		// Not reloading (finished, or cut short): the gun's own magazine is in, and the next reload starts afresh.
+		const TWeakObjectPtr<AActor> Dropped = MagState.DroppedMag;
+		MagState = FReloadMagState();
+		MagState.DroppedMag = Dropped;
+		if (HandMagazine)
+		{
+			HandMagazine->SetVisibility(false);
+		}
+	}
 	bHandgunPoseValid = true;
 	PistolMesh->SetVisibility(bGunVisible);
 }

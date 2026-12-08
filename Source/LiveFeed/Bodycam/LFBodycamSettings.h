@@ -485,11 +485,12 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
 	FVector EyeOffsetFromHead = FVector(10.f, 0.f, 7.f);
 
-	/** Aim (hold right mouse / left trigger): the rear sight sits this far in front of the eyes (along the look),
-	 *  AimGunDropCm below them. 43 puts the gun ~42 cm in front of the chest lens with the elbows bent, as in real
-	 *  chest-cam footage. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="30", ClampMax="80"))
-	float AimSightDistanceCm = 43.f;
+	/** Aim (hold right mouse / left trigger), chest-camera view: how far in front of the chest lens the rear sight is
+	 *  held, cm, along the look (AimGunDropCm below the eye line). This is the number to change to bring the gun
+	 *  closer or push it out. 35 (2026-12-08, Jack: "gun closer"; was 46.6 measured, from the old 43 cm eye
+	 *  setting). The arms' reach still limits it; sight view uses SightViewSightCm instead. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="20", ClampMax="80"))
+	float AimGunFromCameraCm = 35.f;
 
 	/** Rear sight relative to the grip, cm, in the gun's frame (Y = barrel, Z = up), at PistolMeshScale. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
@@ -592,12 +593,14 @@ public:
 
 	/** Reload: the gun comes back into the workspace in front of the chest (well clear of it, a little below the
 	 *  shoulders), muzzle up, magazine well turned toward the support hand. Body frame: X forward from the shoulder
-	 *  midpoint, Y right, Z up, cm. */
+	 *  midpoint, Y right, Z up, cm. 2026-12-08: (45, 3, -13) / (30, -15, -25) -> (42, 8, -14) / (30, -20, -32): a little
+	 *  further right and canted more, so the gun forearm no longer crosses the frame centre and the magwell faces the
+	 *  lens while the new magazine goes in. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
-	FVector ReloadGrip = FVector(45.f, 3.f, -13.f);
+	FVector ReloadGrip = FVector(42.f, 8.f, -14.f);
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
-	FRotator ReloadRotation = FRotator(30.f, -15.f, -25.f);
+	FRotator ReloadRotation = FRotator(30.f, -20.f, -32.f);
 
 	/** 0..1: how far the reload tucks the elbows down and in (the ChestAimElbowPole* values), so the forearms do
 	 *  not lie across the chest. */
@@ -933,6 +936,30 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="18 LF-9")
 	FVector LF9MagazineDropDir = FVector(0.f, -0.332f, -0.943f);
 
+	/** Reload (2026-12-08, Jack: "I cannot see a new clip go into the gun"): the empty magazine drops free as its own
+	 *  physics object, and the new one is a separate magazine the support hand pulls from the pouch, brings up in
+	 *  front of the lens and pushes up the magwell until it seats. Top centre of the seated magazine and its length
+	 *  along LF9MagazineDropDir (LF-9 frame, cm; from lf9.py: 87 mm body + 6 mm base plate). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="18 LF-9")
+	FVector LF9MagTopCm = FVector(0.f, 2.37f, -0.2f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="18 LF-9", meta=(ClampMin="5", ClampMax="15"))
+	float LF9MagLengthCm = 9.3f;
+
+	/** Where the support hand's wrist bone sits while it holds the new magazine, in the magazine's own frame (cm; origin
+	 *  the magazine's top, Z up the magazine, Y toward its front, X to the gun's left): palm under the base plate,
+	 *  wrist below it and a little to the left, so the magazine body stays in view above the fingers. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="18 LF-9")
+	FVector LF9HandOnMagCm = FVector(2.5f, -1.f, -15.f);
+
+	/** The new magazine lines up this far below the magwell (along its axis) before it goes in. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="18 LF-9", meta=(ClampMin="2", ClampMax="25"))
+	float ReloadMagApproachCm = 10.f;
+
+	/** How long a dropped magazine stays on the floor before it is cleaned up. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="18 LF-9", meta=(ClampMin="1", ClampMax="120"))
+	float DroppedMagazineLifeSeconds = 8.f;
+
 	/** Weapon light below the dust cover, from the muzzle in the beam's frame (X along the bore, Z up). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="18 LF-9")
 	FVector LF9LightOffset = FVector(-2.5f, 0.f, -3.6f);
@@ -943,6 +970,12 @@ public:
 	/** How far behind the grip the sway pivots (the shoulders, roughly). 0 = about the grip. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="19 Hold Shake", meta=(ClampMin="0", ClampMax="80"))
 	float SwayPivotBackCm = 45.f;
+
+	/** While aiming, the gun's hold sway is this fraction of the weapon profile's (blended in with the raise). 0.72 =
+	 *  28% steadier (2026-12-08, Jack: "a little less shake on the gun when aiming"): RMS 0.20/0.22 deg pitch/yaw
+	 *  -> 0.14/0.16. Only the gun: the chest camera's walk bob and breathing are unchanged. 1 = the profile's sway. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="19 Hold Shake", meta=(ClampMin="0", ClampMax="2"))
+	float AimSwayScale = 0.72f;
 
 	/** Sight view: the eye moves with the body too, this fraction of the chest camera's breathing, sway and flinch. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="19 Hold Shake", meta=(ClampMin="0", ClampMax="1.5"))

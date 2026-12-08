@@ -32,6 +32,7 @@ FLFSmokeSim::FPuff& FLFSmokeSim::Add(EKind Kind)
 	P.Kind = Kind;
 	P.Seed = Random.FRand();
 	P.Spin = Random.FRandRange(0.f, 360.f);
+	P.SpinRate = Random.FRandRange(0.25f, 1.f) * Set.SpinDegPerSecond * (Random.FRand() < 0.5f ? -1.f : 1.f);
 	return P;
 }
 
@@ -54,15 +55,15 @@ void FLFSmokeSim::EmitShot(const FVector& Muzzle, const FVector& BoreDir, const 
 	{
 		FPuff& P = Add(EKind::Plume);
 		// Spread the puffs a little along the first centimetres of the jet so the plume reads as one cone.
-		P.Pos = Muzzle + Bore * Random.FRandRange(0.f, 4.f);
+		P.Pos = Muzzle + Bore * Random.FRandRange(0.f, 10.f) + Random.VRand() * 0.6f;
 		const FVector Dir = Random.VRandCone(Bore, FMath::DegreesToRadians(Set.JetConeDeg));
 		P.Vel = Dir * Random.FRandRange(Set.JetSpeedMin, Set.JetSpeedMax);
 		P.DragSeconds = Set.JetDragSeconds;
-		P.Size0 = Set.JetStartSizeCm * Random.FRandRange(0.8f, 1.25f);
-		P.Growth = Set.GrowthCmPerSqrtSecond * Random.FRandRange(0.8f, 1.2f);
-		P.MaxSize = Set.MaxPuffSizeCm;
-		P.Opacity = Set.PuffOpacity;
-		P.Life = Set.LifeSecondsIndoor * LifeK * Random.FRandRange(0.75f, 1.25f);
+		P.Size0 = Set.JetStartSizeCm * Random.FRandRange(0.75f, 1.35f);
+		P.Growth = Set.GrowthCmPerSqrtSecond * Vary();
+		P.MaxSize = Set.MaxPuffSizeCm * Vary();
+		P.Opacity = Set.PuffOpacity * Random.FRandRange(0.7f, 1.3f);
+		P.Life = Set.LifeSecondsIndoor * LifeK * Vary();
 	}
 	const FVector PDir = PortDir.GetSafeNormal();
 	for (int32 i = 0; i < Set.PortPuffs; ++i)
@@ -142,6 +143,35 @@ float FLFSmokeSim::AlphaOf(const FPuff& P) const
 	return P.Opacity * In * Out * Dilute;
 }
 
+float FLFSmokeSim::SpinOf(const FPuff& P) const
+{
+	// The turn slows as the puff spreads and mixes (time constant ~1.2 s).
+	constexpr float Tau = 1.2f;
+	return P.Spin + P.SpinRate * Tau * (1.f - FMath::Exp(-P.Age / Tau));
+}
+
+FVector FLFSmokeSim::Swirl(const FVector& Pos) const
+{
+	// Curl noise: velocity = curl of a smooth vector potential (three Perlin fields), so it has no sources or sinks
+	// and nearby puffs move together. The potential drifts slowly through time (TurbulenceHz).
+	const ULFGunSmokeSettings& Set = S();
+	if (Set.TurbulenceSpeed <= 0.f)
+	{
+		return FVector::ZeroVector;
+	}
+	const float Inv = 1.f / FMath::Max(Set.TurbulenceScaleCm, 1.f);
+	const FVector Q = Pos * Inv + FVector(0.f, 0.f, SimTime * Set.TurbulenceHz);
+	const FVector O1(31.4f, 7.7f, 2.9f), O2(-12.1f, 45.3f, 19.6f), O3(5.5f, -27.8f, 63.2f);
+	auto Psi = [&](const FVector& X) { return FVector(FMath::PerlinNoise3D(X + O1), FMath::PerlinNoise3D(X + O2), FMath::PerlinNoise3D(X + O3)); };
+	constexpr float H = 0.05f;
+	const FVector Dx = (Psi(Q + FVector(H, 0, 0)) - Psi(Q - FVector(H, 0, 0))) / (2.f * H);
+	const FVector Dy = (Psi(Q + FVector(0, H, 0)) - Psi(Q - FVector(0, H, 0))) / (2.f * H);
+	const FVector Dz = (Psi(Q + FVector(0, 0, H)) - Psi(Q - FVector(0, 0, H))) / (2.f * H);
+	const FVector Curl(Dy.Z - Dz.Y, Dz.X - Dx.Z, Dx.Y - Dy.X);
+	// Perlin gradients run ~1-2 per unit: scale to the typical speed asked for.
+	return Curl * (Set.TurbulenceSpeed * 0.6f);
+}
+
 void FLFSmokeSim::Step(float Dt)
 {
 	if (Dt <= 0.f)
@@ -149,7 +179,7 @@ void FLFSmokeSim::Step(float Dt)
 		return;
 	}
 	const ULFGunSmokeSettings& Set = S();
-	const float TwoPiF = 2.f * PI * Set.TurbulenceHz;
+	SimTime += Dt;
 	for (int32 i = Puffs.Num() - 1; i >= 0; --i)
 	{
 		FPuff& P = Puffs[i];
@@ -159,12 +189,9 @@ void FLFSmokeSim::Step(float Dt)
 			Puffs.RemoveAtSwap(i, EAllowShrinking::No);
 			continue;
 		}
-		// Where the air would carry the puff: the air current, the warm rise and a slow swirl.
-		const float Ph = P.Seed * 37.f;
-		const FVector Swirl = Set.TurbulenceSpeed * FVector(
-			FMath::Sin(TwoPiF * P.Age + Ph), FMath::Sin(TwoPiF * 1.31f * P.Age + Ph * 1.7f), 0.5f * FMath::Sin(TwoPiF * 0.77f * P.Age + Ph * 2.3f));
+		// Where the air would carry the puff: the air current, the warm rise and the slow swirl of the air there.
 		const float Rise = P.Kind == EKind::Haze ? Set.RiseSpeed * 0.15f : P.Kind == EKind::Dust ? -Set.ImpactSettleSpeed : Set.RiseSpeed;
-		const FVector Target = Air + FVector(0.f, 0.f, Rise) + Swirl;
+		const FVector Target = Air + FVector(0.f, 0.f, Rise) + Swirl(P.Pos);
 		// The jet's own drag first, then the slower take-up of the rise and the air current.
 		const float Tau = P.Age < 4.f * P.DragSeconds ? P.DragSeconds : FMath::Max(Set.BuoyancySeconds, P.DragSeconds);
 		const float K = 1.f - FMath::Exp(-Dt / FMath::Max(Tau, 0.001f));
@@ -276,7 +303,7 @@ void ALFGunSmokeActor::UpdateCards()
 		// The engine plane is 100 x 100 cm facing +Z: turn +Z to the camera, then spin the card.
 		const FVector ToCam = bHaveCam ? (Cam - P.Pos).GetSafeNormal() : FVector::UpVector;
 		const FQuat Face = FRotationMatrix::MakeFromZ(ToCam).ToQuat();
-		const FQuat Q = FQuat(ToCam, FMath::DegreesToRadians(P.Spin + P.Age * 12.f)) * Face;
+		const FQuat Q = FQuat(ToCam, FMath::DegreesToRadians(Sim.SpinOf(P))) * Face;
 		const float Scale = Sim.SizeOf(P) / 100.f;
 		// The card's opacity rides in its (otherwise unused) Z scale: M_GunSmoke reads |Z axis| / 100.
 		const float AlphaScale = FMath::Max(Sim.AlphaOf(P) * 100.f, 0.01f);

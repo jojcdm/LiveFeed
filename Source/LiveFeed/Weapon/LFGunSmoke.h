@@ -40,7 +40,7 @@ class LIVEFEED_API ULFGunSmokeSettings : public UDataAsset
 public:
 	// --- Muzzle jet ---
 	UPROPERTY(EditAnywhere, Category="Muzzle Jet", meta=(ClampMin="0", ClampMax="20"))
-	int32 JetPuffs = 3;
+	int32 JetPuffs = 8;
 
 	UPROPERTY(EditAnywhere, Category="Muzzle Jet", meta=(Units="cm/s"))
 	float JetSpeedMin = 300.f;
@@ -57,12 +57,14 @@ public:
 	float JetDragSeconds = 0.03f;
 
 	UPROPERTY(EditAnywhere, Category="Muzzle Jet", meta=(Units="cm"))
-	float JetStartSizeCm = 3.f;
+	float JetStartSizeCm = 2.5f;
 
 	/** Peak opacity of one puff card (its soft, noisy edge averages far less). Retuned 2026-12-08 after player feedback
-	 *  that the plume looked fake and far too thick: ~80% less smoke per shot; it should only read in a strong beam. */
+	 *  that the plume looked fake and far too thick: ~80% less smoke per shot; it should only read in a strong beam.
+	 *  Then (same day, "more fluid, less patterned") split into more, smaller, thinner puffs: 8 x 0.05 at 2.5 cm
+	 *  (was 3 x 0.1 at 3 cm), about the same smoke in all (opacity x area within ~10%). */
 	UPROPERTY(EditAnywhere, Category="Muzzle Jet", meta=(ClampMin="0", ClampMax="1"))
-	float PuffOpacity = 0.1f;
+	float PuffOpacity = 0.05f;
 
 	// --- Cloud ---
 	/** Rise speed of the warm cloud (0.1-0.3 m/s). */
@@ -73,23 +75,37 @@ public:
 	UPROPERTY(EditAnywhere, Category="Cloud", meta=(Units="s"))
 	float BuoyancySeconds = 0.5f;
 
-	/** Slow random swirl added to each puff. */
+	/** Slow swirl of the air: a curl-noise velocity field (divergence free, so puffs near each other move together like
+	 *  one stirred cloud and the smoke curls instead of wobbling in step). Typical speed. */
 	UPROPERTY(EditAnywhere, Category="Cloud", meta=(Units="cm/s"))
-	float TurbulenceSpeed = 5.f;
+	float TurbulenceSpeed = 6.f;
 
+	/** How fast the swirl pattern itself changes. */
 	UPROPERTY(EditAnywhere, Category="Cloud", meta=(Units="Hz"))
-	float TurbulenceHz = 0.6f;
+	float TurbulenceHz = 0.35f;
+
+	/** Size of the swirls. */
+	UPROPERTY(EditAnywhere, Category="Cloud", meta=(Units="cm"))
+	float TurbulenceScaleCm = 22.f;
+
+	/** Each puff turns at its own random rate up to this (either way), slowing as it spreads. */
+	UPROPERTY(EditAnywhere, Category="Cloud", meta=(Units="deg/s"))
+	float SpinDegPerSecond = 35.f;
+
+	/** Random spread of each puff's size and life, +/- this fraction. */
+	UPROPERTY(EditAnywhere, Category="Cloud", meta=(ClampMin="0", ClampMax="0.6"))
+	float Variation = 0.28f;
 
 	/** Puff diameter grows as size0 + Growth * sqrt(age). */
 	UPROPERTY(EditAnywhere, Category="Cloud")
 	float GrowthCmPerSqrtSecond = 10.f;
 
 	UPROPERTY(EditAnywhere, Category="Cloud", meta=(Units="cm"))
-	float MaxPuffSizeCm = 32.f;
+	float MaxPuffSizeCm = 28.f;
 
 	/** Lifetime indoors (still air), +/-25% per puff. */
 	UPROPERTY(EditAnywhere, Category="Cloud", meta=(Units="s"))
-	float LifeSecondsIndoor = 2.2f;
+	float LifeSecondsIndoor = 2.3f;
 
 	/** Outdoors the smoke is torn up and gone sooner. */
 	UPROPERTY(EditAnywhere, Category="Cloud", meta=(ClampMin="0.1", ClampMax="1"))
@@ -100,13 +116,13 @@ public:
 
 	// --- Ejection port ---
 	UPROPERTY(EditAnywhere, Category="Ejection Port", meta=(ClampMin="0", ClampMax="10"))
-	int32 PortPuffs = 1;
+	int32 PortPuffs = 2;
 
 	UPROPERTY(EditAnywhere, Category="Ejection Port", meta=(Units="cm/s"))
 	float PortSpeed = 90.f;
 
 	UPROPERTY(EditAnywhere, Category="Ejection Port", meta=(ClampMin="0", ClampMax="1"))
-	float PortOpacity = 0.07f;
+	float PortOpacity = 0.04f;
 
 	UPROPERTY(EditAnywhere, Category="Ejection Port", meta=(Units="cm"))
 	float PortStartSizeCm = 1.5f;
@@ -235,7 +251,8 @@ struct LIVEFEED_API FLFSmokeSim
 		float Opacity = 0.f;
 		float DragSeconds = 0.05f;
 		float Seed = 0.f;
-		float Spin = 0.f;
+		float Spin = 0.f;               // deg at birth
+		float SpinRate = 0.f;           // deg/s at birth
 		EKind Kind = EKind::Plume;
 	};
 
@@ -260,6 +277,8 @@ struct LIVEFEED_API FLFSmokeSim
 
 	float SizeOf(const FPuff& P) const;
 	float AlphaOf(const FPuff& P) const;
+	/** The card's roll about the view, deg. */
+	float SpinOf(const FPuff& P) const;
 
 	FRandomStream Random{ 0x5307E };
 
@@ -268,8 +287,13 @@ private:
 	const ULFGunSmokeSettings& S() const { return Settings ? *Settings : *GetDefault<ULFGunSmokeSettings>(); }
 	float LifeScale() const { return bIndoor ? 1.f : S().OutdoorLifeScale; }
 
+	/** The air's swirl at a point (curl of a smooth noise potential), cm/s. */
+	FVector Swirl(const FVector& Pos) const;
+	float Vary() { return Random.FRandRange(1.f - S().Variation, 1.f + S().Variation); }
+
 	const ULFGunSmokeSettings* Settings = nullptr;
 	TArray<FPuff> Puffs;
+	float SimTime = 0.f;
 	FVector Air = FVector::ZeroVector;
 	bool bIndoor = false;
 };
