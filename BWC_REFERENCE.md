@@ -59,6 +59,33 @@ Game numbers measured in a hidden 1280x720 run at a fixed 60 fps: 6 s of sprinti
 | Night noise | more sensor noise in the dark areas | gain-scaled shadow noise | +35% more at full exposure gain (`NightNoiseBoost` 0.35, grows with the square of the gain; daytime unchanged) |
 | Weapon-light hotspot on a near wall | blooms | dirty-lens FFT bloom 1.1, threshold 0.75 | unchanged. Raising the bloom to 1.35 made the auto-exposure meter darken the whole night frame by about 35% (mean 41.5 → 26.0) in one run, so I left it at 1.1 |
 
+### 1d. Batch 2: screen recordings of the Jersey City and Manchester releases (2026-12-08, nothing applied)
+
+Jack's four files in `C:\Dev\BWC_Reference\batch2`. The direct downloads were blocked, so these are screen recordings of the browser playback. Assumed mapping, to be confirmed: the three 1-minute files are Jersey City BWC 1–3 (`b2_JC1..3`), and the 2:47 file is Manchester (`b2_MAN`). Per-frame data is in `analysis\b2_*.npz` and audio in `audio\b2_*.wav`, from `analyze_bwc.py` and `analyze_bwc_sat.py`. Only the officer's own weapon was in scope. No stills were written.
+
+| File | Recorded as | Unique frames per second (duplicate check) | Audio |
+|---|---|---|---|
+| b2_JC1 | 1548x866, constant 30 fps, 60.4 s | 22–28 (19% duplicates, worst in the middle of the clip) | limited at 0.22 of full scale |
+| b2_JC2 | 1540x864, 30 fps, 61.4 s | 14–17, briefly 23 (45% duplicates) | same |
+| b2_JC3 | 1542x870, 30 fps, 62.1 s | 15–17 (47% duplicates) | same |
+| b2_MAN | 1558x882 (video area x 4–1547, y 44–879), 30 fps, 167.5 s | 14–18 (45% duplicates) | same |
+
+A duplicate is a frame with near-zero difference from the previous one and no camera shift. In JC2, JC3 and MAN they come in a strict alternating pattern: the camera moves, holds, moves, holds. So the browser showed about 15 new frames a second, or the source itself is 15 fps. Either way, the recording holds only every other frame of a 30 fps original.
+
+**What this rules out for now:**
+
+- **Muzzle-flash frame counts:** at 15 unique frames per second, a 1-frame flash is caught or lost depending on the dropped frame, so the counts can't be trusted.
+- **Per-shot jolt and recovery time:** the jolt is spread over pairs of frames and recovery is at 67 ms resolution. That is too coarse against our 30 fps model.
+- **Shot timestamps from audio:** the recorder's audio is compressed flat. Every loud event peaks at the same 0.21–0.22, and no clear volley of sharp, matching impulses stands out. The automatic detectors (`b2_shots.py`, `b2_onsets.py` in the session scratchpad) find speech, door and handling noises just as readily as possible shots. Without seeing the frames, they can't tell the officer's own shots apart.
+
+**Needed to measure the weapon properly** (any one is enough):
+
+1. The original files: Jersey City MP4s and the Manchester WMV. Download them by hand from the release pages; the direct links are blocked for scripts.
+2. Or, from Jack: the time of each shot by the camera wearer in each recording (m:ss). I can then measure the jolt, the flash visibility and the cadence around those moments from the numeric data. JC1 is the best candidate (22–28 unique fps).
+3. Or a new screen recording with the player at 100% size and no other tabs playing, after checking the browser plays at a full 30 fps.
+
+No setting changes are proposed from this batch.
+
 ### 2. Burned-in overlay (used)
 
 - Real Axon Body 3 footage shows two right-aligned lines at the top right: `YYYY-MM-DD HH:MM:SS -0500`, then `AXON BODY 3 <serial>`, then the maker's logo.
