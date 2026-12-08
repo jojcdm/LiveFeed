@@ -147,6 +147,14 @@ public:
 	const FReloadMagState& GetReloadMagState() const { return MagState; }
 	USkeletalMeshComponent* GetHandMagazine() const { return HandMagazine; }
 	ULFWeaponDynamicsComponent* GetWeaponDynamics() const { return WeaponDynamics; }
+	/** 0..1: how far the gun is pulled back and tipped up by something in front of the muzzle (wall, door, person). */
+	float GetObstructionAlpha() const { return ObstructionAlpha; }
+	/** Where the muzzle would be this frame with nothing in the way (world). */
+	FVector GetUnobstructedMuzzle() const { return UnobstructedMuzzle; }
+	/** Where the posed gun's muzzle is this frame, after obstruction (world). */
+	FVector GetPosedMuzzle() const { return PosedMuzzle; }
+	/** Tests: hold or release the aim as the aim button does. */
+	void SetAimHeldForTest(bool bAim) { SetAimHeld(bAim); }
 
 protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Bodycam")
@@ -375,8 +383,14 @@ private:
 	float MagazineDropCm = 0.f;    // the stripped magazine falling out of the well
 	int32 MagazineSlot = INDEX_NONE;   // the LF-9's magazine material slot (the only part HandMagazine shows)
 	FReloadMagState MagState;
-	float ChestCamAheadOfEyeCm = -3.6f;
-	FRotator AppliedSway = FRotator::ZeroRotator;   // the hold sway actually put on the gun this frame   // chest lens ahead of the eyes along the look (measured each frame)
+	float ChestCamAheadOfEyeCm = -3.6f;   // chest lens ahead of the eyes along the look (measured each frame)
+	FRotator AppliedSway = FRotator::ZeroRotator;   // the hold sway actually put on the gun this frame
+	float ObstructionAlpha = 0.f;         // 0..1 smoothed: how far a wall in front has pushed the gun back and up
+	float ObstructionTarget = 0.f;
+	FVector UnobstructedMuzzle = FVector::ZeroVector;
+	FVector PosedMuzzle = FVector::ZeroVector;
+	/** Sweeps from the shoulders to the muzzle and pulls the gun back / tips it up (FLFObstruction). */
+	FTransform ApplyObstruction(const FTransform& Grip, const FTransform& BodyFrame, float DeltaSeconds);
 	void UpdateReloadMagazines(float U, float D, const FTransform& BodyFrame);
 	void DropOldMagazine(const FTransform& MeshWorld, const FVector& Velocity);
 	USkeletalMeshComponent* MakeMagazineOnly(UObject* Outer, FName Name) const;

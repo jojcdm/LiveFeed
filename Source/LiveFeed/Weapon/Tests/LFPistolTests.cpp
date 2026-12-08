@@ -26,6 +26,7 @@ namespace LFPistolTests
 	void Clean(ULFPistolProfile* P)
 	{
 		P->SwayBands.Reset();
+		P->BreathCycleMradPitch = P->BreathCycleMradYaw = 0.f;
 		P->PulseMrad = 0.f;
 		P->RiseSpread = 0.f;
 		P->YawSpreadDeg = 0.f;

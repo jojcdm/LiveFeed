@@ -107,6 +107,14 @@ public:
 
 	float GetExertion() const { return Exertion; }
 	float GetHeartRate() const;
+	/** Breathing rate now: BreathsPerMinuteRest at rest, rising with exertion. */
+	float GetBreathsPerMinute() const;
+	/** 0..1: how tired the arms are from a long aimed hold (0 until ArmFatigueStartSeconds). */
+	float GetArmFatigue() const;
+	/** Seconds the aim has been held (decays back to 0 once the gun is lowered). */
+	float GetAimHoldSeconds() const { return AimHoldSeconds; }
+	/** Zero-mean, unit-RMS breathing waveform for a cycle phase in [0, 1). */
+	static double BreathShape(double Phase);
 
 	/** Same entry point as TickComponent (used by tests). */
 	void AdvanceSimulation(float DeltaTime);
@@ -199,6 +207,8 @@ private:
 	double SwayPitchMrad = 0.0, SwayYawMrad = 0.0;
 	double HeartPhase = 0.0;
 	double TimeSinceBeat = 10.0;
+	double BreathPhase = 0.0;
+	float AimHoldSeconds = 0.f;
 
 	// Hold state.
 	float MoveBlend = 0.f;

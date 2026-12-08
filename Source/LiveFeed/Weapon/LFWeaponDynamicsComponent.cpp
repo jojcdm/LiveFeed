@@ -54,6 +54,8 @@ void ULFWeaponDynamicsComponent::SetSeed(int32 InSeed)
 	HeartPhase = Random.FRand();
 	TimeSinceBeat = 10.0;
 	Exertion = 0.f;
+	BreathPhase = Random.FRand();
+	AimHoldSeconds = 0.f;
 	MoveBlend = 0.f;
 	Unsettled = 1.f;
 	Bands.Reset();
@@ -172,6 +174,39 @@ void ULFWeaponDynamicsComponent::Reload()
 		const ULFWeaponProfile& P = GetProfile();
 		SlideStartTime = SimTime - P.SlideCycleMs * 0.001 * P.SlideRearwardFraction;
 	}
+}
+
+float ULFWeaponDynamicsComponent::GetBreathsPerMinute() const
+{
+	const ULFWeaponProfile& P = GetProfile();
+	return FMath::Lerp(P.BreathsPerMinuteRest, FMath::Max(P.BreathsPerMinuteMax, P.BreathsPerMinuteRest), Exertion);
+}
+
+float ULFWeaponDynamicsComponent::GetArmFatigue() const
+{
+	const ULFWeaponProfile& P = GetProfile();
+	if (P.ArmFatigueStartSeconds <= 0.f)
+	{
+		return 0.f;
+	}
+	const float T = FMath::Clamp((AimHoldSeconds - P.ArmFatigueStartSeconds) / FMath::Max(P.ArmFatigueRampSeconds, 1.f), 0.f, 1.f);
+	return T * T * (3.f - 2.f * T);   // creeps in, then levels off
+}
+
+double ULFWeaponDynamicsComponent::BreathShape(double Phase)
+{
+	// Inhale over 40% of the cycle (muzzle lifts), exhale over 45%, then a 15% pause at the bottom. Raised-cosine
+	// segments, shifted to zero mean and scaled to unit RMS (mean 0.425, RMS about it 0.3717).
+	double S = 0.0;
+	if (Phase < 0.4)
+	{
+		S = 0.5 - 0.5 * FMath::Cos(UE_DOUBLE_PI * Phase / 0.4);
+	}
+	else if (Phase < 0.85)
+	{
+		S = 0.5 + 0.5 * FMath::Cos(UE_DOUBLE_PI * (Phase - 0.4) / 0.45);
+	}
+	return (S - 0.425) / 0.37165;
 }
 
 float ULFWeaponDynamicsComponent::GetHeartRate() const
@@ -525,8 +560,26 @@ void ULFWeaponDynamicsComponent::StepOnce()
 		TimeSinceBeat = 0.0;
 	}
 	const double Beat = P.PulseMrad * FMath::Lerp(1.0, 2.2, double(Exertion)) * BeatShape(TimeSinceBeat) / BeatPeak;
-	SwayPitchMrad = SwayP + Beat;
-	SwayYawMrad = SwayY + Beat * 0.2;
+
+	// Breathing cycle: faster and deeper with exertion.
+	BreathPhase += GetBreathsPerMinute() / 60.0 * Dt;
+	BreathPhase -= FMath::FloorToDouble(BreathPhase);
+	const double BreathDepth = Scale * FMath::Lerp(1.0, double(P.BreathExertionMultiplier), double(Exertion));
+	const double Breath = BreathShape(BreathPhase) * BreathDepth;
+
+	// Arm fatigue: a long aimed hold slowly grows the sway; lowering the gun rests the arms.
+	if (bAiming)
+	{
+		AimHoldSeconds += float(Dt);
+	}
+	else
+	{
+		AimHoldSeconds *= float(FMath::Exp(-Dt * 3.0 / FMath::Max(P.ArmFatigueRecoverySeconds, 0.1f)));
+	}
+	const double Fatigue = 1.0 + (P.ArmFatigueMaxMultiplier - 1.0) * GetArmFatigue();
+
+	SwayPitchMrad = (SwayP + Breath * P.BreathCycleMradPitch) * Fatigue + Beat;
+	SwayYawMrad = (SwayY + Breath * P.BreathCycleMradYaw) * Fatigue + Beat * 0.2;
 
 	SimTime += Dt;
 }

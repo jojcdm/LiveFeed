@@ -271,6 +271,40 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="4 Sway", meta=(ClampMin="0.2", ClampMax="10"))
 	float SettleSeconds = 2.f;
 
+	/** Breathing cycle: a regular in-out on the hold (pitch mostly), on top of the noise bands. RMS mrad at rest; 0 =
+	 *  none (breathing then only comes from a noise band). Inhale ~40% of the cycle, exhale and a short pause the rest. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="4 Sway", meta=(ClampMin="0", ClampMax="20"))
+	float BreathCycleMradPitch = 0.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="4 Sway", meta=(ClampMin="0", ClampMax="20"))
+	float BreathCycleMradYaw = 0.f;
+
+	/** Breaths per minute at rest (adults 12-20) and at full exertion (after a hard sprint, 35-45). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="4 Sway", meta=(ClampMin="6", ClampMax="30"))
+	float BreathsPerMinuteRest = 15.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="4 Sway", meta=(ClampMin="10", ClampMax="70"))
+	float BreathsPerMinuteMax = 40.f;
+
+	/** Breathing depth at full exertion, times the resting depth. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="4 Sway", meta=(ClampMin="1", ClampMax="6"))
+	float BreathExertionMultiplier = 2.6f;
+
+	/** Arm fatigue: after this long holding the aim, the sway slowly grows (deltoids tire), up to ArmFatigueMaxMultiplier
+	 *  after another ArmFatigueRampSeconds. Lowering the gun rests the arms: it is gone again within
+	 *  ArmFatigueRecoverySeconds. 0 = off. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="4 Sway", meta=(ClampMin="0", ClampMax="300"))
+	float ArmFatigueStartSeconds = 0.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="4 Sway", meta=(ClampMin="1", ClampMax="600"))
+	float ArmFatigueRampSeconds = 40.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="4 Sway", meta=(ClampMin="1", ClampMax="5"))
+	float ArmFatigueMaxMultiplier = 1.8f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="4 Sway", meta=(ClampMin="0.1", ClampMax="60"))
+	float ArmFatigueRecoverySeconds = 2.f;
+
 	// ---------- 5 Muzzle flash ----------
 	/** Visible flash duration, ms (small arms ~1.5-3.5 ms). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Flash", meta=(ClampMin="0.1", ClampMax="20"))

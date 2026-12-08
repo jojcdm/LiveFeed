@@ -10,6 +10,7 @@
 #include "Weapon/LFWeaponDynamicsComponent.h"
 #include "Weapon/LFWeaponProfile.h"
 #include "Weapon/LFHoldMotion.h"
+#include "Weapon/LFObstruction.h"
 #include "Camera/CameraComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -1493,6 +1494,60 @@ void ALFBodycamCharacter::UpdateReloadMagazines(float U, float D, const FTransfo
 	}
 }
 
+FTransform ALFBodycamCharacter::ApplyObstruction(const FTransform& Grip, const FTransform& BodyFrame, float DeltaSeconds)
+{
+	const ULFBodycamSettings* S = GetBodycamSettings();
+	FVector MuzzleInGrip(0.f, 18.f, 0.f);
+	if (PistolMesh && PistolMesh->GetSkinnedAsset() && PistolMesh->DoesSocketExist(TEXT("Muzzle")))
+	{
+		MuzzleInGrip = GetPistolMeshRelative().TransformPosition(PistolMesh->GetSocketTransform(TEXT("Muzzle"), RTS_Component).GetLocation());
+	}
+	UnobstructedMuzzle = Grip.TransformPosition(MuzzleInGrip);
+	ObstructionTarget = 0.f;
+	if (S->bWeaponObstruction && bGunVisible && GetWorld())
+	{
+		// From the shoulders (inside the capsule, so never already in a wall) to just past the muzzle.
+		const FVector Start = BodyFrame.GetLocation();
+		const FVector End = UnobstructedMuzzle + Grip.GetRotation().GetAxisY() * S->ObstructionMarginCm;
+		const float PathCm = FVector::Dist(Start, End);
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(LFGunObstruction), false, this);
+		if (MagState.DroppedMag.IsValid())
+		{
+			Params.AddIgnoredActor(MagState.DroppedMag.Get());
+		}
+		FCollisionObjectQueryParams Objects;
+		Objects.AddObjectTypesToQuery(ECC_WorldStatic);
+		Objects.AddObjectTypesToQuery(ECC_WorldDynamic);
+		Objects.AddObjectTypesToQuery(ECC_Pawn);
+		Objects.AddObjectTypesToQuery(ECC_PhysicsBody);
+		TArray<FHitResult> Hits;
+		GetWorld()->SweepMultiByObjectType(Hits, Start, End, FQuat::Identity, Objects,
+			FCollisionShape::MakeSphere(S->ObstructionRadiusCm), Params);
+		float HitCm = PathCm;
+		for (const FHitResult& Hit : Hits)
+		{
+			// Small loose things (spent cases, dropped magazines) do not push the gun around.
+			const UPrimitiveComponent* C = Hit.GetComponent();
+			if (C && C->IsSimulatingPhysics() && C->GetMass() < 5.f)
+			{
+				continue;
+			}
+			HitCm = FMath::Min(HitCm, Hit.bStartPenetrating ? 0.f : Hit.Distance);
+		}
+		ObstructionTarget = FLFObstruction::TargetAlpha(PathCm, HitCm, S->ObstructionMaxRetractCm);
+	}
+	// Pull in quickly (it must not clip while closing on a wall), ease back out.
+	const float Speed = S->ObstructionBlendSpeed * (ObstructionTarget > ObstructionAlpha ? 2.f : 1.f);
+	ObstructionAlpha = FMath::FInterpTo(ObstructionAlpha, ObstructionTarget, DeltaSeconds, Speed);
+	if (ObstructionAlpha < 1e-3f)
+	{
+		ObstructionAlpha = 0.f;
+	}
+	const FTransform Out = FLFObstruction::Apply(Grip, ObstructionAlpha, S->ObstructionMaxRetractCm, S->ObstructionTiltDeg, S->ObstructionInwardDeg);
+	PosedMuzzle = Out.TransformPosition(MuzzleInGrip);
+	return Out;
+}
+
 void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 {
 	using namespace LFHandgun;
@@ -1710,6 +1765,7 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 	FTransform Grip = FLFHoldMotion::Apply(FTransform(BodyQ * Out.Rot, BodyFrame.TransformPosition(Out.Loc)),
 		FRotator(Dev.Pitch - RawSway.Pitch, Dev.Yaw - RawSway.Yaw, 0.f), WeaponDynamics->GetCantDeg(), Sway, S->SwayPivotBackCm,
 		-WeaponDynamics->GetWeaponOffset().GetLocation().X);
+	Grip = ApplyObstruction(Grip, BodyFrame, DeltaSeconds);
 
 	HandgunGrip = Grip;
 	SupportHandTarget = BodyFrame.TransformPosition(Support);

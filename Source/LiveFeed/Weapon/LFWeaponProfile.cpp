@@ -101,7 +101,7 @@ ULFPistolProfile::ULFPistolProfile()
 	CameraLinearFraction = 0.f;
 
 	// Sway (mrad RMS; 1 deg = 17.5 mrad). Retuned 2026-12-08 after player feedback that the aimed gun looked dead still:
-	// the hold now shakes visibly. Peaks run ~2.5x RMS, so: slow postural drift; breathing at 0.25 Hz; arm drift
+	// the hold now shakes visibly. Peaks run ~2.5x RMS, so: slow postural drift; breathing (a cycle, below); arm drift
 	// across 1-4 Hz peaking 0.3-0.6 deg; 8-10 Hz physiological tremor peaking 0.15-0.25 deg. Everything roughly
 	// doubles at full exertion (after a sprint), and the first ~2 s of a fresh hold are 1.8x until it settles.
 	auto Band = [](float Hz, float Q, float Pitch, float Yaw, float Exertion, float ExertionHz = 1.f)
@@ -113,13 +113,24 @@ ULFPistolProfile::ULFPistolProfile()
 	};
 	SwayBands = {
 		Band(0.55f, 0.6f, 1.6f, 2.0f, 1.8f),            // postural drift
-		Band(0.25f, 6.f, 2.2f, 0.4f, 2.2f, 2.6f),       // breathing
 		Band(1.8f, 1.2f, 2.2f, 2.6f, 2.0f),             // arm drift, 1-4 Hz
 		Band(8.8f, 3.f, 1.5f, 0.f, 2.0f),               // physiological tremor, vertical
 		Band(9.4f, 3.f, 0.f, 1.6f, 2.0f) };             // physiological tremor, lateral
 	PulseMrad = 0.35f;
 	UnsettledSwayMultiplier = 1.8f;
 	SettleSeconds = 2.f;
+	// Breathing is a regular cycle rather than a noise band (same RMS as the old 0.25 Hz band): 15 breaths/min at rest,
+	// up to 39/min and 2.2x deeper right after a sprint. Holding the aim past 20 s tires the arms: sway grows to 1.6x over
+	// the next 40 s and is gone again ~2 s after lowering the gun.
+	BreathCycleMradPitch = 2.2f;
+	BreathCycleMradYaw = 0.4f;
+	BreathsPerMinuteRest = 15.f;
+	BreathsPerMinuteMax = 39.f;
+	BreathExertionMultiplier = 2.2f;
+	ArmFatigueStartSeconds = 20.f;
+	ArmFatigueRampSeconds = 40.f;
+	ArmFatigueMaxMultiplier = 1.6f;
+	ArmFatigueRecoverySeconds = 2.f;
 
 	// Flash: short barrel, fast powder, LE duty loads with suppressant. Small, orange-white, 1 frame.
 	FlashDurationMs = 1.8f;

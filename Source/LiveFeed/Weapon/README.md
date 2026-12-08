@@ -29,6 +29,8 @@ That barrel already carries the hold sway and any recoil left over from earlier 
   - Each band is normalised to an RMS value in mrad. A heartbeat kick is added on top.
   - Moving multiplies sway by 2.2 and crouching by 0.62.
   - Sprinting builds exertion over 10 s, which raises heart rate, sway and breathing rate. Exertion recovers over 45 s.
+  - Profiles can breathe as a regular cycle instead of a noise band (`BreathCycleMrad*`, 15/min at rest, faster and deeper with exertion; the pistol does).
+  - Arm fatigue: an aimed hold past `ArmFatigueStartSeconds` (pistol 20 s) slowly grows the sway, up to `ArmFatigueMaxMultiplier`; lowering the gun resets it.
 - **Flash.**
   - Each shot picks a random flash time within the free-running 33.3 ms bodycam frame.
   - The rows are read out over 18 ms, with a 33 ms shutter at night. For frames N and N+1, the component works out which rows were exposing during the 2.2 ms flash.

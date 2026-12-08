@@ -492,6 +492,35 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="20", ClampMax="80"))
 	float AimGunFromCameraCm = 35.f;
 
+	/** Weapon obstruction: a sweep from the shoulders to the muzzle (plus ObstructionMarginCm) finds walls, doors and
+	 *  people in the way. The gun then comes back along the barrel, up to ObstructionMaxRetractCm, and tips its muzzle
+	 *  up (and a little in) by up to ObstructionTiltDeg, so it never goes through them. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	bool bWeaponObstruction = true;
+
+	/** Clearance kept in front of the muzzle, cm. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="20"))
+	float ObstructionMarginCm = 4.f;
+
+	/** Radius of the sweep (about the slide's half-height), cm. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0.5", ClampMax="10"))
+	float ObstructionRadiusCm = 3.f;
+
+	/** How far the gun can come back toward the chest, cm; past that it only tips up. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="40"))
+	float ObstructionMaxRetractCm = 22.f;
+
+	/** Muzzle-up tilt when fully obstructed, deg, and how much of it turns the muzzle in toward the body's centre. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="85"))
+	float ObstructionTiltDeg = 60.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="45"))
+	float ObstructionInwardDeg = 15.f;
+
+	/** How fast the gun pulls in and pushes back out (per second; ~14 = settled in about a quarter second). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="1", ClampMax="60"))
+	float ObstructionBlendSpeed = 14.f;
+
 	/** Rear sight relative to the grip, cm, in the gun's frame (Y = barrel, Z = up), at PistolMeshScale. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
 	FVector PistolSightFromGrip = FVector(0.f, -3.4f, 10.2f);
