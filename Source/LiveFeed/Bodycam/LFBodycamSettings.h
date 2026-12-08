@@ -610,6 +610,18 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="20", ClampMax="80"))
 	float AimGunFromCameraCm = 35.f;
 
+	/** Aim, chest-camera view: the sights sit straight in front of the chest lens (centred in the frame), moved this
+	 *  far right (cm; negative = left). 2026-12-08, Jack: the gun was "a little too left", "would prefer it to be more
+	 *  centered" (it followed the head, which sits off the lens: about 5 cm left on the GASP body). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="-15", ClampMax="15"))
+	float AimGunLateralCm = 0.f;
+
+	/** Aim, chest-camera view: the rear sight this far below the lens, cm, square to the aim (the camera's own aim
+	 *  up-tilt then shows it a little higher). 3 keeps the old body's hold as Jack tuned it (in the picture 0.4-0.9 cm
+	 *  under the lens); the GASP body, placed from its head, had it 9-10 cm lower, which bent the wrists. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="-10", ClampMax="30"))
+	float AimSightBelowLensCm = 3.f;
+
 	/** Weapon obstruction: a sweep from the shoulders to the muzzle (plus ObstructionMarginCm) finds walls, doors and
 	 *  people in the way. The gun then comes back along the barrel, up to ObstructionMaxRetractCm, and tips its muzzle
 	 *  up (and a little in) by up to ObstructionTiltDeg, so it never goes through them. */
@@ -665,7 +677,8 @@ public:
 
 	/** The aimed gun sits this far below the true eye line (chest-camera aim only; sight view raises it to the eye).
 	 *  38 holds it ~11 cm below the chest lens, so the lens looks down onto the slide over the hands and the gun sits
-	 *  at the frame centre, as in real chest-cam footage. The barrel still converges on the aim point. */
+	 *  at the frame centre, as in real chest-cam footage. The barrel still converges on the aim point.
+	 *  With a chest camera the height is now set from the lens (AimSightBelowLensCm); this only applies without one. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="50"))
 	float AimGunDropCm = 38.f;
 
