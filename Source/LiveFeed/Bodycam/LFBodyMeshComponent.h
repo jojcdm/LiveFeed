@@ -30,6 +30,10 @@ private:
 	 *  (ExternalHipLift), the feet kept planted, as far as the legs reach. */
 	void LiftHips(TArray<FTransform>& Pose, const class ALFBodycamCharacter& Character);
 	int32 PelvisBone = INDEX_NONE;
+	/** ExternalSupportHandOnGun turned onto this mesh's hand bones (it was measured on another skeleton). */
+	FTransform ExternalSupportGrip(const class ULFBodycamSettings& S);
+	TWeakObjectPtr<USkeletalMesh> SupportGripMesh;
+	FTransform SupportGrip = FTransform::Identity;
 	float NeutralPelvisZ = 0.f;
 	float HipLift = 0.f;
 

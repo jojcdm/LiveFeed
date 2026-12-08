@@ -679,6 +679,44 @@ void ULFBodyMeshComponent::WrapGrip(TArray<FTransform>& Pose, const ALFBodycamCh
 	}
 }
 
+FTransform ULFBodyMeshComponent::ExternalSupportGrip(const ULFBodycamSettings& S)
+{
+	USkeletalMesh* Mesh = GetSkeletalMeshAsset();
+	if (SupportGripMesh.Get() == Mesh && Mesh)
+	{
+		return SupportGrip;
+	}
+	SupportGripMesh = Mesh;
+	SupportGrip = S.ExternalSupportHandOnGun;
+	const USkeletalMesh* From = S.ExternalSupportHandSkeleton.LoadSynchronous();
+	if (!Mesh || !From || From == Mesh)
+	{
+		return SupportGrip;
+	}
+	// Component-space reference rotation of a bone.
+	auto RefRot = [](const FReferenceSkeleton& R, const TCHAR* Name, FQuat& Out)
+	{
+		int32 i = R.FindBoneIndex(Name);
+		if (i == INDEX_NONE) return false;
+		FTransform T = FTransform::Identity;
+		for (; i != INDEX_NONE; i = R.GetParentIndex(i)) T = T * R.GetRefBonePose()[i];
+		Out = T.GetRotation();
+		return true;
+	};
+	FQuat FromL, FromR, ToL, ToR;
+	if (!RefRot(From->GetRefSkeleton(), TEXT("hand_l"), FromL) || !RefRot(From->GetRefSkeleton(), TEXT("hand_r"), FromR)
+		|| !RefRot(Mesh->GetRefSkeleton(), TEXT("hand_l"), ToL) || !RefRot(Mesh->GetRefSkeleton(), TEXT("hand_r"), ToR))
+	{
+		return SupportGrip;
+	}
+	// Each hand turns as the measured skeleton's does from its reference (as ULFMetaHumanPoseComponent copies a pose):
+	// hand = measured hand * (measured ref^-1 * this ref). The grip in the gun hand's space follows from that.
+	const FQuat OffL = FromL.Inverse() * ToL, OffR = FromR.Inverse() * ToR;
+	SupportGrip = FTransform((OffR.Inverse() * S.ExternalSupportHandOnGun.GetRotation() * OffL).GetNormalized(),
+		OffR.Inverse().RotateVector(S.ExternalSupportHandOnGun.GetLocation()));
+	return SupportGrip;
+}
+
 void ULFBodyMeshComponent::ApplyHandgunIK(TArray<FTransform>& Pose, const ALFBodycamCharacter& Character)
 {
 	FTransform GripWorld;
@@ -695,7 +733,7 @@ void ULFBodyMeshComponent::ApplyHandgunIK(TArray<FTransform>& Pose, const ALFBod
 	const FTransform HandR = GripSocketLocal.Inverse() * GripCS;
 	// The support hand keeps its animated grip on the gun (relative to the gun hand), or goes to its own target.
 	// Full-body locomotion: that graph's arms swing free (it has no pistol pose), so the grip is the pistol idle's, fixed.
-	const FTransform SupportRel = Character.HasExternalLocomotion() ? Character.GetBodycamSettings()->ExternalSupportHandOnGun
+	const FTransform SupportRel = Character.HasExternalLocomotion() ? ExternalSupportGrip(*Character.GetBodycamSettings())
 		: Pose[ArmL.Hand].GetRelativeTransform(Pose[ArmR.Hand]);
 	const FTransform SupportOnGun = SupportRel * HandR;
 	FTransform HandL = SupportOnGun;

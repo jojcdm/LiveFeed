@@ -1871,9 +1871,20 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 	FPose Aimed = Low;
 	{
 		// In sight view the sights come up onto the aiming eye's line, further out (arms nearly straight).
-		const FVector Eye = FMath::Lerp(Body->GetBoneLocation(HeadBone) + BodyQ.RotateVector(S->EyeOffsetFromHead), GetSightEye(), SightAlpha);
+		FVector Eye = FMath::Lerp(Body->GetBoneLocation(HeadBone) + BodyQ.RotateVector(S->EyeOffsetFromHead), GetSightEye(), SightAlpha);
 		const FVector Look = Aim.Vector();
 		const FVector Up = FRotationMatrix(Aim).GetUnitAxis(EAxis::Z);
+		// Chest-camera aim: the sights are placed from the lens, not the head, whose place against the lens differs
+		// between bodies (on the GASP body it sits ~5 cm left and ~9 cm higher). Sideways straight in front of the lens
+		// (plus AimGunLateralCm); AimSightBelowLensCm below it. The eye stands in for the lens so AimGunDropCm still
+		// takes the sights down from it.
+		if (BodycamCamera)
+		{
+			const FVector Right = FRotationMatrix(Aim).GetUnitAxis(EAxis::Y);
+			const FVector ToLens = BodycamCamera->GetComponentLocation() - Eye;
+			Eye += (Right * (FVector::DotProduct(ToLens, Right) + S->AimGunLateralCm)
+				+ Up * (FVector::DotProduct(ToLens, Up) + S->AimGunDropCm - S->AimSightBelowLensCm)) * (1.f - SightAlpha);
+		}
 		if (!bAimSpringValid || AimRaw <= 0.f)
 		{
 			AimSpring.Reset(Look);

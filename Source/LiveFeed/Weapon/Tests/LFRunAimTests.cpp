@@ -6,6 +6,7 @@
 #include "Misc/AutomationTest.h"
 #include "Bodycam/LFBodycamCharacter.h"
 #include "Bodycam/LFBodycamSettings.h"
+#include "Camera/CameraComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -182,6 +183,66 @@ bool FLFMovingSwayNoBuzzTest::RunTest(const FString&)
 		JerkStand, JerkMove, JerkMove / FMath::Max(JerkStand, 1e-4f), RmsStand, RmsMove, RmsMove / FMath::Max(RmsStand, 1e-4f)));
 	TestTrue(TEXT("moving sways more than standing (slow drift)"), RmsMove > 1.3f * RmsStand);
 	TestTrue(TEXT("no buzz: frame-to-frame jerk at most 2.5x the standing hold's (exertion alone may double the tremor)"), JerkMove < 2.5f * JerkStand);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLFAimGunCentredTest, "LiveFeed.Bodycam.AimGunCentred",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FLFAimGunCentredTest::RunTest(const FString&)
+{
+	// Jack 2026-12-08: in the chest-camera aim the gun was "a little too left". The rear sight sits straight in front of
+	// the lens (centred in the frame), moved sideways by AimGunLateralCm.
+	LFRunAimTests::FTestWorld W;
+	APlayerController* PC = W.World->SpawnActor<APlayerController>();
+	ALFBodycamCharacter* Char = W.World->SpawnActor<ALFBodycamCharacter>(FVector(0.f, 0.f, 100.f), FRotator::ZeroRotator);
+	if (!TestNotNull(TEXT("character spawned"), Char) || !TestNotNull(TEXT("controller spawned"), PC))
+	{
+		return false;
+	}
+	PC->SetAsLocalPlayerController();
+	PC->Possess(Char);
+	const UCameraComponent* Cam = nullptr;
+	TInlineComponentArray<UCameraComponent*> Cams(Char);
+	for (const UCameraComponent* C : Cams)
+	{
+		if (C->IsActive()) Cam = C;
+	}
+	if (!TestNotNull(TEXT("bodycam camera"), Cam) || !TestTrue(TEXT("pistol"), Char->IsHandgun()))
+	{
+		return false;
+	}
+	ULFBodycamSettings* S = const_cast<ULFBodycamSettings*>(Char->GetBodycamSettings());
+	const float Saved = S->AimGunLateralCm;
+	const float SavedDrop = S->AimSightBelowLensCm;
+	auto SightFromLens = [&](float Setting, float Below)
+	{
+		S->AimGunLateralCm = Setting;
+		S->AimSightBelowLensCm = Below;
+		Char->SetAimHeldForTest(true);
+		for (int32 i = 0; i < 150; ++i) W.Frame(Char);
+		FTransform Grip;
+		FVector Support;
+		float OnGun = 0.f;
+		Char->GetHandgunIK(Grip, Support, OnGun);
+		const FVector Sight = Grip.TransformPosition(Char->GetPistolSightFromGrip());
+		AddInfo(FString::Printf(TEXT("sight from lens: fwd %.2f right %.2f up %.2f"), FVector::DotProduct(Sight - Cam->GetComponentLocation(), Cam->GetForwardVector()),
+			FVector::DotProduct(Sight - Cam->GetComponentLocation(), Cam->GetRightVector()), FVector::DotProduct(Sight - Cam->GetComponentLocation(), Cam->GetUpVector())));
+		// Square to the aim (the camera itself tilts a little up while aiming).
+		const FRotationMatrix AimM(Char->GetAimRotation());
+		return FVector2D(FVector::DotProduct(Sight - Cam->GetComponentLocation(), AimM.GetUnitAxis(EAxis::Y)),
+			FVector::DotProduct(Sight - Cam->GetComponentLocation(), AimM.GetUnitAxis(EAxis::Z)));
+	};
+	const FVector2D Centre = SightFromLens(0.f, SavedDrop);
+	const FVector2D Right5 = SightFromLens(5.f, SavedDrop);
+	const FVector2D Lower = SightFromLens(0.f, SavedDrop + 5.f);
+	S->AimGunLateralCm = Saved;
+	S->AimSightBelowLensCm = SavedDrop;
+	TestTrue(FString::Printf(TEXT("rear sight in front of the lens (%.2f cm off centre)"), Centre.X), FMath::Abs(Centre.X) < 1.f);
+	TestTrue(FString::Printf(TEXT("AimGunLateralCm 5 moves it 5 cm right (%.2f cm)"), Right5.X), FMath::IsNearlyEqual(Right5.X, 5.f, 1.f));
+	// Its height is set from the lens (the hold's own small offsets leave it within a few cm of the number).
+	TestTrue(FString::Printf(TEXT("rear sight near AimSightBelowLensCm (%.1f) under the lens (%.2f cm)"), SavedDrop, -Centre.Y),
+		FMath::IsNearlyEqual(-Centre.Y, SavedDrop, 3.f));
+	TestTrue(FString::Printf(TEXT("AimSightBelowLensCm +5 takes it 5 cm lower (%.2f cm)"), Centre.Y - Lower.Y), FMath::IsNearlyEqual(Centre.Y - Lower.Y, 5.f, 1.f));
 	return true;
 }
 

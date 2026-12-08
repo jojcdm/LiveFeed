@@ -74,7 +74,10 @@ bool FLFMetaHumanPoseTest::RunTest(const FString&)
 	TArray<FTransform> Pose = MHRef;
 	Copy->CopyPose(Pose, SrcPose, FTransform::Identity);
 
-	for (const TCHAR* Name : { TEXT("hand_r"), TEXT("hand_l"), TEXT("lowerarm_r"), TEXT("upperarm_r"), TEXT("index_03_r"), TEXT("spine_05"), TEXT("foot_l") })
+	for (const TCHAR* Name : { TEXT("hand_r"), TEXT("hand_l"), TEXT("lowerarm_r"), TEXT("upperarm_r"), TEXT("index_03_r"), TEXT("spine_05"), TEXT("foot_l"),
+		// Every finger's last joint, both hands (the fingers wrap the gun on the mannequin's fingers).
+		TEXT("thumb_03_r"), TEXT("middle_03_r"), TEXT("ring_03_r"), TEXT("pinky_03_r"),
+		TEXT("thumb_03_l"), TEXT("index_03_l"), TEXT("middle_03_l"), TEXT("ring_03_l"), TEXT("pinky_03_l") })
 	{
 		const int32 i = R.FindBoneIndex(Name), j = SR.FindBoneIndex(Name);
 		if (!TestTrue(FString::Printf(TEXT("%s is in both skeletons"), Name), i != INDEX_NONE && j != INDEX_NONE)) continue;
