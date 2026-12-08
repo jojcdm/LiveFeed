@@ -161,8 +161,17 @@ Matched to measurements of real 720p H.264 chest-cam clips (about 2.8 Mb/s): low
   - Pistol material `M_DutyPistol` (`Content/LiveFeed/Weapon`, built by `Scripts/create_range_assets.py`, setting `PistolMaterial`). It reuses the template pistol's own normal, AO/roughness and mask textures; `Masks.b` marks the slide. Frame: matte black polymer (albedo 0.022, roughness 0.65) with a fine stipple normal on the grip. Slide: dark nitride steel (metallic, albedo 0.09, roughness 0.45). Sharp slide edges (the baked bevels in the normal map) and the muzzle crown wear to bare steel (roughness 0.25). Sights plain black. Fingerprint/dust roughness variation from the AO/roughness texture plus noise. The existing generic markings (serial, "9 x 19MM") read lighter; no brand. Material parameters (group "Pistol"): `WearAmount`, `SightZ`, `FrameRough`, `SlideRough`, `Stipple`, `FrameColor`, `SlideColor`. The barrel hood is the same nitride (no separate bronze barrel: the mesh has no separate barrel part in its masks).
   - Fingers (`LFBodyMeshComponent::ApplyFingers`, section **17 Fingers**): after the arm IK, the trigger finger is solved onto the trigger (knuckle, middle-joint and side-to-side bend searched each frame; the last joint follows the middle one at 0.7). Aimed, its pad sits on the trigger face (`TriggerFaceCm`); otherwise it lies along the frame above the trigger guard (`IndexOnFrameCm`, trigger discipline at low ready, draw and reload). Holding fire pulls the trigger 5 mm (`TriggerPullMm`) in 40 ms: the pistol's Trigger bone slides back and the finger follows; it resets on release. Both thumbs lie forward along the left of the frame: support thumb under the slide (`SupportThumbTipCm`), gun-hand thumb resting on it (`StrongThumbTipCm`); the other fingers keep the pistol animation's wrap. Measured: thumb tips within 0.2 cm of their targets; the trigger finger's pad within about 0.8 cm of the face (the mannequin's long index finger has to curl hard round this small trigger).
   - `PistolInHandOffsetCm` Y −0.5 → +0.5 (gun 1 cm further forward in the hand) to give the trigger finger room.
+- **LF-9 pistol, hand fit, hold shake, smoke (2026-12-08, shots in `Saved/LF9/`):**
+  - **The LF-9** is the gun in the hands now (section **18 LF-9**, `bUseLF9`; off = the old template pistol, which keeps all its settings). It is an original, unbranded full-size 9 mm modelled in code: `Import/Pistol/lf9.py` (build123d; venv `C:\Users\jjack\.venvs\lf9`, Python 3.12) writes the parts and `build/lf9_anchors.json`; `Import/Pistol/build_glb.py` turns them into one rigged glTF in the game's gun frame (X left, Y along the bore, Z up, cm, origin at the grip web; vertex colour R = edge wear, G = stippled grip); `Scripts/import_lf9.py` imports it to `Content/LiveFeed/Weapon/LF9/` and gives each part an instance of `M_LF9`. Rebuild order: `lf9.py` → `build_glb.py` → `create_range_assets.py` (makes `M_LF9`) → `import_lf9.py`. The glb and `build/` are generated (not committed).
+  - Bones: Root (frame), Slide (30 mm back on each shot), Barrel (rides 3 mm with the slide, `LF9BarrelTravelCm`), Trigger (5 mm), Magazine (falls free down the magwell along `LF9MagazineDropDir` during a reload). Marker bones (sockets can't be added from Python; the game finds bones by name the same way): Muzzle, ShellEject (brass and port smoke), RearSightNotch (the sight line: `GetPistolSightFromGrip`), FrontSightTop, TriggerFace.
+  - Placement: the mesh sits `LF9WebInGunCm` (0.3, −1.45, 5.3) from the old gun frame, so all the hand and pose settings carry over. The gun-hand palm lands within about 0.3 cm (side to side) of the right-panel anchor and high on the grip.
+  - `M_LF9`: matte black polymer frame and trigger (roughness 0.62, stipple normal on the grip), dark nitride slide (metallic, 0.42), bronze-grey steel barrel, black steel magazine with a polymer base plate. Holster wear in patches on the sharpest edges only, smooth procedural smudges in the gun's own space (no textures). Tritium-green front sight dot (emissive, `DotGlow` 8) in the post's rear face, so it shows at night. Parameters in group "LF9".
+  - Fingers wrap the grip (`LFBodyMeshComponent::WrapGrip`, LF-9 only): the gun hand's middle, ring and little fingers round the right panel and front strap, tips on the left panel; the support palm is moved onto the left panel over them (`LF9SupportPalmCm`, `SupportPalmStandOffCm`) and its four fingers wrap over the gun-hand fingers to the right side. Each finger is solved (knuckle, middle-joint, side bend) for three points: middle joint at the near front corner, last joint at the far corner, pad on the far panel, `FingerStandOffCm` 0.85 off the surface. Trigger finger and thumbs as before, with LF-9 targets (`LF9TriggerPadOffsetCm` in front of the TriggerFace marker, `LF9IndexOnFrameCm`, thumb tips).
+  - **Hold shake** (`Weapon/LFHoldMotion.h`, section **19 Hold Shake**): the pistol's sway bands are retuned so the aimed gun visibly shakes: 8.8/9.4 Hz tremor (peaks about 0.2°), 1–4 Hz arm drift (peaks 0.3–0.6°), breathing at 0.25 Hz and slow postural drift; roughly double at full exertion. Sway now turns the whole gun about a point 45 cm behind the grip (the shoulders, `SwayPivotBackCm`), so in sight view the sights wander over the target together; the shot's flip, side kick and cant still turn it about the wrist (the front sight jumps out of the notch). Bullets still go exactly where the barrel points.
+  - **Sight-view parity:** both modes place the gun through the same `FLFHoldMotion::Apply` with the same sway, aim lag, movement sway, flip, overshoot, push-back and flinch. The eye now moves too: breathing, standing sway, steps and the flinch turn it (`SightViewHeadFollow` 0.6) and the recoil rocks it back (`SightViewHeadKickBack` 0.5), so the sight picture breaks on each shot. Same footage look. Test `LiveFeed.Weapon.Pistol.HoldParity`: barrel sway RMS 0.313° in both modes, flip peak 10.12° in both, and the front sight's wander seen from the eye is 0.26° (it must be at least half the barrel's).
+  - **Smoke** about 80% less: 3 jet puffs at opacity 0.1 (was 5 at 0.35), smaller (3 cm start, 32 cm max) and shorter-lived (2.2 s); 1 faint port puff; a thin 0.8 s wisp from the muzzle **and** the ejection port; indoor haze at 0.012 (was 0.06), capped at 24. The card shader now pushes the round edge around with noise and breaks the density into threads, with a softer falloff. From the chest camera it is barely visible under the range lights; it shows mainly in the weapon light.
 - **Limits:** the chest lens is 27 cm below the eyes and 13 cm below the shoulders, so the arms still fill the lower sides of the frame; they enter from the lower corners and side edges rather than straight up from the bottom centre. One-handed mode has no key yet (`SetOneHanded`). No magazine mesh in the hand during reload. Other players don't see the slide lock. Sound is a placeholder.
-- **Files of the hands agent touched:** `LFBodyMeshComponent.*` (arm IK), `LFBodycamSettings.*` (sections 11 Handgun, 12 Handgun Recoil, 13 Laser, 14 Footage Look, 15 Sight View, 16 Aim Lag), `LFBodycamCharacter.*`, `LFBodycamRigComponent.*`, `Weapon/LFAimLag.h`; section 17 Fingers, `M_DutyPistol`.
+- **Files of the hands agent touched:** `LFBodyMeshComponent.*` (arm IK), `LFBodycamSettings.*` (sections 11 Handgun, 12 Handgun Recoil, 13 Laser, 14 Footage Look, 15 Sight View, 16 Aim Lag, 17 Fingers, 18 LF-9, 19 Hold Shake), `LFBodycamCharacter.*`, `LFBodycamRigComponent.*`, `Weapon/LFAimLag.h`, `Weapon/LFHoldMotion.h`, `M_DutyPistol`, `M_LF9`, `Import/Pistol/`, `Scripts/import_lf9.py`.
 
 ### Shooting range: `Lvl_Range` (the default map since 2026-12-07), `Source/LiveFeed/Range/`
 
@@ -176,9 +185,9 @@ Matched to measurements of real 720p H.264 chest-cam clips (about 2.8 Mb/s): low
 
 ### Gun smoke: `Source/LiveFeed/Weapon/LFGunSmoke.*`, tunables in `Content/LiveFeed/Weapon/DA_GunSmoke`
 
-- Every shot: a forward muzzle jet (3–6 m/s, stopped by drag within 0.1 s) that becomes a slow warm cloud rising at about 0.18 m/s, drifting with the air, spreading (size grows with √t) and thinning out over about 3 s indoors (half that outdoors). Plus a small puff from the ejection port.
-- After the last shot of a string, a hot-barrel wisp for 1.6 s, stronger at slide lock (it also curls out of the open chamber).
-- Indoors, each shot adds a large faint haze puff (14 s life, capped at 40). It drifts downrange with the ventilation and slowly clears. All puffs are capped at 600.
+- Every shot: a small forward muzzle jet (3–6 m/s, stopped by drag within 0.1 s) that becomes a slow warm cloud rising at about 0.18 m/s, drifting with the air, spreading (size grows with √t) and thinning out over about 2 s indoors (half that outdoors). Plus a faint puff from the ejection port. Cut about 80% on 2026-12-08 after Jack found it fake and too thick (values in the handgun section).
+- After the last shot of a string, a thin hot-barrel wisp for 0.8 s from the muzzle and the ejection port, stronger at slide lock.
+- Indoors, each shot adds a large, very faint haze puff (14 s life, capped at 24). It drifts downrange with the ventilation and slowly clears. All puffs are capped at 600.
 - Drawn as lit translucent cards (one instanced mesh, sorted back to front) with a soft fade against walls. Smoke is faint under the range lights and glows in the weapon light at night. It appears in the shot's own frame; the flash stays a single frame.
 - Deviation from the brief: the puffs are simulated on the CPU, not as Niagara GPU sprites, because Niagara systems can't be built by script here. A few hundred puffs cost very little. The card opacity is carried in each card's Z scale, because per-instance custom data read as 0 in this translucent material.
 - All values are estimates. Screenshots: `Saved/GunSmoke/`.
@@ -190,7 +199,7 @@ Matched to measurements of real 720p H.264 chest-cam clips (about 2.8 Mb/s): low
 - Hold sway is band-limited noise (posture, breathing, tremor) plus a heartbeat. Moving raises it, crouching lowers it, and sprinting builds exertion.
 - Muzzle flash: 2.2 ms at 2200 K, as a 30 fps rolling-shutter bodycam captures it. The flash shows for one or two frames and lights only the rows that were exposing, then auto-exposure dips. 18% of shots get a secondary flash.
 - Semi-auto by default: one shot per click. Set `bSemiAuto` off in a weapon profile for full-auto at 800 rpm.
-- Tests: `Automation RunTests LiveFeed` (16 tests, all passing: 6 rifle, 7 pistol, 2 smoke, 1 range bullet holes).
+- Tests: `Automation RunTests LiveFeed` (18 tests, all passing: 6 rifle, 9 pistol, 2 smoke, 1 range bullet holes).
 - **Known issue (hands owner):** the animated rifle pose (`ABP_TP_Rifle`) points the barrel about 16° away from where you look. Shots go where the barrel points, so they land off view-centre. The rifle pose needs to shoulder or aim the gun along the control rotation.
 
 ### Real bodycam reference: `BWC_REFERENCE.md`
@@ -233,7 +242,8 @@ The burned-in overlay:
 |---|---|
 | `Scripts/create_bodycam_assets.py` | Builds the lens material, the DA_Bodycam data asset and the streak bloom kernel |
 | `Scripts/create_night_test_map.py` | Builds the night map |
-| `Scripts/create_range_assets.py` | Builds the range, target, bullet-hole, smoke and uniform materials and DA_GunSmoke |
+| `Scripts/create_range_assets.py` | Builds the range, target, bullet-hole, smoke and uniform materials, `M_DutyPistol`, `M_LF9` and DA_GunSmoke |
+| `Scripts/import_lf9.py` | Imports the LF-9 (`Import/Pistol/SKM_LF9.glb`) and gives each part its `M_LF9` instance |
 | `Scripts/create_range_map.py` | Builds the shooting range map |
 | `Scripts/extract_cmu_chest_strides.py` | Builds the mocap step library |
 | `Scripts/fix_default_map_gamemode.py` | One-off template fix |
@@ -253,6 +263,8 @@ The burned-in overlay:
 - Hidden test runs must take screenshots with an explicit size (`HighResShot 1280x720`). `HighResShot 1` in a minimized window crashes the renderer.
 - A static mesh component added to the character itself was never drawn (registered, visible, right place). The laser dot lives on a small spawned actor of its own instead.
 - A material's pre-skinned position works only in the vertex shader: pass it through a vertex interpolator, or the material fails to compile and the default grey shows.
+- Sockets can't be added to a skeletal mesh from UE Python (`SocketName` is read-only): put marker bones in the mesh instead; `DoesSocketExist`/`GetSocketLocation` find bones too.
+- Hold sway applied about the grip is invisible in sight view (the sights barely move against the target); it has to turn the gun about the shoulders.
 - UE Python has no PIL. Textures are written as 16-bit PNG in pure Python, because HDR import through Interchange failed.
 
 ## Commit history (main)
@@ -275,7 +287,8 @@ The burned-in overlay:
 | `2f6b0bd` | Aimed arms: lower elbows (`AimElbowDrop`, `AimGunDropCm`) |
 | `32cfdaa` | Visibility: arm hold and uniform, faster underdamped recoil with camera flinch, impact dust, hole rings, laser module |
 | `396f3de` | Gun sits in the hand, sight view (B), arms pulled in, footage look, aim lag and movement sway |
-| (this commit) | Real pistol materials (polymer frame, nitride slide, edge wear, stippled grip), trigger finger and thumbs on the gun |
+| `38eb6e7` | Real pistol materials (polymer frame, nitride slide, edge wear, stippled grip), trigger finger and thumbs on the gun |
+| (this commit) | LF-9 pistol in the hands, fingers wrap the grip, visible hold shake, sight-view parity, 80% less smoke |
 
 ## In progress / next
 

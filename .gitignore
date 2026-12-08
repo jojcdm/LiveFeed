@@ -17,3 +17,8 @@ Content/Megascans/
 Content/Fab/
 Content/MSPresets/
 __pycache__/
+
+# LF-9 generated files (rebuild with Import/Pistol/lf9.py and build_glb.py)
+Import/Pistol/build/
+Import/Pistol/*.glb
+Import/Pistol/*.obj

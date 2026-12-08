@@ -518,6 +518,11 @@ FRotator ULFWeaponDynamicsComponent::GetAimDeviation() const
 		Side * PitchGain + SwayYawMrad * LFWeaponSim::MradToDeg, 0.0);
 }
 
+FRotator ULFWeaponDynamicsComponent::GetSwayDeviation() const
+{
+	return FRotator(SwayPitchMrad * LFWeaponSim::MradToDeg, SwayYawMrad * LFWeaponSim::MradToDeg, 0.0);
+}
+
 FTransform ULFWeaponDynamicsComponent::GetWeaponOffset() const
 {
 	FRotator R = GetAimDeviation();

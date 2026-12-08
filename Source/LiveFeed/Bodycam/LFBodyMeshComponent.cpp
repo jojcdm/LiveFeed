@@ -70,6 +70,12 @@ void ULFBodyMeshComponent::FinalizeBoneTransform()
 			BuildFinger(MiddleR, TEXT("middle"), TEXT("r"));
 			BuildFinger(ThumbR, TEXT("thumb"), TEXT("r"));
 			BuildFinger(ThumbL, TEXT("thumb"), TEXT("l"));
+			BuildFinger(RingR, TEXT("ring"), TEXT("r"));
+			BuildFinger(PinkyR, TEXT("pinky"), TEXT("r"));
+			BuildFinger(IndexL, TEXT("index"), TEXT("l"));
+			BuildFinger(MiddleL, TEXT("middle"), TEXT("l"));
+			BuildFinger(RingL, TEXT("ring"), TEXT("l"));
+			BuildFinger(PinkyL, TEXT("pinky"), TEXT("l"));
 			ClavicleL = GetBoneIndex(TEXT("clavicle_l"));
 			ClavicleR = GetBoneIndex(TEXT("clavicle_r"));
 			ClavicleLBones.Reset();
@@ -343,15 +349,25 @@ namespace LFFinger
 		for (int32 k = 0; k < 3; ++k) RotateBones(Pose, Carry[k], Pose[J[k]].GetLocation(), FQuat(Axis, FMath::DegreesToRadians(Deg[k])));
 	}
 
-	/** The flex (relative to the animated finger) that puts the point Along (0..1 of the last segment) nearest Target,
-	 *  preferring small changes. Pip is limited so the finger never bends backwards past the animation. */
-	FFlex Solve(const FChain& C, const FVector& CurlAxis, const FVector& SpreadAxis, const FVector& Target, float Along)
+	/** A point to pull onto a target: At runs along the chain (0 = knuckle, 1 = middle joint, 2 = last joint, 3 = tip). */
+	struct FGoal { float At = 2.5f; FVector Target = FVector::ZeroVector; float Weight = 1.f; };
+
+	FVector PointAt(const FChain& C, float At)
+	{
+		const int32 K = FMath::Clamp(int32(At), 0, 2);
+		return FMath::Lerp(C.P[K], C.P[K + 1], FMath::Clamp(At - float(K), 0.f, 1.f));
+	}
+
+	/** The flex (relative to the animated finger) that brings the goal points nearest their targets, preferring small
+	 *  changes. Pip is limited so the finger never bends backwards past the animation. */
+	FFlex Solve(const FChain& C, const FVector& CurlAxis, const FVector& SpreadAxis, const TArray<FGoal>& Goals)
 	{
 		auto Cost = [&](const FFlex& F)
 		{
 			const FChain P = Pose(C, CurlAxis, SpreadAxis, F);
-			return FVector::DistSquared(FMath::Lerp(P.P[2], P.P[3], Along), Target)
-				+ 1e-4f * (FMath::Square(F.Mcp) + FMath::Square(F.Pip) + FMath::Square(F.Spread));
+			float K = 1e-4f * (FMath::Square(F.Mcp) + FMath::Square(F.Pip) + FMath::Square(F.Spread));
+			for (const FGoal& G : Goals) K += G.Weight * FVector::DistSquared(PointAt(P, G.At), G.Target);
+			return K;
 		};
 		FFlex Best;
 		float BestCost = Cost(Best);
@@ -402,7 +418,7 @@ void ULFBodyMeshComponent::ApplyFingers(TArray<FTransform>& Pose, const ALFBodyc
 	{
 		const LFFinger::FChain C = LFFinger::Read(Pose, IndexR.J);
 		const FVector Spread = FVector::CrossProduct(CurlR, C.P[1] - C.P[0]).GetSafeNormal();
-		LFFinger::FFlex F = LFFinger::Solve(C, CurlR, Spread, ToWorld.InverseTransformPosition(TriggerW), 0.5f);
+		LFFinger::FFlex F = LFFinger::Solve(C, CurlR, Spread, { LFFinger::FGoal{ 2.5f, ToWorld.InverseTransformPosition(TriggerW), 1.f } });
 		F.Mcp *= Weight; F.Pip *= Weight; F.Spread *= Weight;
 		LFFinger::Apply(Pose, IndexR.J, IndexR.Carry, CurlR, Spread, F);
 	}
@@ -435,6 +451,86 @@ void ULFBodyMeshComponent::ApplyFingers(TArray<FTransform>& Pose, const ALFBodyc
 	};
 	Thumb(ThumbL, SupportThumbW);
 	Thumb(ThumbR, StrongThumbW);
+	WrapGrip(Pose, Character);
+}
+
+FVector ULFBodyMeshComponent::PalmCentre(const TArray<FTransform>& Pose, bool bLeft) const
+{
+	const FArm& Arm = bLeft ? ArmL : ArmR;
+	const FFinger* F[4] = { bLeft ? &IndexL : &IndexR, bLeft ? &MiddleL : &MiddleR, bLeft ? &RingL : &RingR, bLeft ? &PinkyL : &PinkyR };
+	if (!Pose.IsValidIndex(Arm.Hand))
+	{
+		return FVector::ZeroVector;
+	}
+	FVector Knuckles = FVector::ZeroVector;
+	int32 N = 0;
+	for (const FFinger* Finger : F)
+	{
+		if (Finger->IsValid()) { Knuckles += Pose[Finger->J[0]].GetLocation(); ++N; }
+	}
+	return N ? 0.5f * (Pose[Arm.Hand].GetLocation() + Knuckles / N) : Pose[Arm.Hand].GetLocation();
+}
+
+void ULFBodyMeshComponent::WrapGrip(TArray<FTransform>& Pose, const ALFBodycamCharacter& Character) const
+{
+	FTransform FrameW;
+	float StrongW = 0.f, SupportW = 0.f;
+	if (!Character.GetLF9Grip(FrameW, StrongW, SupportW))
+	{
+		return;
+	}
+	const ULFBodycamSettings& S = *Character.GetBodycamSettings();
+	const FTransform L = FrameW.GetRelativeTransform(GetComponentTransform());   // LF-9 frame -> component space
+	// Grip cross-section at height Z: GripHalfWidthCm either side, front strap at FrontY(Z).
+	auto FrontY = [&S](float Z)
+	{
+		const float T = FMath::Clamp((Z - S.LF9FrontStrapTop.Y) / (S.LF9FrontStrapBottom.Y - S.LF9FrontStrapTop.Y), 0.f, 1.5f);
+		return FMath::Lerp(S.LF9FrontStrapTop.X, S.LF9FrontStrapBottom.X, T);
+	};
+	const float H = S.LF9GripHalfWidthCm, O = S.FingerStandOffCm, D = 0.7f * O;
+	auto Wrap = [&](const FFinger& F, const FVector& Curl, const FVector Pts[3], float Weight)
+	{
+		if (!F.IsValid() || Weight <= 0.f) return;
+		const LFFinger::FChain C = LFFinger::Read(Pose, F.J);
+		const FVector Spread = FVector::CrossProduct(Curl, C.P[1] - C.P[0]).GetSafeNormal();
+		// Middle joint at the near front corner, last joint at the far front corner, pad on the far panel.
+		LFFinger::FFlex Flex = LFFinger::Solve(C, Curl, Spread, {
+			LFFinger::FGoal{ 1.f, L.TransformPosition(Pts[0]), 0.6f },
+			LFFinger::FGoal{ 2.f, L.TransformPosition(Pts[1]), 1.f },
+			LFFinger::FGoal{ 2.5f, L.TransformPosition(Pts[2]), 1.f } });
+		Flex.Mcp *= Weight; Flex.Pip *= Weight; Flex.Spread *= Weight;
+		LFFinger::Apply(Pose, F.J, F.Carry, Curl, Spread, Flex);
+	};
+	auto CurlOf = [&Pose](const FFinger& Mid)
+	{
+		const LFFinger::FChain M = LFFinger::Read(Pose, Mid.J);
+		return FVector::CrossProduct(M.P[1] - M.P[0], M.P[2] - M.P[1]).GetSafeNormal();
+	};
+	// Gun hand (right): round the grip from the right panel, across the front strap, tips on the left panel.
+	if (MiddleR.IsValid())
+	{
+		const FVector Curl = CurlOf(MiddleR);
+		const FFinger* Strong[3] = { &MiddleR, &RingR, &PinkyR };
+		for (int32 k = 0; k < 3; ++k)
+		{
+			const float Z = S.LF9StrongFingerRowsZ[k], Y = FrontY(Z);
+			const FVector Pts[3] = { FVector(-H - D, Y + D, Z), FVector(H + D, Y + D, Z), FVector(H + O, Y - 1.f, Z) };
+			if (!Curl.IsNearlyZero()) Wrap(*Strong[k], Curl, Pts, StrongW);
+		}
+	}
+	// Support hand (left): over the gun hand's fingers (a layer 2*O thick), from the left round to the right.
+	if (MiddleL.IsValid() && SupportW > 0.f)
+	{
+		const FVector Curl = CurlOf(MiddleL);
+		const FFinger* Support[4] = { &IndexL, &MiddleL, &RingL, &PinkyL };
+		const float T = 2.f * O;
+		for (int32 k = 0; k < 4; ++k)
+		{
+			const float Z = S.LF9SupportFingerRowsZ[k], Y = FrontY(Z) + T;
+			const FVector Pts[3] = { FVector(H + 0.5f * T + D, Y + D, Z), FVector(-H - D, Y + D, Z), FVector(-H - T - O, Y - 1.5f, Z) };
+			if (!Curl.IsNearlyZero()) Wrap(*Support[k], Curl, Pts, SupportW);
+		}
+	}
 }
 
 void ULFBodyMeshComponent::ApplyHandgunIK(TArray<FTransform>& Pose, const ALFBodycamCharacter& Character)
@@ -454,9 +550,21 @@ void ULFBodyMeshComponent::ApplyHandgunIK(TArray<FTransform>& Pose, const ALFBod
 	// The support hand keeps its animated grip on the gun (relative to the gun hand), or goes to its own target.
 	const FTransform SupportOnGun = (Pose[ArmL.Hand].GetRelativeTransform(Pose[ArmR.Hand])) * HandR;
 	FTransform HandL = SupportOnGun;
+	{
+		// LF-9: the support palm goes onto the left grip panel (over the gun hand's fingertips).
+		FTransform FrameW;
+		float StrongW = 0.f, SupportW = 0.f;
+		if (Character.GetLF9Grip(FrameW, StrongW, SupportW))
+		{
+			const ULFBodycamSettings& S = *Character.GetBodycamSettings();
+			const FVector PalmLocal = Pose[ArmL.Hand].InverseTransformPosition(PalmCentre(Pose, true));
+			const FVector Target = FrameW.GetRelativeTransform(ToWorld).TransformPosition(S.LF9SupportPalmCm + FVector(S.SupportPalmStandOffCm, 0.f, 0.f));
+			HandL.AddToTranslation(Target - HandL.TransformPosition(PalmLocal));
+		}
+	}
 	if (OnGun < 1.f)
 	{
-		HandL.SetLocation(FMath::Lerp(ToWorld.InverseTransformPosition(SupportWorld), SupportOnGun.GetLocation(), OnGun));
+		HandL.SetLocation(FMath::Lerp(ToWorld.InverseTransformPosition(SupportWorld), HandL.GetLocation(), OnGun));
 	}
 	// Isosceles: the shoulders roll forward as the arms push out.
 	const float Protract = Character.GetBodycamSettings()->AimShoulderProtractionCm * Character.GetAimAlpha();

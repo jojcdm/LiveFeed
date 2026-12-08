@@ -40,7 +40,7 @@ class LIVEFEED_API ULFGunSmokeSettings : public UDataAsset
 public:
 	// --- Muzzle jet ---
 	UPROPERTY(EditAnywhere, Category="Muzzle Jet", meta=(ClampMin="0", ClampMax="20"))
-	int32 JetPuffs = 5;
+	int32 JetPuffs = 3;
 
 	UPROPERTY(EditAnywhere, Category="Muzzle Jet", meta=(Units="cm/s"))
 	float JetSpeedMin = 300.f;
@@ -57,11 +57,12 @@ public:
 	float JetDragSeconds = 0.03f;
 
 	UPROPERTY(EditAnywhere, Category="Muzzle Jet", meta=(Units="cm"))
-	float JetStartSizeCm = 5.f;
+	float JetStartSizeCm = 3.f;
 
-	/** Peak opacity of one puff card (its soft, noisy edge averages far less). A shot's plume reads at about 0.05-0.15. */
+	/** Peak opacity of one puff card (its soft, noisy edge averages far less). Retuned 2026-12-08 after player feedback
+	 *  that the plume looked fake and far too thick: ~80% less smoke per shot; it should only read in a strong beam. */
 	UPROPERTY(EditAnywhere, Category="Muzzle Jet", meta=(ClampMin="0", ClampMax="1"))
-	float PuffOpacity = 0.35f;
+	float PuffOpacity = 0.1f;
 
 	// --- Cloud ---
 	/** Rise speed of the warm cloud (0.1-0.3 m/s). */
@@ -81,14 +82,14 @@ public:
 
 	/** Puff diameter grows as size0 + Growth * sqrt(age). */
 	UPROPERTY(EditAnywhere, Category="Cloud")
-	float GrowthCmPerSqrtSecond = 16.f;
+	float GrowthCmPerSqrtSecond = 10.f;
 
 	UPROPERTY(EditAnywhere, Category="Cloud", meta=(Units="cm"))
-	float MaxPuffSizeCm = 60.f;
+	float MaxPuffSizeCm = 32.f;
 
 	/** Lifetime indoors (still air), +/-25% per puff. */
 	UPROPERTY(EditAnywhere, Category="Cloud", meta=(Units="s"))
-	float LifeSecondsIndoor = 3.f;
+	float LifeSecondsIndoor = 2.2f;
 
 	/** Outdoors the smoke is torn up and gone sooner. */
 	UPROPERTY(EditAnywhere, Category="Cloud", meta=(ClampMin="0.1", ClampMax="1"))
@@ -99,36 +100,36 @@ public:
 
 	// --- Ejection port ---
 	UPROPERTY(EditAnywhere, Category="Ejection Port", meta=(ClampMin="0", ClampMax="10"))
-	int32 PortPuffs = 2;
+	int32 PortPuffs = 1;
 
 	UPROPERTY(EditAnywhere, Category="Ejection Port", meta=(Units="cm/s"))
 	float PortSpeed = 90.f;
 
 	UPROPERTY(EditAnywhere, Category="Ejection Port", meta=(ClampMin="0", ClampMax="1"))
-	float PortOpacity = 0.2f;
+	float PortOpacity = 0.07f;
 
 	UPROPERTY(EditAnywhere, Category="Ejection Port", meta=(Units="cm"))
-	float PortStartSizeCm = 2.f;
+	float PortStartSizeCm = 1.5f;
 
 	// --- Hot-barrel wisp after the last shot ---
 	/** The wisp starts once no shot has followed for this long. */
 	UPROPERTY(EditAnywhere, Category="Wisp", meta=(Units="s"))
-	float WispDelay = 0.15f;
+	float WispDelay = 0.1f;
 
 	UPROPERTY(EditAnywhere, Category="Wisp", meta=(Units="s"))
-	float WispSeconds = 1.6f;
+	float WispSeconds = 0.8f;
 
 	UPROPERTY(EditAnywhere, Category="Wisp")
-	float WispPuffsPerSecond = 10.f;
+	float WispPuffsPerSecond = 14.f;
 
 	UPROPERTY(EditAnywhere, Category="Wisp", meta=(ClampMin="0", ClampMax="1"))
-	float WispOpacity = 0.12f;
+	float WispOpacity = 0.06f;
 
 	UPROPERTY(EditAnywhere, Category="Wisp", meta=(Units="cm"))
-	float WispStartSizeCm = 1.2f;
+	float WispStartSizeCm = 0.8f;
 
 	UPROPERTY(EditAnywhere, Category="Wisp", meta=(Units="s"))
-	float WispLifeSeconds = 1.5f;
+	float WispLifeSeconds = 0.9f;
 
 	/** Slide locked open on an empty magazine: more smoke curls out of the open chamber too. */
 	UPROPERTY(EditAnywhere, Category="Wisp")
@@ -148,14 +149,14 @@ public:
 	float HazeMaxSizeCm = 300.f;
 
 	UPROPERTY(EditAnywhere, Category="Haze", meta=(ClampMin="0", ClampMax="1"))
-	float HazeOpacity = 0.06f;
+	float HazeOpacity = 0.012f;
 
 	UPROPERTY(EditAnywhere, Category="Haze", meta=(Units="s"))
 	float HazeLifeSeconds = 14.f;
 
 	/** Global cap on haze puffs: the oldest goes first. */
 	UPROPERTY(EditAnywhere, Category="Haze", meta=(ClampMin="0", ClampMax="200"))
-	int32 MaxHazePuffs = 40;
+	int32 MaxHazePuffs = 24;
 
 	// --- Bullet impacts (so a miss shows where it went). A 9 mm into concrete or a dirt berm kicks up a puff 20-40 cm
 	//     across within a quarter second; smaller than that it is under a few pixels at 15 m in the chest camera. ---

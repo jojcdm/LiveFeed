@@ -5,6 +5,7 @@
 #include "Bodycam/LFBodycamSettings.h"
 #include "Weapon/LFAimSpring.h"
 #include "Weapon/LFAimLag.h"
+#include "Weapon/LFHoldMotion.h"
 #include "Weapon/LFWeaponDynamicsComponent.h"
 #include "Weapon/LFWeaponProfile.h"
 
@@ -330,6 +331,60 @@ bool FLFPistolAimLagTest::RunTest(const FString&)
 		MaxFlick = FMath::Max(MaxFlick, float(G.Step(FVector2D(Yaw, 0.f), FVector2D::ZeroVector, 1.f / 60.f, S->AimLagFreqHz, S->AimLagDamping, S->AimLagMaxDeg).Size()));
 	}
 	TestTrue(TEXT("flick clamped"), MaxFlick <= S->AimLagMaxDeg + 1e-3f && MaxFlick > S->AimLagMaxDeg - 0.5f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLFPistolHoldParityTest, "LiveFeed.Weapon.Pistol.HoldParity",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FLFPistolHoldParityTest::RunTest(const FString&)
+{
+	// The same hold (sway on, settled, then one shot) placed in the chest-camera aim and in sight view: the barrel must
+	// sway and flip the same in both (within 5%), and in sight view the sights must visibly wander with the sway.
+	const ULFBodycamSettings* S = GetDefault<ULFBodycamSettings>();
+	ULFPistolProfile* P;
+	ULFWeaponDynamicsComponent* C = LFPistolTests::Make(P, 11);
+	C->SetAiming(true);
+	for (int32 Ms = 0; Ms < 3000; ++Ms) { C->AdvanceSimulation(0.001f); }
+
+	// Eye at the origin looking down +X. Chest aim: sights 47 cm out, held low; sight view: 58 cm out on the eye line.
+	auto GunAt = [](const FVector& Sight, const FVector& SightFromGrip)
+	{
+		const FQuat Q = FRotationMatrix::MakeFromYZ(FVector::ForwardVector, FVector::UpVector).ToQuat();
+		return FTransform(Q, Sight - Q.RotateVector(SightFromGrip));
+	};
+	const FVector Notch(0.f, 1.f, 4.4f), Front(0.f, 17.5f, 4.4f);
+	const FTransform Modes[2] = { GunAt(FVector(47.f, 0.f, -14.f), Notch), GunAt(FVector(58.f, 3.2f, 0.f), Notch) };
+	double SwaySq[2] = { 0.0, 0.0 }, FlipPeak[2] = { 0.0, 0.0 }, SightSq = 0.0;
+	int32 N = 0;
+	auto Angle = [](const FVector& A, const FVector& B) { return FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(A.GetSafeNormal(), B.GetSafeNormal()), -1.0, 1.0))); };
+	for (int32 Ms = 0; Ms < 4000; ++Ms)
+	{
+		if (Ms == 3000) { C->TryFire(); }
+		C->AdvanceSimulation(0.001f);
+		const FRotator Dev = C->GetAimDeviation(), Sway = C->GetSwayDeviation();
+		const FRotator Kick(Dev.Pitch - Sway.Pitch, Dev.Yaw - Sway.Yaw, 0.f);
+		for (int32 m = 0; m < 2; ++m)
+		{
+			const FTransform G = FLFHoldMotion::Apply(Modes[m], Kick, C->GetCantDeg(), Sway, S->SwayPivotBackCm, -C->GetWeaponOffset().GetLocation().X);
+			const double Barrel = Angle(G.GetRotation().GetAxisY(), Modes[m].GetRotation().GetAxisY());
+			if (Ms < 3000) { SwaySq[m] += Barrel * Barrel; }
+			else { FlipPeak[m] = FMath::Max(FlipPeak[m], Barrel); }
+			if (m == 1 && Ms < 3000)
+			{
+				// How far the front sight moves across the view, seen from the eye.
+				const double Seen = Angle(G.TransformPosition(Front), Modes[m].TransformPosition(Front));
+				SightSq += Seen * Seen;
+			}
+		}
+		N += Ms < 3000 ? 1 : 0;
+	}
+	const double Sway0 = FMath::Sqrt(SwaySq[0] / N), Sway1 = FMath::Sqrt(SwaySq[1] / N), Seen = FMath::Sqrt(SightSq / N);
+	AddInfo(FString::Printf(TEXT("barrel sway RMS chest %.3f deg, sight %.3f deg; flip peak chest %.2f deg, sight %.2f deg; front sight wander seen from the eye %.3f deg"),
+		Sway0, Sway1, FlipPeak[0], FlipPeak[1], Seen));
+	TestTrue(TEXT("hold sway is visible (0.1-0.6 deg RMS)"), Sway0 > 0.1 && Sway0 < 0.6);
+	TestTrue(TEXT("sway equal in both modes (5%)"), FMath::Abs(Sway0 - Sway1) <= 0.05 * Sway0);
+	TestTrue(TEXT("flip equal in both modes (5%)"), FlipPeak[0] > 3.0 && FMath::Abs(FlipPeak[0] - FlipPeak[1]) <= 0.05 * FlipPeak[0]);
+	TestTrue(TEXT("sight view: the sights wander with the sway (at least half the barrel's)"), Seen >= 0.5 * Sway1);
 	return true;
 }
 

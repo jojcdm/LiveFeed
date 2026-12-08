@@ -836,4 +836,98 @@ public:
 	/** Tip of the gun-hand thumb: resting on top of the support thumb. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="17 Fingers")
 	FVector StrongThumbTipCm = FVector(2.5f, 4.f, 6.2f);
+
+	// ---------- The LF-9 (Import/Pistol, built by lf9.py + build_glb.py + Scripts/import_lf9.py). Its own frame: cm from
+	// the grip web, X = the gun's left, Y = along the bore, Z = up. It has marker bones Muzzle, ShellEject,
+	// RearSightNotch, FrontSightTop and TriggerFace, and moving bones Slide, Barrel, Trigger, Magazine. Off = the old
+	// template pistol with the settings above. ----------
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="18 LF-9")
+	bool bUseLF9 = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="18 LF-9")
+	TSoftObjectPtr<USkeletalMesh> LF9Mesh = TSoftObjectPtr<USkeletalMesh>(
+		FSoftObjectPath(TEXT("/Game/LiveFeed/Weapon/LF9/SKM_LF9/SkeletalMeshes/SKM_LF9.SKM_LF9")));
+
+	/** Where the LF-9's grip web sits in the gun frame above (the hand's frame): chosen so the gun-hand palm lies on
+	 *  the grip's right panel and the trigger finger reaches the trigger. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="18 LF-9")
+	FVector LF9WebInGunCm = FVector(0.3f, -1.45f, 5.3f);
+
+	/** Palm anchors on the grip panels (right = gun hand, left = support hand), LF-9 frame. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="18 LF-9")
+	FVector LF9StrongPalmCm = FVector(-1.5f, 0.5f, -3.3f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="18 LF-9")
+	FVector LF9SupportPalmCm = FVector(1.5f, 0.5f, -3.3f);
+
+	/** How far the middle of the palm (halfway between the wrist and the knuckles, inside the hand) sits off the grip
+	 *  panel it presses on. The support palm sits on the gun hand's fingertips, so it is further out. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="18 LF-9", meta=(ClampMin="0", ClampMax="5"))
+	float PalmStandOffCm = 1.6f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="18 LF-9", meta=(ClampMin="0", ClampMax="6"))
+	float SupportPalmStandOffCm = 2.6f;
+
+	/** A finger's bone line off the surface it touches: half the finger's thickness plus 1-2 mm. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="18 LF-9", meta=(ClampMin="0.3", ClampMax="2"))
+	float FingerStandOffCm = 0.85f;
+
+	/** Grip front strap (Y, Z) at its top and bottom, LF-9 frame; the grip is GripHalfWidthCm either side. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="18 LF-9")
+	FVector2D LF9FrontStrapTop = FVector2D(4.6f, -0.6f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="18 LF-9")
+	FVector2D LF9FrontStrapBottom = FVector2D(1.5f, -9.f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="18 LF-9")
+	float LF9GripHalfWidthCm = 1.5f;
+
+	/** Heights (Z) of the gun hand's middle, ring and little fingers on the grip, under the trigger guard. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="18 LF-9")
+	FVector LF9StrongFingerRowsZ = FVector(-4.7f, -6.5f, -8.2f);
+
+	/** Heights of the support hand's index, middle, ring and little fingers, wrapped over the gun hand's fingers. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="18 LF-9")
+	FVector4 LF9SupportFingerRowsZ = FVector4(-4.5f, -6.2f, -7.8f, -9.3f);
+
+	/** The trigger finger's bone line on the trigger: just in front of the TriggerFace marker. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="18 LF-9")
+	FVector LF9TriggerPadOffsetCm = FVector(0.f, 0.8f, 0.f);
+
+	/** Off the trigger: the finger straight along the right of the frame, above the trigger guard. LF-9 frame. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="18 LF-9")
+	FVector LF9IndexOnFrameCm = FVector(-2.f, 6.f, 0.3f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="18 LF-9")
+	FVector LF9SupportThumbTipCm = FVector(2.f, 7.f, 0.2f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="18 LF-9")
+	FVector LF9StrongThumbTipCm = FVector(2.7f, 4.f, 1.1f);
+
+	/** The barrel rides back with the slide this far before it unlocks and stops. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="18 LF-9", meta=(ClampMin="0", ClampMax="1"))
+	float LF9BarrelTravelCm = 0.3f;
+
+	/** The empty magazine falls free along the magwell (LF-9 frame direction) when the support hand strips it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="18 LF-9")
+	FVector LF9MagazineDropDir = FVector(0.f, -0.332f, -0.943f);
+
+	/** Weapon light below the dust cover, from the muzzle in the beam's frame (X along the bore, Z up). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="18 LF-9")
+	FVector LF9LightOffset = FVector(-2.5f, 0.f, -3.6f);
+
+	// ---------- Hold shake (both aim modes). The sway from the weapon profile turns the whole gun about the shoulders
+	// (so in sight view the sights wander over the target together, as they do for a real shooter); the shot's flip,
+	// side kick and cant turn it about the wrist (so the front sight jumps out of the notch). ----------
+	/** How far behind the grip the sway pivots (the shoulders, roughly). 0 = about the grip. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="19 Hold Shake", meta=(ClampMin="0", ClampMax="80"))
+	float SwayPivotBackCm = 45.f;
+
+	/** Sight view: the eye moves with the body too, this fraction of the chest camera's breathing, sway and flinch. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="19 Hold Shake", meta=(ClampMin="0", ClampMax="1.5"))
+	float SightViewHeadFollow = 0.6f;
+
+	/** Sight view: the head comes back with the recoil this fraction of the chest's push. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="19 Hold Shake", meta=(ClampMin="0", ClampMax="1.5"))
+	float SightViewHeadKickBack = 0.5f;
 };

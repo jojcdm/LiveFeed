@@ -83,6 +83,14 @@ public:
 	bool GetHandgunIK(FTransform& OutGrip, FVector& OutSupportHand, float& OutSupportOnGun) const;
 	/** World targets for the trigger finger's pad and the two thumb tips, with how far to apply them (0..1). */
 	bool GetFingerTargets(FVector& OutTrigger, FVector& OutSupportThumb, FVector& OutStrongThumb, float& OutWeight, float& OutThumbWeight) const;
+	/** The LF-9 is the pistol in the hands (bUseLF9 and its mesh loaded). */
+	bool IsLF9() const { return bHandgun && bLF9; }
+	/** LF-9 only: its own frame in the world (origin at the grip web), and how much each hand is on the grip (0..1). */
+	bool GetLF9Grip(FTransform& OutFrame, float& OutStrong, float& OutSupport) const;
+	/** The pistol mesh's place on the weapon mount (the gun frame): scale for the old pistol, the web offset for the LF-9. */
+	FTransform GetPistolMeshRelative() const;
+	/** Rear sight notch relative to the grip, gun frame, cm: from the LF-9's RearSightNotch marker, else the setting. */
+	FVector GetPistolSightFromGrip() const;
 	bool IsSprinting() const { return bIsSprinting; }
 	float GetLeanAxis() const { return LeanAxis; }
 	USceneComponent* GetWeaponMount() const { return WeaponMount; }
@@ -330,6 +338,11 @@ private:
 	FVector SlideRestLocation = FVector::ZeroVector;
 	FVector SlideBackAxis = FVector(0.f, -1.f, 0.f);
 	FVector TriggerRestLocation = FVector::ZeroVector;
+	FVector BarrelRestLocation = FVector::ZeroVector;
+	FVector MagazineRestLocation = FVector::ZeroVector;
+	float MagazineDropCm = 0.f;    // the stripped magazine falling out of the well
+	FVector LF9NotchInMesh = FVector::ZeroVector;   // RearSightNotch marker, LF-9 mesh space
+	bool bLF9 = false;
 	float TriggerPull = 0.f;       // 0 = forward, 1 = pulled through TriggerPullMm
 	double RemoteSlideStart = -100.0;   // other players' pistols: slide cycle from the multicast
 

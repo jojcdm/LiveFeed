@@ -9,6 +9,7 @@
 #include "Weapon/LFMuzzleFlashComponent.h"
 #include "Weapon/LFWeaponDynamicsComponent.h"
 #include "Weapon/LFWeaponProfile.h"
+#include "Weapon/LFHoldMotion.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -338,6 +339,7 @@ void ALFBodycamCharacter::Tick(float DeltaSeconds)
 
 
 
+
 #if WITH_EDITOR
 	UpdateMovementSpeed();
 	ApplyFlashlightSettings();
@@ -395,7 +397,7 @@ void ALFBodycamCharacter::ApplyFlashlightSettings()
 	const FTransform Align(S->RifleOffset.GetRotation());
 	const FTransform LowReady(FRotator(S->LowReadyPitch, S->LowReadyYaw, 0.f), S->RifleOffset.GetLocation());
 	RifleMesh->SetRelativeTransform(bAnimatedGrip ? FTransform::Identity : Align * LowReady);
-	PistolMesh->SetRelativeTransform(FTransform(FQuat::Identity, FVector::ZeroVector, FVector(S->PistolMeshScale)));
+	PistolMesh->SetRelativeTransform(GetPistolMeshRelative());
 	if (bHandgun)
 	{
 		WeaponMount->SetRelativeLocation(S->PistolInHandOffsetCm);
@@ -413,7 +415,7 @@ void ALFBodycamCharacter::ApplyFlashlightSettings()
 		const FTransform SocketInMesh = Gun->GetSocketTransform(TEXT("Muzzle"), RTS_Component);
 		MuzzleLoc = Gun->GetRelativeTransform().TransformPosition(SocketInMesh.GetLocation());
 	}
-	const FVector LightLoc = MuzzleLoc + BeamRot.RotateVector(bHandgun ? S->PistolLightOffset : S->FlashlightMuzzleOffset);
+	const FVector LightLoc = MuzzleLoc + BeamRot.RotateVector(bHandgun ? (bLF9 ? S->LF9LightOffset : S->PistolLightOffset) : S->FlashlightMuzzleOffset);
 
 	// The renderer squares the cosine ramp between the inner and outer cones.
 	// Integrating that ramp keeps the total flux consistent when tuning the rim.
@@ -534,7 +536,8 @@ void ALFBodycamCharacter::GetEjectionPort(FVector& OutPos, FVector& OutDirection
 	{
 		// LF-9 mesh frame: +Y barrel, +Z up, -X right. The port is on the right of the slide, above the chamber.
 		const FTransform Xf = GunMesh()->GetComponentTransform();
-		OutPos = Xf.TransformPosition(FVector(-1.4f, 7.f, 10.5f));
+		OutPos = bLF9 && GunMesh()->DoesSocketExist(TEXT("ShellEject"))
+			? GunMesh()->GetSocketLocation(TEXT("ShellEject")) : Xf.TransformPosition(FVector(-1.4f, 7.f, 10.5f));
 		OutDirection = Xf.TransformVectorNoScale(FVector(-1.f, 0.f, 0.6f)).GetSafeNormal();
 		return;
 	}
@@ -582,10 +585,8 @@ void ALFBodycamCharacter::TickGunSmokeWisp(float DeltaSeconds)
 	{
 		WispAccumulator -= 1.f;
 		Smoke->EmitWisp(Muzzle + Bore * 0.5f, Bore, Strength);
-		if (bLocked)
-		{
-			Smoke->EmitWisp(Port, PortDir, Strength * 0.8f);
-		}
+		// A thinner thread from the ejection port (more of it from an open chamber at slide lock).
+		Smoke->EmitWisp(Port, PortDir, Strength * (bLocked ? 0.8f : 0.4f));
 	}
 }
 
@@ -901,7 +902,17 @@ void ALFBodycamCharacter::Input_FireStop() { bFireHeld = false; bTriggerReset = 
 void ALFBodycamCharacter::SetupPistol()
 {
 	const ULFBodycamSettings* S = GetBodycamSettings();
-	USkeletalMesh* Pistol = S->PistolMesh.LoadSynchronous();
+	// The LF-9 when it is selected and imported; the old template pistol otherwise.
+	USkeletalMesh* Pistol = S->bUseLF9 ? S->LF9Mesh.LoadSynchronous() : nullptr;
+	if (S->bUseLF9 && !Pistol)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("LIVE FEED: LF-9 mesh missing (run Scripts/import_lf9.py); using the old pistol."));
+	}
+	bLF9 = Pistol != nullptr;
+	if (!Pistol)
+	{
+		Pistol = S->PistolMesh.LoadSynchronous();
+	}
 	UClass* Anim = S->PistolBodyAnimClass.LoadSynchronous();
 	if (!Pistol || !Anim || !GetMesh()->DoesSocketExist(S->RifleGripSocket))
 	{
@@ -913,11 +924,13 @@ void ALFBodycamCharacter::SetupPistol()
 		return;
 	}
 	PistolMesh->SetSkinnedAssetAndUpdate(Pistol);
-	if (UMaterialInterface* GunMat = S->PistolMaterial.LoadSynchronous())
+	// The LF-9 carries its own materials (one per part); the old pistol gets M_DutyPistol.
+	UMaterialInterface* GunMat = bLF9 ? nullptr : S->PistolMaterial.LoadSynchronous();
+	if (GunMat)
 	{
 		PistolMesh->SetMaterial(0, GunMat);
 	}
-	PistolMesh->SetRelativeTransform(FTransform(FQuat::Identity, FVector::ZeroVector, FVector(S->PistolMeshScale)));
+	PistolMesh->SetRelativeTransform(GetPistolMeshRelative());
 	// The gun sits a little low in the hand (web high under the beavertail); GetHandgunIK moves the hand to match.
 	WeaponMount->SetRelativeLocation(S->PistolInHandOffsetCm);
 	GetMesh()->SetAnimInstanceClass(Anim);
@@ -929,6 +942,18 @@ void ALFBodycamCharacter::SetupPistol()
 	if (PistolMesh->GetBoneIndex(TEXT("Trigger")) != INDEX_NONE)
 	{
 		TriggerRestLocation = PistolMesh->GetBoneLocationByName(TEXT("Trigger"), EBoneSpaces::ComponentSpace);
+	}
+	if (PistolMesh->GetBoneIndex(TEXT("Barrel")) != INDEX_NONE)
+	{
+		BarrelRestLocation = PistolMesh->GetBoneLocationByName(TEXT("Barrel"), EBoneSpaces::ComponentSpace);
+	}
+	if (PistolMesh->GetBoneIndex(TEXT("Magazine")) != INDEX_NONE)
+	{
+		MagazineRestLocation = PistolMesh->GetBoneLocationByName(TEXT("Magazine"), EBoneSpaces::ComponentSpace);
+	}
+	if (bLF9 && PistolMesh->GetBoneIndex(TEXT("RearSightNotch")) != INDEX_NONE)
+	{
+		LF9NotchInMesh = PistolMesh->GetBoneLocationByName(TEXT("RearSightNotch"), EBoneSpaces::ComponentSpace);
 	}
 	if (HasAuthority())
 	{
@@ -1313,7 +1338,7 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 				? FMath::Sqrt(FMath::Square(UpperLen) - FMath::Square(Drop)) + FMath::Sqrt(FMath::Square(LowerLen) - FMath::Square(Drop)) + GripLen
 				: S->AimArmExtension * (UpperLen + LowerLen + GripLen);
 			const FQuat GunPrev = FRotationMatrix::MakeFromYZ(AimSpring.Dir, Up).ToQuat();
-			const FVector W = EyeLine - GunPrev.RotateVector(S->PistolSightFromGrip) - Sh;
+			const FVector W = EyeLine - GunPrev.RotateVector(GetPistolSightFromGrip()) - Sh;
 			const float B = FVector::DotProduct(W, Look);
 			const float Disc = B * B - (W.SizeSquared() - Reach * Reach);
 			if (Disc >= 0.f)
@@ -1354,7 +1379,7 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 			Up2 = LagQ.RotateVector(Up);
 		}
 		const FQuat GunW = FRotationMatrix::MakeFromYZ(Barrel, Up2).ToQuat();
-		const FVector GripW = Sight2 - GunW.RotateVector(S->PistolSightFromGrip);
+		const FVector GripW = Sight2 - GunW.RotateVector(GetPistolSightFromGrip());
 		Aimed = FPose{ BodyFrame.InverseTransformPosition(GripW), BodyQ.Inverse() * GunW };
 	}
 	const FPose Ready = Blend(Blend(Low, Comp, FMath::SmoothStep(0.f, 1.f, CompressedRaw)), Aimed, AimAlpha);
@@ -1368,6 +1393,7 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 	FVector Support = S->SupportHandChest;
 	bGunVisible = true;
 	bMagazineVisible = true;
+	MagazineDropCm = 0.f;
 	const ULFWeaponProfile& P = WeaponDynamics->GetProfile();
 	switch (GunState)
 	{
@@ -1409,22 +1435,26 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 		OnGun = FMath::Clamp(1.f - Phase(U, 0.15f, 0.3f) + Phase(U, 0.45f, 0.62f), 0.f, 1.f);
 		Support = S->MagPouch;
 		bMagazineVisible = U < 0.2f || U >= 0.6f;
+		if (bLF9 && U >= 0.2f && U < 0.36f)
+		{
+			// The LF-9's magazine falls free down the magwell (g from rest) before it leaves the frame.
+			const float Fall = (U - 0.2f) * D;
+			MagazineDropCm = 0.5f * 981.f * Fall * Fall;
+			bMagazineVisible = true;
+		}
 		break;
 	}
 	default:
 		break;
 	}
 
-	// Hold sway and recoil rotate the gun about the grip (the wrist); a shot pushes it back along the barrel.
-	FTransform Grip(BodyQ * Out.Rot, BodyFrame.TransformPosition(Out.Loc));
+	// The shot's flip, side kick and cant turn the gun about the grip (the wrist); hold sway turns the whole gun about
+	// the shoulders; the shot pushes it back along the barrel. Identical in both aim modes (see FLFHoldMotion).
 	const FRotator Dev = WeaponDynamics->GetAimDeviation();
-	const FRotator BarrelRot = Grip.GetRotation().GetAxisY().Rotation();
-	const FRotator Deviated(BarrelRot.Pitch + Dev.Pitch, BarrelRot.Yaw + Dev.Yaw, 0.f);
-	const FQuat Delta = Deviated.Quaternion() * BarrelRot.Quaternion().Inverse();
-	// The shot also cants the gun a little about its bore.
-	const FQuat Cant(Deviated.Vector(), FMath::DegreesToRadians(WeaponDynamics->GetCantDeg()));
-	Grip.SetRotation((Cant * Delta * Grip.GetRotation()).GetNormalized());
-	Grip.AddToTranslation(-Deviated.Vector() * (-WeaponDynamics->GetWeaponOffset().GetLocation().X));
+	const FRotator Sway = WeaponDynamics->GetSwayDeviation();
+	FTransform Grip = FLFHoldMotion::Apply(FTransform(BodyQ * Out.Rot, BodyFrame.TransformPosition(Out.Loc)),
+		FRotator(Dev.Pitch - Sway.Pitch, Dev.Yaw - Sway.Yaw, 0.f), WeaponDynamics->GetCantDeg(), Sway, S->SwayPivotBackCm,
+		-WeaponDynamics->GetWeaponOffset().GetLocation().X);
 
 	HandgunGrip = Grip;
 	SupportHandTarget = BodyFrame.TransformPosition(Support);
@@ -1457,13 +1487,51 @@ bool ALFBodycamCharacter::GetFingerTargets(FVector& OutTrigger, FVector& OutSupp
 	const FTransform& G = HandgunGrip;
 	const bool bReady = GunState == ELFGunState::Ready;
 	const float OnTrigger = bReady ? AimAlpha : 0.f;
-	const FVector Face = S->TriggerFaceCm - FVector(0.f, TriggerPull * S->TriggerPullMm * 0.1f, 0.f);
+	const FVector Pull(0.f, TriggerPull * S->TriggerPullMm * 0.1f, 0.f);
+	if (bLF9)
+	{
+		// LF-9 frame points (from the grip web) through the mesh's place on the mount.
+		const FTransform L = GetPistolMeshRelative() * G;
+		const FVector Marker = PistolMesh->GetBoneIndex(TEXT("TriggerFace")) != INDEX_NONE
+			? PistolMesh->GetBoneLocationByName(TEXT("TriggerFace"), EBoneSpaces::ComponentSpace) : FVector(0.f, 5.95f, -1.6f);
+		const FVector Face = Marker + S->LF9TriggerPadOffsetCm - Pull;
+		OutTrigger = L.TransformPosition(FMath::Lerp(S->LF9IndexOnFrameCm, Face, OnTrigger));
+		OutSupportThumb = L.TransformPosition(S->LF9SupportThumbTipCm);
+		OutStrongThumb = L.TransformPosition(S->LF9StrongThumbTipCm);
+		OutWeight = 1.f;
+		OutThumbWeight = SupportOnGun;
+		return true;
+	}
+	const FVector Face = S->TriggerFaceCm - Pull;
 	OutTrigger = G.TransformPosition(FMath::Lerp(S->IndexOnFrameCm, Face, OnTrigger));
 	OutSupportThumb = G.TransformPosition(S->SupportThumbTipCm);
 	OutStrongThumb = G.TransformPosition(S->StrongThumbTipCm);
 	OutWeight = 1.f;
 	OutThumbWeight = SupportOnGun;
 	return true;
+}
+
+bool ALFBodycamCharacter::GetLF9Grip(FTransform& OutFrame, float& OutStrong, float& OutSupport) const
+{
+	if (!IsLF9() || !bHandgunPoseValid || !bGunVisible || !GetBodycamSettings()->bFingerGrip)
+	{
+		return false;
+	}
+	OutFrame = GetPistolMeshRelative() * HandgunGrip;
+	OutStrong = 1.f;
+	OutSupport = SupportOnGun;
+	return true;
+}
+
+FTransform ALFBodycamCharacter::GetPistolMeshRelative() const
+{
+	const ULFBodycamSettings* S = GetBodycamSettings();
+	return bLF9 ? FTransform(S->LF9WebInGunCm) : FTransform(FQuat::Identity, FVector::ZeroVector, FVector(S->PistolMeshScale));
+}
+
+FVector ALFBodycamCharacter::GetPistolSightFromGrip() const
+{
+	return bLF9 ? GetPistolMeshRelative().TransformPosition(LF9NotchInMesh) : GetBodycamSettings()->PistolSightFromGrip;
 }
 
 void ALFBodycamCharacter::UpdatePistolBones()
@@ -1499,9 +1567,21 @@ void ALFBodycamCharacter::UpdatePistolBones()
 		const float Scale = FMath::Max(PistolMesh->GetRelativeScale3D().Y, 0.01f);
 		PistolMesh->SetBoneLocationByName(TEXT("Trigger"), TriggerRestLocation + SlideBackAxis * (TriggerPull * GetBodycamSettings()->TriggerPullMm * 0.1f / Scale), EBoneSpaces::ComponentSpace);
 	}
+	if (PistolMesh->GetBoneIndex(TEXT("Barrel")) != INDEX_NONE)
+	{
+		// The barrel is locked to the slide for its first few millimetres, then unlocks and stops.
+		const float Scale = FMath::Max(PistolMesh->GetRelativeScale3D().Y, 0.01f);
+		const float BarrelCm = FMath::Min(SlideCm, GetBodycamSettings()->LF9BarrelTravelCm);
+		PistolMesh->SetBoneLocationByName(TEXT("Barrel"), BarrelRestLocation + SlideBackAxis * (BarrelCm / Scale), EBoneSpaces::ComponentSpace);
+	}
 	if (PistolMesh->GetBoneIndex(TEXT("Magazine")) != INDEX_NONE)
 	{
 		PistolMesh->SetBoneScaleByName(TEXT("Magazine"), FVector(bMagazineVisible ? 1.f : 0.001f), EBoneSpaces::ComponentSpace);
+		if (bLF9)
+		{
+			PistolMesh->SetBoneLocationByName(TEXT("Magazine"), MagazineRestLocation
+				+ GetBodycamSettings()->LF9MagazineDropDir.GetSafeNormal() * MagazineDropCm, EBoneSpaces::ComponentSpace);
+		}
 	}
 }
 
@@ -1520,7 +1600,8 @@ void ALFBodycamCharacter::SpawnBrass()
 	// Ejection port: right side of the slide, behind the muzzle. Gun frame: +Y barrel, +Z up, -X right.
 	const ULFBodycamSettings* S = GetBodycamSettings();
 	const FTransform Gun = PistolMesh->GetComponentTransform();
-	const FVector Port = Gun.TransformPosition(FVector(-1.5f, 3.f, 3.f));
+	const FVector Port = bLF9 && PistolMesh->DoesSocketExist(TEXT("ShellEject"))
+		? PistolMesh->GetSocketLocation(TEXT("ShellEject")) : Gun.TransformPosition(FVector(-1.5f, 3.f, 3.f));
 	const FVector Velocity = Gun.TransformVectorNoScale(FVector(-S->BrassEjectVelocity.X, S->BrassEjectVelocity.Z, S->BrassEjectVelocity.Y))
 		+ GetVelocity();
 

@@ -92,6 +92,8 @@ public:
 	FTransform GetWeaponOffset() const;
 	/** Where the bore points relative to the control rotation, deg. */
 	FRotator GetAimDeviation() const;
+	/** The hold-sway part of GetAimDeviation (no recoil), deg. */
+	FRotator GetSwayDeviation() const;
 	/** Cant of the gun about its bore from recoil, deg. */
 	float GetCantDeg() const;
 	/** Recoil reaching the chest camera (pitch, yaw and roll). */

@@ -1,5 +1,5 @@
 # LIVE FEED - materials for the indoor shooting range, the paper target, bullet holes, gun smoke, the duty uniform,
-# the laser-module dot, the duty pistol's materials and a test mask, plus DA_GunSmoke.
+# the laser-module dot, the duty pistol's materials (M_DutyPistol, M_LF9) and a test mask, plus DA_GunSmoke.
 # Safe to re-run.
 # Run: UnrealEditor-Cmd.exe LiveFeed.uproject -run=pythonscript -script=Scripts/create_range_assets.py
 import unreal
@@ -249,12 +249,11 @@ def build_hole():
 # opacity = |instance Z axis| / 100. The noise drifts with the card's position. Soft fade against geometry.
 
 SMOKE_HLSL = r"""
-float2 c = UV - 0.5;
-float r = length(c) * 2.0;
-float soft = saturate(1.0 - r);
-soft = soft * soft * (3.0 - 2.0 * soft);
-float2 q = UV * 3.0 + float2(P.x + P.y, P.z) * 0.02;
+// A soft, wispy smoke card: value noise (drifting with the puff's world position) both breaks the density into
+// threads and pushes the round edge around, so no card reads as a disc. Very thin overall; it shows in a strong beam.
+float2 q = UV * 2.6 + float2(P.x + P.y, P.z) * 0.02;
 float n = 0.0;
+float n2 = 0.0;
 float a = 0.5;
 for (int o = 0; o < 4; o++)
 {
@@ -266,13 +265,20 @@ for (int o = 0; o < 4; o++)
     float h10 = frac(sin(dot(i0 + float2(1, 0), k)) * 43758.5453);
     float h01 = frac(sin(dot(i0 + float2(0, 1), k)) * 43758.5453);
     float h11 = frac(sin(dot(i0 + float2(1, 1), k)) * 43758.5453);
-    n += a * lerp(lerp(h00, h10, f.x), lerp(h01, h11, f.x), f.y);
-    q *= 2.1;
+    float v = lerp(lerp(h00, h10, f.x), lerp(h01, h11, f.x), f.y);
+    n += a * v;
+    n2 += a * frac(v * 7.31 + 0.37);
+    q = q * 2.1 + float2(1.7, 9.2);
     a *= 0.5;
 }
-float wisp = saturate((n - 0.22) * 1.9);
+float2 c = UV - 0.5 + (float2(n, n2) - 0.47) * 0.45;
+float r = length(c) * 2.0;
+float soft = saturate(1.0 - r);
+soft = soft * soft;
+float wisp = saturate((n - 0.3) * 2.4);
+wisp *= wisp;
 float alpha = saturate(length(Z) / 100.0);
-return alpha * soft * lerp(1.0, wisp, 0.7);
+return alpha * soft * lerp(1.0, wisp, 0.85);
 """
 
 
@@ -488,6 +494,132 @@ def build_smoke_settings():
     EAL.save_asset(path)
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# LF-9 pistol: one master, one instance per part (Part = 0 frame, 1 slide, 2 barrel, 3 trigger, 4 magazine; made by
+# Scripts/import_lf9.py). P = pre-skinned position in the LF-9 frame, cm (X left, Y along the bore, Z up, origin at the
+# grip web). Vertex colour (build_glb.py): R = edge wear, G = stippled grip. No textures: procedural noise in the gun's
+# own space (so it does not swim as the gun moves) breaks up the finish.
+
+LF9_COMMON = r"""
+int part = (int)round(Part);
+float3 q = P * 1.3;
+float3 i0 = floor(q);
+float3 f = frac(q);
+f = f * f * (3.0 - 2.0 * f);
+float3 k = float3(127.1, 311.7, 74.7);
+float h000 = frac(sin(dot(i0, k)) * 43758.5453);
+float h100 = frac(sin(dot(i0 + float3(1,0,0), k)) * 43758.5453);
+float h010 = frac(sin(dot(i0 + float3(0,1,0), k)) * 43758.5453);
+float h110 = frac(sin(dot(i0 + float3(1,1,0), k)) * 43758.5453);
+float h001 = frac(sin(dot(i0 + float3(0,0,1), k)) * 43758.5453);
+float h101 = frac(sin(dot(i0 + float3(1,0,1), k)) * 43758.5453);
+float h011 = frac(sin(dot(i0 + float3(0,1,1), k)) * 43758.5453);
+float h111 = frac(sin(dot(i0 + float3(1,1,1), k)) * 43758.5453);
+float smudge = lerp(lerp(lerp(h000, h100, f.x), lerp(h010, h110, f.x), f.y), lerp(lerp(h001, h101, f.x), lerp(h011, h111, f.x), f.y), f.z);
+// A second, finer smooth noise (no hard cells, which read as blocks through the bodycam's compression).
+float3 r0 = floor(P * 4.1 + 17.0);
+float3 rf = frac(P * 4.1 + 17.0);
+rf = rf * rf * (3.0 - 2.0 * rf);
+float g000 = frac(sin(dot(r0, k)) * 43758.5453);
+float g100 = frac(sin(dot(r0 + float3(1,0,0), k)) * 43758.5453);
+float g010 = frac(sin(dot(r0 + float3(0,1,0), k)) * 43758.5453);
+float g110 = frac(sin(dot(r0 + float3(1,1,0), k)) * 43758.5453);
+float g001 = frac(sin(dot(r0 + float3(0,0,1), k)) * 43758.5453);
+float g101 = frac(sin(dot(r0 + float3(1,0,1), k)) * 43758.5453);
+float g011 = frac(sin(dot(r0 + float3(0,1,1), k)) * 43758.5453);
+float g111 = frac(sin(dot(r0 + float3(1,1,1), k)) * 43758.5453);
+float grain = lerp(lerp(lerp(g000, g100, rf.x), lerp(g010, g110, rf.x), rf.y), lerp(lerp(g001, g101, rf.x), lerp(g011, g111, rf.x), rf.y), rf.z);
+// Holster wear only on the sharpest edges, in patches.
+float wear = smoothstep(0.55, 0.85, saturate(W * W * (0.3 + 0.9 * grain) * WearAmount));
+float stip = saturate(St);
+// Front sight dot: a tritium insert in the rear face of the front sight post.
+float sdot = part == 1 ? smoothstep(0.12, 0.07, length(P.xz - float2(0.0, 4.2))) * step(16.95, P.y) * step(P.y, 17.25) : 0.0;
+bool polymerMag = part == 4 && P.z < -8.9;
+float metal = (part == 1 || part == 2 || (part == 4 && !polymerMag)) ? 1.0 : 0.0;
+"""
+
+LF9_BASE_HLSL = LF9_COMMON + r"""
+float3 c = FrameColor.rgb;
+float r = FrameRough;
+if (part == 1) { c = SlideColor.rgb; r = SlideRough; }
+else if (part == 2) { c = BarrelColor.rgb; r = 0.33; }
+else if (part == 3) { r = 0.5; }
+else if (part == 4) { c = polymerMag ? FrameColor.rgb : float3(0.05, 0.05, 0.055); r = polymerMag ? FrameRough : 0.5; }
+c *= 1.0 + (smudge - 0.5) * 0.18;
+r += (smudge - 0.5) * 0.12 + (grain - 0.5) * 0.06;
+if (metal > 0.5) { c = lerp(c, float3(0.56, 0.57, 0.58), wear); r = lerp(r, 0.24, wear); }
+else { c = lerp(c, c * 2.2 + 0.012, wear * 0.6); r = lerp(r, 0.42, wear * 0.6); }
+r = lerp(r, 0.86, stip * 0.75);
+c = lerp(c, float3(0.75, 0.8, 0.75), sdot);
+return float4(c, saturate(r));
+"""
+
+LF9_METAL_HLSL = LF9_COMMON + r"""
+return metal * (1.0 - sdot);
+"""
+
+LF9_NORMAL_HLSL = LF9_COMMON + r"""
+float3 g = P * 8.0;                                         // ~1.2 mm stipple cells
+float3 cell = floor(g);
+float hx = frac(sin(dot(cell, float3(127.1, 311.7, 74.7))) * 43758.5453) - 0.5;
+float hy = frac(sin(dot(cell, float3(269.5, 183.3, 246.1))) * 43758.5453) - 0.5;
+float3 n = float3(0.0, 0.0, 1.0);
+n.xy += float2(hx, hy) * Stipple * stip;
+n.xy += (float2(smudge, grain) - 0.5) * 0.02;
+return normalize(n);
+"""
+
+LF9_EMISSIVE_HLSL = LF9_COMMON + r"""
+return DotColor.rgb * DotGlow * sdot;
+"""
+
+
+def build_lf9_material():
+    path = f"{WEAPON}/M_LF9"
+    mat = new_material(WEAPON, "M_LF9")
+    mat.set_editor_property("used_with_skeletal_mesh", True)
+    vc = MEL.create_material_expression(mat, unreal.MaterialExpressionVertexColor, -1400, -300)
+    pre = MEL.create_material_expression(mat, unreal.MaterialExpressionPreSkinnedPosition, -1400, 550)
+    vi = MEL.create_material_expression(mat, unreal.MaterialExpressionVertexInterpolator, -1200, 550)
+    MEL.connect_material_expressions(pre, "", vi, "")
+    params = [("Part", 0.0), ("WearAmount", 0.8), ("Stipple", 0.35), ("FrameRough", 0.62), ("SlideRough", 0.42), ("DotGlow", 8.0)]
+    vparams = [("FrameColor", (0.022, 0.022, 0.024)), ("SlideColor", (0.075, 0.075, 0.08)),
+               ("BarrelColor", (0.30, 0.26, 0.19)), ("DotColor", (0.25, 1.0, 0.35))]
+    names = ["W", "St", "P"] + [n for n, _ in params] + [n for n, _ in vparams]
+    pnodes = {n: scalar(mat, n, v, -900, 800 + 60 * i, "LF9") for i, (n, v) in enumerate(params)}
+    vnodes = {n: vector(mat, n, v, -900, 1250 + 120 * i, "LF9") for i, (n, v) in enumerate(vparams)}
+
+    def node(code, out_type, y, desc):
+        c = custom(mat, code, names, out_type, -600, y, desc)
+        MEL.connect_material_expressions(vc, "R", c, "W")
+        MEL.connect_material_expressions(vc, "G", c, "St")
+        MEL.connect_material_expressions(vi, "", c, "P")
+        for n, e in pnodes.items():
+            MEL.connect_material_expressions(e, "", c, n)
+        for n, e in vnodes.items():
+            MEL.connect_material_expressions(e, "", c, n)
+        return c
+
+    base = node(LF9_BASE_HLSL, unreal.CustomMaterialOutputType.CMOT_FLOAT4, -200, "LF-9 surface")
+    metal = node(LF9_METAL_HLSL, unreal.CustomMaterialOutputType.CMOT_FLOAT1, 100, "LF-9 metal")
+    normal = node(LF9_NORMAL_HLSL, unreal.CustomMaterialOutputType.CMOT_FLOAT3, 350, "LF-9 normal")
+    emissive = node(LF9_EMISSIVE_HLSL, unreal.CustomMaterialOutputType.CMOT_FLOAT3, 600, "LF-9 sight dot")
+    rgb = MEL.create_material_expression(mat, unreal.MaterialExpressionComponentMask, -300, -250)
+    for k, v in (("r", True), ("g", True), ("b", True), ("a", False)):
+        rgb.set_editor_property(k, v)
+    MEL.connect_material_expressions(base, "", rgb, "")
+    a = MEL.create_material_expression(mat, unreal.MaterialExpressionComponentMask, -300, -100)
+    for k, v in (("r", False), ("g", False), ("b", False), ("a", True)):
+        a.set_editor_property(k, v)
+    MEL.connect_material_expressions(base, "", a, "")
+    MEL.connect_material_property(rgb, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    MEL.connect_material_property(a, "", unreal.MaterialProperty.MP_ROUGHNESS)
+    MEL.connect_material_property(metal, "", unreal.MaterialProperty.MP_METALLIC)
+    MEL.connect_material_property(normal, "", unreal.MaterialProperty.MP_NORMAL)
+    MEL.connect_material_property(emissive, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    finish(mat, path)
+
+
 folder(RANGE)
 folder(WEAPON)
 master = build_surface_master()
@@ -500,4 +632,5 @@ build_smoke_settings()
 build_uniform()
 build_laser_dot()
 build_duty_pistol()
+build_lf9_material()
 unreal.log("RANGEASSETS: done")

@@ -39,6 +39,13 @@ private:
 	/** Trigger finger onto the trigger (or indexed on the frame), thumbs forward along the frame. */
 	void ApplyFingers(TArray<FTransform>& Pose, const class ALFBodycamCharacter& Character) const;
 	FFinger IndexR, MiddleR, ThumbR, ThumbL;
+	FFinger RingR, PinkyR, IndexL, MiddleL, RingL, PinkyL;
+	/** LF-9: the gun hand's middle, ring and little fingers wrap the grip; the support fingers wrap over them. */
+	void WrapGrip(TArray<FTransform>& Pose, const class ALFBodycamCharacter& Character) const;
+public:
+	/** The middle of a palm (component space): halfway from the wrist to the middle of the four knuckles. */
+	FVector PalmCentre(const TArray<FTransform>& Pose, bool bLeft) const;
+private:
 	FArm ArmL, ArmR;
 	int32 ClavicleL = INDEX_NONE, ClavicleR = INDEX_NONE;
 	TArray<int32> ClavicleLBones, ClavicleRBones;   // clavicle and everything it carries

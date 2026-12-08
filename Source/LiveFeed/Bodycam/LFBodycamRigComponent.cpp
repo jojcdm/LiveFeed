@@ -539,13 +539,20 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 	Loc.X -= WeaponCameraBackCm;
 
 	// Sight view: while aiming, the view moves to the dominant eye and looks along the aim, down the pistol's sights.
-	// The head doesn't ride the gun: the sights move in the view (sway, flip) and the eye stays on the target.
+	// The head doesn't ride the gun: the sights move in the view (sway, flip). It does move with the body: breathing,
+	// standing sway, steps and the shot's flinch turn it, and the recoil rocks it back, so the sight picture breaks on
+	// each shot and has to be found again, as in the chest camera.
 	const float SightA = Char ? Char->GetSightAlpha() : 0.f;
 	if (SightA > 0.f && GetAttachParent())
 	{
 		const FTransform ParentW = GetAttachParent()->GetComponentTransform();
-		const FVector EyeRel = ParentW.InverseTransformPosition(Char->GetSightEye());
-		const FRotator HeadW(Aim.Pitch + WeaponCameraKick.Pitch + IdleSway.X * 0.3f, Aim.Yaw + WeaponCameraKick.Yaw, WeaponCameraKick.Roll);
+		const float HF = S->SightViewHeadFollow;
+		const FRotator HeadW(Aim.Pitch + WeaponCameraKick.Pitch + (IdleSway.X + BreathPitch + WalkNoisePitch + StepRotSpring.Offset.X) * HF,
+			Aim.Yaw + WeaponCameraKick.Yaw + (BreathYaw + WalkNoiseYaw) * HF,
+			WeaponCameraKick.Roll + (IdleSway.Y + StepRotSpring.Offset.Y) * HF);
+		const FVector EyeW = Char->GetSightEye() - HeadW.Vector() * (WeaponCameraBackCm * S->SightViewHeadKickBack)
+			+ FVector(0.f, 0.f, StepPosSpring.Offset.X * HF);
+		const FVector EyeRel = ParentW.InverseTransformPosition(EyeW);
 		const FQuat EyeRot = ParentW.GetRotation().Inverse() * HeadW.Quaternion();
 		Loc = FMath::Lerp(Loc, EyeRel, SightA);
 		Rot = FQuat::Slerp(Rot.Quaternion(), EyeRot, SightA).Rotator();
