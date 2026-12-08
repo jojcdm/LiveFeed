@@ -75,6 +75,11 @@ public:
 	bool IsTacticalReload() const { return bChambered; }
 	/** Instantly swaps magazines (the caller plays the reload for its duration first). */
 	void Reload();
+	/** Range setting: the pouches refill after every reload, so the shooter never runs dry. */
+	void SetInfiniteMagazines(bool bOn) { bInfiniteMagazines = bOn; }
+	bool HasInfiniteMagazines() const { return bInfiniteMagazines; }
+	/** Why CanReload() is false, for the shooter's feedback (empty when a reload is possible). */
+	FString GetReloadBlockReason() const;
 	/** Full gun and spare magazines. */
 	void ResetAmmo();
 
@@ -182,6 +187,7 @@ private:
 	bool bSlideLocked = false;
 	double SlideStartTime = -100.0;
 	TArray<int32> SpareMags;
+	bool bInfiniteMagazines = false;
 
 	// Settling.
 	bool bAiming = false;

@@ -122,6 +122,20 @@ bool ULFWeaponDynamicsComponent::CanReload() const
 	return Best > RoundsInMag;
 }
 
+FString ULFWeaponDynamicsComponent::GetReloadBlockReason() const
+{
+	if (CanReload())
+	{
+		return FString();
+	}
+	if (SpareMags.Num() == 0)
+	{
+		return TEXT("no spare magazines (pouches empty)");
+	}
+	return RoundsInMag >= GetProfile().MagazineCapacity ? TEXT("magazine already full")
+		: TEXT("spare magazines no fuller than the one in the gun");
+}
+
 void ULFWeaponDynamicsComponent::Reload()
 {
 	if (!CanReload())
@@ -140,6 +154,11 @@ void ULFWeaponDynamicsComponent::Reload()
 		SpareMags.Add(RoundsInMag);   // tactical: the partial magazine goes back in the pouch; an empty one is dropped
 	}
 	RoundsInMag = NewMag;
+	if (bInfiniteMagazines)
+	{
+		// Range: fresh full magazines back in the pouches (a partial one goes in the range box, not the pouch).
+		SpareMags.Init(GetProfile().MagazineCapacity, FMath::Max(GetProfile().SpareMagazines, 1));
+	}
 	if (!bChambered && RoundsInMag > 0)
 	{
 		// Slide release (or rack): strips a round into the chamber.

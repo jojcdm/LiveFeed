@@ -206,6 +206,11 @@ void ALFBodycamCharacter::BeginPlay()
 	ServerRoundsLoaded = WeaponDynamics->GetRoundsLoaded();
 	ServerMagRounds = WeaponDynamics->GetRoundsInMagazine();
 	ServerSpareMags.Init(WeaponDynamics->GetProfile().MagazineCapacity, WeaponDynamics->GetProfile().SpareMagazines);
+	if (const ALFRangeManager* Range = ALFRangeManager::Find(GetWorld()))
+	{
+		bInfiniteMagazines = Range->bInfiniteMagazines;
+	}
+	WeaponDynamics->SetInfiniteMagazines(bInfiniteMagazines);
 	WeaponDynamics->OnShot.AddUObject(this, &ALFBodycamCharacter::HandleShot);
 
 	Super::BeginPlay();
@@ -336,6 +341,7 @@ void ALFBodycamCharacter::Tick(float DeltaSeconds)
 	float BandTop, BandBottom, BandStrength;
 	MuzzleFlash->GetBand(BandTop, BandBottom, BandStrength);
 	BodycamRig->SetFlashBand(BandTop, BandBottom, BandStrength);
+
 
 
 
@@ -1154,11 +1160,30 @@ void ALFBodycamCharacter::ServerResetRange_Implementation()
 
 void ALFBodycamCharacter::Input_Reload()
 {
-	if (GunState == ELFGunState::Ready && WeaponDynamics->CanReload())
+	TryStartReload();
+}
+
+bool ALFBodycamCharacter::TryStartReload()
+{
+	if (GunState != ELFGunState::Ready)
 	{
-		bReloadTactical = WeaponDynamics->IsTacticalReload();
-		SetGunState(ELFGunState::Reloading);
+		return false;
 	}
+	if (!WeaponDynamics->CanReload())
+	{
+		ReloadNotice = WeaponDynamics->GetReloadBlockReason();
+		ReloadRefusedTime = GetWorld()->GetTimeSeconds();
+		return false;
+	}
+	bReloadTactical = WeaponDynamics->IsTacticalReload();
+	SetGunState(ELFGunState::Reloading);
+	return true;
+}
+
+const FString& ALFBodycamCharacter::GetReloadNotice(float& OutAge) const
+{
+	OutAge = ReloadRefusedTime < 0.0 ? -1.f : float(GetWorld()->GetTimeSeconds() - ReloadRefusedTime);
+	return ReloadNotice;
 }
 
 void ALFBodycamCharacter::Input_Holster()
@@ -1203,6 +1228,10 @@ void ALFBodycamCharacter::ServerAmmoReload(bool bTactical)
 		Chamber = 1;
 	}
 	ServerRoundsLoaded = ServerMagRounds + Chamber;
+	if (bInfiniteMagazines)
+	{
+		ServerSpareMags.Init(WeaponDynamics->GetProfile().MagazineCapacity, FMath::Max(WeaponDynamics->GetProfile().SpareMagazines, 1));
+	}
 }
 
 void ALFBodycamCharacter::TickGunState(float DeltaSeconds)
@@ -1292,7 +1321,10 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 
 	// Raise to aim / compressed ready: eased ramps of AimRaiseSeconds.
 	const bool bCanAim = GunState == ELFGunState::Ready;
-	AimRaw = FMath::FInterpConstantTo(AimRaw, bAimHeld && bCanAim ? 1.f : 0.f, DeltaSeconds, 1.f / FMath::Max(S->AimRaiseSeconds, 0.05f));
+	// The reload's last stretch already pushes back out to the aim if it is held, instead of dipping to low ready first.
+	const float ReloadDuration = bReloadTactical ? WeaponDynamics->GetProfile().TacticalReloadSeconds : WeaponDynamics->GetProfile().EmptyReloadSeconds;
+	const bool bReaim = GunState == ELFGunState::Reloading && GunStateTime >= 0.8f * ReloadDuration;
+	AimRaw = FMath::FInterpConstantTo(AimRaw, bAimHeld && (bCanAim || bReaim) ? 1.f : 0.f, DeltaSeconds, 1.f / FMath::Max(S->AimRaiseSeconds, 0.05f));
 	AimAlpha = FMath::SmoothStep(0.f, 1.f, AimRaw);
 	CompressedRaw = FMath::FInterpConstantTo(CompressedRaw, bCompressedReady ? 1.f : 0.f, DeltaSeconds, 1.f / 0.3f);
 	// Sight view: only while aiming (low ready and walking stay on the chest camera).
@@ -1389,6 +1421,7 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 	const FPose Chest = Make(S->SupportHandChest + FVector(4.f, 7.f, 2.f), FRotator(-15.f, 0.f, 0.f));
 
 	FPose Out = Ready;
+	ElbowTuckAlpha = AimAlpha * (1.f - SightAlpha);
 	float OnGun = 1.f;
 	FVector Support = S->SupportHandChest;
 	bGunVisible = true;
@@ -1431,7 +1464,9 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 		// Gun in close to the lens; the support hand strips/drops the magazine, goes to the pouch and seats a new one.
 		const float D = bReloadTactical ? P.TacticalReloadSeconds : P.EmptyReloadSeconds;
 		const float U = GunStateTime / FMath::Max(D, 0.1f);
-		Out = Blend(Ready, ReloadPose, Phase(U, 0.f, 0.15f) * (1.f - Phase(U, 0.85f, 1.f)));
+		const float InPose = Phase(U, 0.f, 0.15f) * (1.f - Phase(U, 0.85f, 1.f));
+		Out = Blend(Ready, ReloadPose, InPose);
+		ElbowTuckAlpha = FMath::Max(ElbowTuckAlpha, InPose * S->ReloadElbowTuck);
 		OnGun = FMath::Clamp(1.f - Phase(U, 0.15f, 0.3f) + Phase(U, 0.45f, 0.62f), 0.f, 1.f);
 		Support = S->MagPouch;
 		bMagazineVisible = U < 0.2f || U >= 0.6f;
@@ -1441,6 +1476,18 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 			const float Fall = (U - 0.2f) * D;
 			MagazineDropCm = 0.5f * 981.f * Fall * Fall;
 			bMagazineVisible = true;
+		}
+		break;
+	}
+	case ELFGunState::Ready:
+	{
+		// Refused reload: the support hand leaves the gun, pats the empty pouch and comes back (0.9 s).
+		const float Tug = float(GetWorld()->GetTimeSeconds() - ReloadRefusedTime) / 0.9f;
+		if (Tug >= 0.f && Tug < 1.f)
+		{
+			const float Away = FMath::Sin(PI * Tug);
+			OnGun = 1.f - Away;
+			Support = S->MagPouch;
 		}
 		break;
 	}

@@ -5,6 +5,7 @@
 #include "CanvasItem.h"
 #include "Range/LFRangeManager.h"
 #include "Range/LFRangeTarget.h"
+#include "Weapon/LFWeaponDynamicsComponent.h"
 #include "EngineUtils.h"
 #include "Engine/Engine.h"
 #include "Engine/Canvas.h"
@@ -161,6 +162,17 @@ void ALFBodycamHUD::DrawRangeReadout(const ALFBodycamCharacter& Char)
 	else
 	{
 		Lines.Add(TEXT("Target -   no holes yet"));
+	}
+	if (const ULFWeaponDynamicsComponent* WD = Char.GetWeaponDynamics())
+	{
+		Lines.Add(FString::Printf(TEXT("Rounds %d+%d   spare magazines %s"), WD->GetRoundsInMagazine(), WD->IsChambered() ? 1 : 0,
+			WD->HasInfiniteMagazines() ? TEXT("infinite (range)") : *FString::FromInt(WD->GetSpareMagazineCount())));
+	}
+	float NoticeAge = -1.f;
+	const FString& Notice = Char.GetReloadNotice(NoticeAge);
+	if (NoticeAge >= 0.f && NoticeAge < 3.f)
+	{
+		Lines.Add(FString::Printf(TEXT("Can't reload: %s"), *Notice));
 	}
 	const ALFRangeManager* Range = ALFRangeManager::Find(GetWorld());
 	Lines.Add(FString::Printf(TEXT("Lights %s"), Range ? (Range->IsNight() ? TEXT("night") : TEXT("range")) : TEXT("(no range)")));

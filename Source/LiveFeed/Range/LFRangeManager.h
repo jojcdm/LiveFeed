@@ -33,6 +33,11 @@ public:
 	UPROPERTY(EditAnywhere, Category="Range")
 	float FixtureEmissive = 40.f;
 
+	/** The pouches refill after every reload, so practice never stops for an empty belt. Only maps with a range
+	 *  manager (Lvl_Range) have it; everywhere else the spare magazines (the profile's SpareMagazines) run out. */
+	UPROPERTY(EditAnywhere, Category="Range")
+	bool bInfiniteMagazines = true;
+
 	static ALFRangeManager* Find(const UWorld* World);
 
 	void SetNight(bool bInNight);

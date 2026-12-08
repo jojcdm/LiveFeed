@@ -72,6 +72,8 @@ public:
 	/** Sight view (B): aiming puts the view at the dominant eye, looking down the sights. 0..1 while it blends in. */
 	bool IsSightView() const { return bSightView; }
 	float GetSightAlpha() const { return bHandgun ? SightAlpha : 0.f; }
+	/** 0..1: how far the elbows tuck down and in (chest-camera aim and the reload's workspace pose). */
+	float GetElbowTuckAlpha() const { return bHandgun ? ElbowTuckAlpha : 0.f; }
 	/** The gun's lag behind the view while aiming, deg (X yaw, Y pitch). */
 	FVector2D GetAimLag() const { return AimLag.Lag; }
 	void SetSightView(bool bOn);
@@ -121,6 +123,14 @@ public:
 	bool IsRangeReadoutOn() const { return bRangeReadout; }
 	int32 GetShotCount() const { return ShotCount; }
 	float GetLastSplit() const { return LastSplit; }
+	/** The last refused reload's reason and how long ago it was (s); a negative age means none yet. */
+	const FString& GetReloadNotice(float& OutAge) const;
+
+	/** Starts a reload if one is possible (R). If not, the support hand tugs at the empty pouch and the F1 readout
+	 *  says why. Returns true if the reload started. */
+	bool TryStartReload();
+	bool IsReloading() const { return GunState == ELFGunState::Reloading; }
+	ULFWeaponDynamicsComponent* GetWeaponDynamics() const { return WeaponDynamics; }
 
 protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Bodycam")
@@ -298,6 +308,7 @@ private:
 	bool bSightView = false;   // local, saved in GameUserSettings.ini
 	float SightRaw = 0.f;
 	float SightAlpha = 0.f;
+	float ElbowTuckAlpha = 0.f;
 	bool bLaserOn = false;   // local only: other players don't see this player's laser yet
 	int32 ShotCount = 0;
 	double LastShotTime = -1.0;
@@ -350,4 +361,9 @@ private:
 	int32 ServerRoundsLoaded = 0;
 	TArray<int32> ServerSpareMags;
 	int32 ServerMagRounds = 0;
+	bool bInfiniteMagazines = false;
+
+	// Refused reload: the support hand's tug at the empty pouch, and the reason for the F1 readout.
+	double ReloadRefusedTime = -100.0;
+	FString ReloadNotice;
 };

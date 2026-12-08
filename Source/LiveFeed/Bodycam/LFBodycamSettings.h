@@ -485,9 +485,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
 	FVector EyeOffsetFromHead = FVector(10.f, 0.f, 7.f);
 
-	/** Aim (hold right mouse / left trigger): the sights sit this far in front of the eyes, at eye level. */
+	/** Aim (hold right mouse / left trigger): the rear sight sits this far in front of the eyes (along the look),
+	 *  AimGunDropCm below them. 43 puts the gun ~42 cm in front of the chest lens with the elbows bent, as in real
+	 *  chest-cam footage. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="30", ClampMax="80"))
-	float AimSightDistanceCm = 47.f;
+	float AimSightDistanceCm = 43.f;
 
 	/** Rear sight relative to the grip, cm, in the gun's frame (Y = barrel, Z = up), at PistolMeshScale. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
@@ -513,10 +515,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="28"))
 	float AimElbowDrop = 4.f;
 
-	/** The aimed gun sits this far below the true eye line (a chin-height hold, as many officers shoot). The barrel
-	 *  still converges on the aim point. In the chest camera the gun then sits just above the target, not over it. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="20"))
-	float AimGunDropCm = 14.f;
+	/** The aimed gun sits this far below the true eye line (chest-camera aim only; sight view raises it to the eye).
+	 *  38 holds it ~11 cm below the chest lens, so the lens looks down onto the slide over the hands and the gun sits
+	 *  at the frame centre, as in real chest-cam footage. The barrel still converges on the aim point. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="50"))
+	float AimGunDropCm = 38.f;
 
 	/** How far the aimed arms extend when AimElbowDrop is 0: 1 = locked straight. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0.85", ClampMax="1"))
@@ -536,6 +539,17 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
 	float SupportElbowPoleOutCm = 45.f;
 
+	/** Chest-camera aim (not low ready or sight view) and the reload: the elbows' pull down and out. Real chest-cam
+	 *  footage shows the elbows low and in, below the lens, so the forearms rise steeply from the bottom corners. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	float ChestAimElbowPoleDownCm = 45.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	float ChestAimElbowPoleOutCm = 12.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	float ChestAimSupportElbowPoleOutCm = 15.f;
+
 	/** Share of the hand's roll about the forearm that the forearm twist bones take (stops candy-wrapper wrists). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="1"))
 	float ForearmTwistShare = 0.7f;
@@ -551,10 +565,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="2", ClampMax="100"))
 	float AimConvergeOmega = 25.f;
 
-	/** Camera up-tilt while aiming (replaces MountPitchBias). The aimed gun sits ~30 deg above the chest lens, so it
-	 *  already shows near the top of the frame; lowering this pushes it out of the top. */
+	/** Camera up-tilt while aiming (replaces MountPitchBias). With the low hold (AimGunDropCm) a slight down-tilt
+	 *  keeps the gun at the frame centre and the horizon a little above it. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(UIMin="-10", UIMax="10"))
-	float AimMountPitchBias = 6.f;
+	float AimMountPitchBias = -1.f;
 
 	/** Low ready (default with the gun out): grip position, muzzle pitch, yaw, and how much of the look pitch it follows. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
@@ -576,12 +590,19 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(UIMin="-60", UIMax="20"))
 	float CompressedPitch = -8.f;
 
-	/** Reload: the gun comes in close to the lens, muzzle up, magazine well turned toward the support hand. */
+	/** Reload: the gun comes back into the workspace in front of the chest (well clear of it, a little below the
+	 *  shoulders), muzzle up, magazine well turned toward the support hand. Body frame: X forward from the shoulder
+	 *  midpoint, Y right, Z up, cm. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
-	FVector ReloadGrip = FVector(26.f, 2.f, -20.f);
+	FVector ReloadGrip = FVector(45.f, 3.f, -13.f);
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
-	FRotator ReloadRotation = FRotator(25.f, -10.f, -35.f);
+	FRotator ReloadRotation = FRotator(30.f, -15.f, -25.f);
+
+	/** 0..1: how far the reload tucks the elbows down and in (the ChestAimElbowPole* values), so the forearms do
+	 *  not lie across the chest. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="1"))
+	float ReloadElbowTuck = 1.f;
 
 	/** Holster on the right hip, the support hand's magazine pouch on the left front of the belt, and the
 	 *  "hand to chest" point the support hand waits at during the draw. */
@@ -589,7 +610,7 @@ public:
 	FVector HolsterGrip = FVector(0.f, 21.f, -62.f);
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
-	FVector MagPouch = FVector(8.f, -12.f, -58.f);
+	FVector MagPouch = FVector(12.f, -13.f, -56.f);
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
 	FVector SupportHandChest = FVector(14.f, -2.f, -30.f);
