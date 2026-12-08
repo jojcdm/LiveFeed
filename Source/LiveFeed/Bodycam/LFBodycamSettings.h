@@ -320,6 +320,47 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="0", ClampMax="20"))
 	float MaxEV100 = 8.5f;
 
+	/** Metering window: the auto exposure averages the scene between these brightness percentiles. A small, bright
+	 *  subject (a target in the weapon light) sits in the top percent of the frame, so the top of the window decides
+	 *  whether it counts at all. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="50", ClampMax="100"))
+	float MeterLowPercent = 97.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="50", ClampMax="100"))
+	float MeterHighPercent = 99.9f;
+
+	/** Local highlight compression (engine local exposure; 1 = off, 0.8 = the project default). Tried for the
+	 *  weapon-light washout (2026-12-08): 0.5 stopped the hotspot clipping but turned a lit near wall nearly black
+	 *  (frame median 153 -> 16) and did nothing for the target's contrast; the centre-weighted meter below did. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="0.1", ClampMax="1"))
+	float WdrHighlightContrast = 0.8f;
+
+	/** Local detail kept inside the compressed highlights (1 = as rendered). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="0", ClampMax="4"))
+	float WdrDetailStrength = 1.f;
+
+	/** Centre-weighted metering, as camera meters do: the middle of the frame (where the gun points, so where the
+	 *  weapon light's hotspot and its target are) counts MeterCentreWeight times as much as the edges. Without it a
+	 *  lit target is a few hundred pixels in a dark frame and the meter exposes for the dark: the target blows out.
+	 *  Like an evaluative meter it follows the scene: looking at a surface nearer than MeterNearCm (a wall the light
+	 *  fills the frame with) it meters the whole frame; from MeterFarCm on, the centre gets the full weight. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="1", ClampMax="50"))
+	float MeterCentreWeight = 20.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="0", ClampMax="2000"))
+	float MeterNearCm = 150.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="1", ClampMax="5000"))
+	float MeterFarCm = 400.f;
+
+	/** Radius of the weighted centre, as a fraction of the frame height (Gaussian sigma). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="0.03", ClampMax="1"))
+	float MeterCentreRadius = 0.12f;
+
+	/** Height of the weighted centre in the frame (0 top, 1 bottom): just above the middle, above the hands. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="0", ClampMax="1"))
+	float MeterCentreY = 0.42f;
+
 	// ---------- Sensor ----------
 	/** Old lens-pass noise. 0: section 14 Footage Look now does the measured sensor noise. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="2"))
