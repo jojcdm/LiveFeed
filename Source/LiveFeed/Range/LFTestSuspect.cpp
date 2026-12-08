@@ -1,4 +1,4 @@
-#include "Range/LFTestSuspect.h"
+﻿#include "Range/LFTestSuspect.h"
 
 #include "Animation/AnimationAsset.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -8,6 +8,7 @@
 #include "PhysicsEngine/BodyInstance.h"
 #include "PhysicsEngine/PhysicalAnimationComponent.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Bodycam/LFMetaHumanPoseComponent.h"
 
 ALFTestSuspect::ALFTestSuspect()
 {
@@ -38,6 +39,97 @@ ALFTestSuspect::ALFTestSuspect()
 	Body->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 
 	PhysicalAnimation = CreateDefaultSubobject<UPhysicalAnimationComponent>(TEXT("PhysicalAnimation"));
+
+	MetaHumanBody = CreateDefaultSubobject<ULFMetaHumanPoseComponent>(TEXT("MetaHumanBody"));
+	MetaHumanBody->SetupAttachment(Body);
+	MetaHumanFace = CreateDefaultSubobject<ULFMetaHumanPoseComponent>(TEXT("MetaHumanFace"));
+	MetaHumanFace->SetupAttachment(MetaHumanBody);
+	const TCHAR* MH = TEXT("/Game/MetaHumans/MH_Officer/");
+	MetaHumanBodyMesh = TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(FString(MH) + TEXT("Body/SKM_MH_Officer_BodyMesh.SKM_MH_Officer_BodyMesh")));
+	MetaHumanOutfitMesh = TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(FString(MH) + TEXT("Clothing/MH_Officer_Outfits.MH_Officer_Outfits")));
+	MetaHumanFaceMesh = TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(FString(MH) + TEXT("Face/SKM_MH_Officer_FaceMesh.SKM_MH_Officer_FaceMesh")));
+	MetaHumanBlueprint = TSoftClassPtr<AActor>(FSoftObjectPath(FString(MH) + TEXT("BP_MH_Officer.BP_MH_Officer_C")));
+}
+
+void ALFTestSuspect::SetupMetaHuman()
+{
+	USkeletalMesh* BodyMesh = GetNetMode() == NM_DedicatedServer ? nullptr : MetaHumanBodyMesh.LoadSynchronous();
+	USkeletalMesh* FaceMesh = BodyMesh ? MetaHumanFaceMesh.LoadSynchronous() : nullptr;
+	USkeletalMesh* OutfitMesh = BodyMesh ? MetaHumanOutfitMesh.LoadSynchronous() : nullptr;
+	bMetaHuman = BodyMesh != nullptr;
+	if (!bMetaHuman)
+	{
+		MetaHumanBody->SetVisibility(false, true);
+		MetaHumanBody->SetComponentTickEnabled(false);
+		MetaHumanFace->SetComponentTickEnabled(false);
+		return;
+	}
+	MetaHumanBody->SetSkeletalMesh(BodyMesh);
+	MetaHumanBody->SetPoseSource(Body);
+	if (FaceMesh)
+	{
+		// The face follows the MetaHuman body's head and neck; its own joints keep their neutral pose.
+		MetaHumanFace->SetSkeletalMesh(FaceMesh);
+		MetaHumanFace->SetPoseSource(MetaHumanBody);
+	}
+	else
+	{
+		MetaHumanFace->SetComponentTickEnabled(false);
+	}
+	// The MetaHuman's own blueprint draws it (its hair is set up there and only draws on its own face component):
+	// its body, clothes and face follow the posed meshes above bone for bone, and those stay hidden.
+	UClass* BlueprintClass = MetaHumanBlueprint.LoadSynchronous();
+	AActor* Look = nullptr;
+	if (BlueprintClass && GetWorld())
+	{
+		FActorSpawnParameters Params;
+		Params.Owner = this;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		Look = GetWorld()->SpawnActor<AActor>(BlueprintClass, Body->GetComponentTransform(), Params);
+	}
+	int32 Followers = 0;
+	if (Look)
+	{
+		Look->AttachToComponent(Body, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+		Look->SetActorEnableCollision(false);
+		TArray<USkeletalMeshComponent*> Meshes;
+		Look->GetComponents(Meshes);
+		for (USkeletalMeshComponent* M : Meshes)
+		{
+			ULFMetaHumanPoseComponent* Leader = M->GetSkeletalMeshAsset() == FaceMesh && FaceMesh ? MetaHumanFace.Get()
+				: (M->GetSkeletalMeshAsset() == BodyMesh || M->GetSkeletalMeshAsset() == OutfitMesh ? MetaHumanBody.Get() : nullptr);
+			if (Leader)
+			{
+				M->SetLeaderPoseComponent(Leader);
+				++Followers;
+			}
+		}
+	}
+	if (Followers > 0)
+	{
+		MetaHumanLook = Look;
+		MetaHumanBody->SetHiddenInGame(true, true);
+	}
+	else
+	{
+		if (Look)
+		{
+			Look->Destroy();
+		}
+		MetaHumanBody->SetOutfit(OutfitMesh);
+	}
+	// The mannequin keeps its animation, physics bodies and hits, out of sight.
+	Body->SetHiddenInGame(true);
+	Body->SetCastShadow(false);
+}
+
+void ALFTestSuspect::EndPlay(const EEndPlayReason::Type Reason)
+{
+	if (AActor* Look = MetaHumanLook.Get())
+	{
+		Look->Destroy();
+	}
+	Super::EndPlay(Reason);
 }
 
 void ALFTestSuspect::BeginPlay()
@@ -46,6 +138,7 @@ void ALFTestSuspect::BeginPlay()
 	Health = MaxHealth;
 	HomeTransform = GetActorTransform();
 	PhysicalAnimation->SetSkeletalMeshComponent(Body);
+	SetupMetaHuman();
 	if (IdleAnim)
 	{
 		Body->PlayAnimation(IdleAnim, true);

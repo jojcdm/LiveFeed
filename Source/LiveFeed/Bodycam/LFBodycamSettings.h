@@ -533,6 +533,23 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="10 Assets")
 	TSoftObjectPtr<USkeletalMesh> BodyMesh;
 
+	/** MetaHuman body shown in place of the mannequin. The mannequin still drives everything (animation, the gun on
+	 *  its HandGrip_R socket, arm and finger IK) and is hidden; the MetaHuman copies its pose bone for bone. Empty, or
+	 *  not on this machine (MetaHuman assets are not in git), = show the mannequin. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="10 Assets")
+	TSoftObjectPtr<USkeletalMesh> MetaHumanBodyMesh = TSoftObjectPtr<USkeletalMesh>(
+		FSoftObjectPath(TEXT("/Game/MetaHumans/MH_Officer/Body/SKM_MH_Officer_BodyMesh.SKM_MH_Officer_BodyMesh")));
+
+	/** The MetaHuman's clothes (its assembled body mesh has no skin where they cover it). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="10 Assets")
+	TSoftObjectPtr<USkeletalMesh> MetaHumanOutfitMesh = TSoftObjectPtr<USkeletalMesh>(
+		FSoftObjectPath(TEXT("/Game/MetaHumans/MH_Officer/Clothing/MH_Officer_Outfits.MH_Officer_Outfits")));
+
+	/** Size of the MetaHuman body against the mannequin's frame. The joints always sit on the mannequin's; this
+	 *  scales the flesh around them (1 = the MetaHuman's own build; 0.93 = its shoulders at the mannequin's height). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="10 Assets", meta=(ClampMin="0.8", ClampMax="1.1"))
+	float MetaHumanBodyScale = 1.f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="10 Assets")
 	TSoftClassPtr<UAnimInstance> BodyAnimClass;
 

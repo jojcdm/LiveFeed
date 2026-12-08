@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
@@ -164,6 +164,16 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Bodycam")
 	TObjectPtr<UCameraComponent> BodycamCamera;
+
+	/** The MetaHuman body (MetaHumanBodyMesh) in the hidden mannequin's pose; empty when there is none. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Bodycam")
+	TObjectPtr<class ULFMetaHumanPoseComponent> MetaHumanBody;
+public:
+	/** The visible body: the MetaHuman when it is in use, else the mannequin. */
+	USkeletalMeshComponent* GetVisibleBody() const;
+	bool IsMetaHumanBodyActive() const { return bMetaHumanBody; }
+protected:
+	bool bMetaHumanBody = false;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Weapon")
 	TObjectPtr<USceneComponent> WeaponMount;

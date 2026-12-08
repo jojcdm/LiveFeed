@@ -1,6 +1,7 @@
-#include "Bodycam/LFBodycamCharacter.h"
+﻿#include "Bodycam/LFBodycamCharacter.h"
 
 #include "Bodycam/LFBodyMeshComponent.h"
+#include "Bodycam/LFMetaHumanPoseComponent.h"
 #include "Bodycam/LFBodycamRigComponent.h"
 #include "Bodycam/LFBodycamSettings.h"
 #include "Range/LFRangeManager.h"
@@ -77,6 +78,11 @@ ALFBodycamCharacter::ALFBodycamCharacter(const FObjectInitializer& Initializer)
 	GetMesh()->bCastHiddenShadow = true;
 	GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 
+	MetaHumanBody = CreateDefaultSubobject<ULFMetaHumanPoseComponent>(TEXT("MetaHumanBody"));
+	MetaHumanBody->SetupAttachment(GetMesh());
+	MetaHumanBody->SetOwnerNoSee(false);
+	MetaHumanBody->bCastHiddenShadow = true;
+
 	BodycamRig = CreateDefaultSubobject<ULFBodycamRigComponent>(TEXT("BodycamRig"));
 	BodycamRig->SetupAttachment(GetCapsuleComponent());
 
@@ -121,6 +127,11 @@ ALFBodycamCharacter::ALFBodycamCharacter(const FObjectInitializer& Initializer)
 
 
 	SettingsAsset = TSoftObjectPtr<ULFBodycamSettings>(FSoftObjectPath(TEXT("/Game/LiveFeed/Bodycam/DA_Bodycam.DA_Bodycam")));
+}
+
+USkeletalMeshComponent* ALFBodycamCharacter::GetVisibleBody() const
+{
+	return bMetaHumanBody ? static_cast<USkeletalMeshComponent*>(MetaHumanBody) : GetMesh();
 }
 
 const ULFBodycamSettings* ALFBodycamCharacter::GetBodycamSettings() const
@@ -180,6 +191,27 @@ void ALFBodycamCharacter::BeginPlay()
 				GetMesh()->SetMaterial(i, Uniform);
 			}
 		}
+	}
+	// MetaHuman body in the mannequin's pose (the mannequin stays as the hidden driver).
+	USkeletalMesh* MetaHuman = GetNetMode() == NM_DedicatedServer ? nullptr : S->MetaHumanBodyMesh.LoadSynchronous();
+	bMetaHumanBody = MetaHuman != nullptr;
+	if (bMetaHumanBody)
+	{
+		MetaHumanBody->SetSkeletalMesh(MetaHuman);
+		MetaHumanBody->SetRelativeScale3D(FVector(S->MetaHumanBodyScale));
+		MetaHumanBody->SetPoseSource(GetMesh());
+		MetaHumanBody->SetOutfit(S->MetaHumanOutfitMesh.LoadSynchronous());
+		if (IsArmed())
+		{
+			MetaHumanBody->SetAllMaterials(S->UniformMaterial.LoadSynchronous());
+		}
+		GetMesh()->SetHiddenInGame(true);
+		GetMesh()->SetCastHiddenShadow(false);
+	}
+	else
+	{
+		MetaHumanBody->SetVisibility(false);
+		MetaHumanBody->SetComponentTickEnabled(false);
 	}
 	if (HasAuthority())
 	{
@@ -281,7 +313,8 @@ void ALFBodycamCharacter::Tick(float DeltaSeconds)
 	const ULFBodycamSettings* Settings = GetBodycamSettings();
 	const bool bChestMount = Settings->MountMode == ELFBodycamMountMode::ChestBone
 		&& GetMesh()->GetAnimInstance() && GetMesh()->GetBoneIndex(Settings->ChestBone) != INDEX_NONE;
-	GetMesh()->SetVisibility(IsArmed() || bChestMount || Settings->bShowBody);
+	const bool bBodyShown = IsArmed() || bChestMount || Settings->bShowBody;
+	GetMesh()->SetVisibility(bBodyShown);
 	const FName Head(TEXT("head"));
 	const bool bHideHead = (bChestMount || IsArmed()) && IsLocallyControlled() && GetNetMode() != NM_DedicatedServer;
 	if (GetMesh()->IsBoneHiddenByName(Head) != bHideHead)
@@ -293,6 +326,21 @@ void ALFBodycamCharacter::Tick(float DeltaSeconds)
 		else
 		{
 			GetMesh()->UnHideBoneByName(Head);
+		}
+	}
+	if (bMetaHumanBody)
+	{
+		MetaHumanBody->SetVisibility(bBodyShown, true);
+		if (MetaHumanBody->IsBoneHiddenByName(Head) != bHideHead)
+		{
+			if (bHideHead)
+			{
+				MetaHumanBody->HideBoneByName(Head, PBO_None);
+			}
+			else
+			{
+				MetaHumanBody->UnHideBoneByName(Head);
+			}
 		}
 	}
 

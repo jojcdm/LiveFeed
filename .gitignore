@@ -22,3 +22,6 @@ __pycache__/
 Import/Pistol/build/
 Import/Pistol/*.glb
 Import/Pistol/*.obj
+
+# MetaHuman assets (MH_Officer etc., ~424 MB): local only. The code falls back to the mannequin without them.
+Content/MetaHumans/

@@ -6,6 +6,9 @@
 //   moment. Physical animation motors pull it back towards the idle pose while the bullet's push swings it, then it
 //   blends back to animation. The pelvis stays animated, so the body stays up.
 // - Death: full ragdoll, pushed by the last bullet. ALFRangeManager::ResetTargets (the reset key) stands it up again.
+// - Look: a MetaHuman (MH_Officer: body, clothes, face and hair) in the mannequin's pose. The mannequin keeps the
+//   animation, physics bodies and hits and is hidden. Without the MetaHuman assets (they are not in git) the
+//   mannequin shows.
 
 #pragma once
 
@@ -16,6 +19,7 @@
 class UPhysicalAnimationComponent;
 class USkeletalMeshComponent;
 class UAnimationAsset;
+class ULFMetaHumanPoseComponent;
 
 UENUM(BlueprintType)
 enum class ELFHitRegion : uint8
@@ -37,6 +41,25 @@ public:
 
 	UPROPERTY(EditAnywhere, Category="Suspect", meta=(ClampMin="1", ClampMax="1000"))
 	float MaxHealth = 100.f;
+
+	/** The MetaHuman shown in the mannequin's pose. Empty or missing = show the mannequin. */
+	UPROPERTY(EditAnywhere, Category="Suspect|Look")
+	TSoftObjectPtr<USkeletalMesh> MetaHumanBodyMesh;
+
+	UPROPERTY(EditAnywhere, Category="Suspect|Look")
+	TSoftObjectPtr<USkeletalMesh> MetaHumanOutfitMesh;
+
+	UPROPERTY(EditAnywhere, Category="Suspect|Look")
+	TSoftObjectPtr<USkeletalMesh> MetaHumanFaceMesh;
+
+	/** The MetaHuman's own blueprint, which draws the suspect: its body, clothes and face follow the posed meshes, and
+	 *  its hair is set up as the blueprint has it. Empty = draw the posed body and clothes (no hair). */
+	UPROPERTY(EditAnywhere, Category="Suspect|Look")
+	TSoftClassPtr<AActor> MetaHumanBlueprint;
+
+	/** The MetaHuman body when it is in use (null otherwise). */
+	ULFMetaHumanPoseComponent* GetMetaHumanBody() const { return bMetaHuman ? MetaHumanBody.Get() : nullptr; }
+	ULFMetaHumanPoseComponent* GetMetaHumanFace() const { return bMetaHuman ? MetaHumanFace.Get() : nullptr; }
 
 	UPROPERTY(EditAnywhere, Category="Suspect", meta=(ClampMin="0", ClampMax="10"))
 	float HeadDamageMultiplier = 4.f;
@@ -93,6 +116,7 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 	UFUNCTION(NetMulticast, Unreliable)
 	void MulticastHitReact(FName Bone, FVector_NetQuantize Point, FVector_NetQuantizeNormal Dir);
@@ -121,6 +145,17 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAnimationAsset> IdleAnim;
+
+	UPROPERTY(VisibleAnywhere, Category="Suspect")
+	TObjectPtr<ULFMetaHumanPoseComponent> MetaHumanBody;
+
+	UPROPERTY(VisibleAnywhere, Category="Suspect")
+	TObjectPtr<ULFMetaHumanPoseComponent> MetaHumanFace;
+
+	bool bMetaHuman = false;
+	void SetupMetaHuman();
+	/** The MetaHuman blueprint actor that draws the suspect (follows the hidden posed meshes). */
+	TWeakObjectPtr<AActor> MetaHumanLook;
 
 	UPROPERTY(Replicated)
 	float Health = 100.f;
