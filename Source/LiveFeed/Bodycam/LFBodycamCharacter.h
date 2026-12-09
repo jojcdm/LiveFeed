@@ -183,6 +183,8 @@ public:
 	bool IsMetaHumanBodyActive() const { return bMetaHumanBody; }
 protected:
 	bool bMetaHumanBody = false;
+	/** The mannequin stays visible, masked to its gloved hands, over the MetaHuman. */
+	bool bGloveHandsFromMannequin = false;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Weapon")
 	TObjectPtr<USceneComponent> WeaponMount;

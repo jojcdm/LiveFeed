@@ -72,7 +72,16 @@ bool FLFMetaHumanPoseTest::RunTest(const FString&)
 		T.AddToTranslation(FVector(5.f, -2.f, -3.f));
 	}
 	TArray<FTransform> Pose = MHRef;
+	Copy->HandThickness = 0.8f;
 	Copy->CopyPose(Pose, SrcPose, FTransform::Identity);
+	// The hands and fingers are thinned across, not along (the joints above still land on the mannequin's).
+	TestTrue(TEXT("hand and finger bones found (30+)"), Copy->GetHandBoneCount() >= 30);
+	{
+		const FVector Sc = Pose[R.FindBoneIndex(TEXT("middle_02_r"))].GetScale3D();
+		TestTrue(FString::Printf(TEXT("finger thinned across its length only (%s)"), *Sc.ToString()),
+			FMath::IsNearlyEqual(Sc.GetMin(), 0.8f) && FMath::IsNearlyEqual(Sc.GetMax(), 1.f)
+			&& int32(FMath::IsNearlyEqual(Sc.X, 1.f)) + int32(FMath::IsNearlyEqual(Sc.Y, 1.f)) + int32(FMath::IsNearlyEqual(Sc.Z, 1.f)) == 1);
+	}
 
 	for (const TCHAR* Name : { TEXT("hand_r"), TEXT("hand_l"), TEXT("lowerarm_r"), TEXT("upperarm_r"), TEXT("index_03_r"), TEXT("spine_05"), TEXT("foot_l"),
 		// Every finger's last joint, both hands (the fingers wrap the gun on the mannequin's fingers).

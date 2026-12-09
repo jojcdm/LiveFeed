@@ -224,13 +224,18 @@ void ALFBodycamCharacter::BeginPlay()
 	{
 		MetaHumanBody->SetSkeletalMesh(MetaHuman);
 		MetaHumanBody->SetRelativeScale3D(FVector(S->MetaHumanBodyScale));
+		MetaHumanBody->HandThickness = S->MetaHumanHandThickness;
 		MetaHumanBody->SetPoseSource(GetMesh());
 		MetaHumanBody->SetOutfit(S->MetaHumanOutfitMesh.LoadSynchronous());
 		if (IsArmed())
 		{
 			MetaHumanBody->SetAllMaterials(S->UniformMaterial.LoadSynchronous());
+			// Black tactical gloves. The mannequin's hands (made for the pose and the grip) are drawn gloved; the
+			// MetaHuman's own bulkier hands are hidden. Without the hands material, the MetaHuman's own are gloved.
+			bGloveHandsFromMannequin = ULFMetaHumanPoseComponent::ApplyGloveMaterial(GetMesh(), S->GloveHandsMaterial.LoadSynchronous()) != nullptr;
+			MetaHumanBody->SetGloveMaterial(S->MetaHumanGloveMaterial.LoadSynchronous(), bGloveHandsFromMannequin);
 		}
-		GetMesh()->SetHiddenInGame(true);
+		GetMesh()->SetHiddenInGame(!bGloveHandsFromMannequin);
 		GetMesh()->SetCastHiddenShadow(false);
 	}
 	else

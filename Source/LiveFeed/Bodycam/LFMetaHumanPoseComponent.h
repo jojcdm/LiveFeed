@@ -11,6 +11,8 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "LFMetaHumanPoseComponent.generated.h"
 
+class UMaterialInstanceDynamic;
+
 UCLASS(ClassGroup=(LiveFeed), meta=(BlueprintSpawnableComponent))
 class ULFMetaHumanPoseComponent : public USkeletalMeshComponent
 {
@@ -33,9 +35,17 @@ public:
 	USkeletalMeshComponent* GetOutfit() const { return Outfit; }
 	/** This body and its outfit. */
 	void SetAllMaterials(UMaterialInterface* Material);
+	/** This body only (not the outfit): a material with WristL/R and DirL/R parameters (the gloves' cuffs), set from
+	 *  this mesh's reference skeleton (M_UniformGloved). */
+	void SetGloveMaterial(UMaterialInterface* Material, bool bHideHands = false);
+
+	/** Puts a glove material (Scripts/create_glove_material.py) on every slot of Comp, with the wrist planes taken
+	 *  from Comp's own reference skeleton. Returns the instance, or null if the mesh has no hand_/lowerarm_ bones. */
+	static UMaterialInstanceDynamic* ApplyGloveMaterial(USkeletalMeshComponent* Comp, UMaterialInterface* Material);
 
 	/** Sets the source and builds the bone map now (normally done on the first copy). For tests. */
 	void PrepareForTest(USkeletalMeshComponent* InSource) { Source = InSource; BuildMap(); }
+	int32 GetHandBoneCount() const { return HandBones.Num(); }
 
 	/** Copies the pose now from the given component-space source pose (source component space). Public for tests. */
 	void CopyPose(TArray<FTransform>& Pose, const TArray<FTransform>& SourcePose, const FTransform& SourceToThis);
@@ -68,6 +78,15 @@ private:
 		TArray<TPair<int32, int32>> Twists;   // bone, its axis along the segment
 	};
 	TArray<FStretch> Stretches;
+
+	/** The hands and fingers, thinned across their length (not along it, so the joints stay on the mannequin's):
+	 *  bone and its axis along the hand or finger. */
+	TArray<TPair<int32, int32>> HandBones;
+public:
+	/** Thickness of the hands and fingers against the MetaHuman's own (its hands are bulkier than the mannequin's
+	 *  they are posed by, and swallowed the gun). */
+	float HandThickness = 1.f;
+private:
 
 	int32 MappedCount = 0;
 	int32 PoseCopies = 0;

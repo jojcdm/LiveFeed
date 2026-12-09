@@ -2,6 +2,7 @@
 
 #include "Engine/SkinnedAsset.h"
 #include "ReferenceSkeleton.h"
+#include "Materials/MaterialInstanceDynamic.h"
 
 ULFMetaHumanPoseComponent::ULFMetaHumanPoseComponent()
 {
@@ -78,6 +79,53 @@ void ULFMetaHumanPoseComponent::SetAllMaterials(UMaterialInterface* Material)
 
 namespace LFMetaHumanPose
 {
+	TArray<FTransform> RefComponentSpace(const FReferenceSkeleton& R);
+}
+
+void ULFMetaHumanPoseComponent::SetGloveMaterial(UMaterialInterface* Material, bool bHideHands)
+{
+	if (UMaterialInstanceDynamic* MID = ApplyGloveMaterial(this, Material))
+	{
+		MID->SetScalarParameterValue(TEXT("HideHands"), bHideHands ? 1.f : 0.f);
+	}
+}
+
+UMaterialInstanceDynamic* ULFMetaHumanPoseComponent::ApplyGloveMaterial(USkeletalMeshComponent* Comp, UMaterialInterface* Material)
+{
+	USkinnedAsset* Mesh = Comp ? Comp->GetSkinnedAsset() : nullptr;
+	if (!Material || !Mesh)
+	{
+		return nullptr;
+	}
+	const FReferenceSkeleton& R = Mesh->GetRefSkeleton();
+	const TArray<FTransform> Ref = LFMetaHumanPose::RefComponentSpace(R);
+	UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(Material, Comp);
+	for (const TCHAR* Side : { TEXT("l"), TEXT("r") })
+	{
+		const int32 Hand = R.FindBoneIndex(FName(FString::Printf(TEXT("hand_%s"), Side)));
+		const int32 Fore = R.FindBoneIndex(FName(FString::Printf(TEXT("lowerarm_%s"), Side)));
+		if (Hand == INDEX_NONE || Fore == INDEX_NONE)
+		{
+			return nullptr;
+		}
+		// The material reads the pre-skinned (reference pose) position, in this mesh's space.
+		const FVector Wrist = Ref[Hand].GetLocation();
+		const FVector Dir = (Wrist - Ref[Fore].GetLocation()).GetSafeNormal();
+		MID->SetVectorParameterValue(FName(FString::Printf(TEXT("Wrist%s"), Side[0] == 'l' ? TEXT("L") : TEXT("R"))), FLinearColor(Wrist));
+		MID->SetVectorParameterValue(FName(FString::Printf(TEXT("Dir%s"), Side[0] == 'l' ? TEXT("L") : TEXT("R"))), FLinearColor(Dir));
+	}
+	for (int32 i = 0; i < Comp->GetNumMaterials(); ++i)
+	{
+		Comp->SetMaterial(i, MID);
+	}
+	// The glove is cut from the pre-skinned position, which Nanite skinning doesn't provide (the GASP mannequin is
+	// Nanite): draw this mesh the classic skinned way.
+	Comp->SetForceDisableNanite(true);
+	return MID;
+}
+
+namespace LFMetaHumanPose
+{
 	TArray<FTransform> RefComponentSpace(const FReferenceSkeleton& R)
 	{
 		TArray<FTransform> CS;
@@ -109,6 +157,7 @@ void ULFMetaHumanPoseComponent::BuildMap()
 	LocalRef.Reset();
 	Parent.Reset();
 	Stretches.Reset();
+	HandBones.Reset();
 	MappedCount = 0;
 	if (!Mesh || !SrcMesh)
 	{
@@ -161,6 +210,33 @@ void ULFMetaHumanPoseComponent::BuildMap()
 		}
 		Stretches.Add(MoveTemp(St));
 	}
+	// Hands and fingers: each bone's axis runs to its first child (the last finger joint keeps its parent's direction).
+	for (const TCHAR* HandName : { TEXT("hand_l"), TEXT("hand_r") })
+	{
+		const int32 Hand = R.FindBoneIndex(HandName);
+		if (Hand == INDEX_NONE)
+		{
+			continue;
+		}
+		for (int32 i = 0; i < N; ++i)
+		{
+			if (i != Hand && !R.BoneIsChildOf(i, Hand))
+			{
+				continue;
+			}
+			int32 Child = INDEX_NONE;
+			for (int32 c = i + 1; c < N && Child == INDEX_NONE; ++c)
+			{
+				if (Parent[c] == i && (RefCS[c].GetLocation() - RefCS[i].GetLocation()).Size() > 0.5f) Child = c;
+			}
+			const FVector Along = Child != INDEX_NONE ? RefCS[Child].GetLocation() - RefCS[i].GetLocation()
+				: RefCS[i].GetLocation() - RefCS[Parent[i]].GetLocation();
+			if (Along.Size() > 0.1f)
+			{
+				HandBones.Add({ i, LFMetaHumanPose::AxisAlong(RefCS[i], Along) });
+			}
+		}
+	}
 }
 
 void ULFMetaHumanPoseComponent::CopyPose(TArray<FTransform>& Pose, const TArray<FTransform>& SourcePose, const FTransform& SourceToThis)
@@ -194,13 +270,26 @@ void ULFMetaHumanPoseComponent::CopyPose(TArray<FTransform>& Pose, const TArray<
 			Pose[T.Key].SetScale3D(TS);
 		}
 	}
+	// Hands and fingers thinned across their length (MetaHuman-only bones in them too, as they are placed below).
+	TMap<int32, FVector> ThinScale;
+	if (!FMath::IsNearlyEqual(HandThickness, 1.f))
+	{
+		for (const TPair<int32, int32>& H : HandBones)
+		{
+			FVector S(HandThickness);
+			S[H.Value] = 1.f;
+			Pose[H.Key].SetScale3D(S);
+			ThinScale.Add(H.Key, S);
+		}
+	}
 	// 3. Bones only this mesh has follow their parent in their reference pose (stretched along with it).
 	for (int32 i = 0; i < N; ++i)
 	{
 		if ((SourceIndex[i] == INDEX_NONE || !SourcePose.IsValidIndex(SourceIndex[i])) && Parent[i] != INDEX_NONE)
 		{
 			FTransform T = LocalRef[i] * Pose[Parent[i]];
-			T.SetScale3D(FVector::OneVector);
+			const FVector* S = ThinScale.Find(i);
+			T.SetScale3D(S ? *S : FVector::OneVector);
 			Pose[i] = T;
 		}
 	}

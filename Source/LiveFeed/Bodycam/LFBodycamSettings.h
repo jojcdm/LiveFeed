@@ -632,6 +632,25 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="10 Assets", meta=(ClampMin="0.8", ClampMax="1.1"))
 	float MetaHumanBodyScale = 1.f;
 
+	/** Thickness of the MetaHuman's hands and fingers against its own (across them; their length still matches the
+	 *  mannequin's joints). Its hands are bulkier than the mannequin's and swallowed the gun. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="10 Assets", meta=(ClampMin="0.5", ClampMax="1.2"))
+	float MetaHumanHandThickness = 1.f;
+
+	/** The MetaHuman body's material when armed: the duty uniform with black tactical gloves (made by
+	 *  Scripts/create_glove_material.py; needs the MetaHuman). Its clothes keep UniformMaterial. Empty or missing =
+	 *  UniformMaterial everywhere. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="10 Assets")
+	TSoftObjectPtr<UMaterialInterface> MetaHumanGloveMaterial = TSoftObjectPtr<UMaterialInterface>(
+		FSoftObjectPath(TEXT("/Game/LiveFeed/Bodycam/MI_UniformGloved_MH.MI_UniformGloved_MH")));
+
+	/** Gloved hands drawn from the mannequin under the MetaHuman when armed (everything but its hands masked out; the
+	 *  MetaHuman's own, bulkier hands are hidden). The mannequin's hands are the ones the pose and the grip are made
+	 *  for, so they wrap the gun with every finger. Empty or missing = the MetaHuman's own gloved hands. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="10 Assets")
+	TSoftObjectPtr<UMaterialInterface> GloveHandsMaterial = TSoftObjectPtr<UMaterialInterface>(
+		FSoftObjectPath(TEXT("/Game/LiveFeed/Bodycam/MI_GloveHands.MI_GloveHands")));
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="10 Assets")
 	TSoftClassPtr<UAnimInstance> BodyAnimClass;
 
@@ -696,13 +715,13 @@ public:
 	 *  far right (cm; negative = left). 2026-12-08, Jack: the gun was "a little too left", "would prefer it to be more
 	 *  centered" (it followed the head, which sits off the lens: about 5 cm left on the GASP body). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="-15", ClampMax="15"))
-	float AimGunLateralCm = 0.f;
+	float AimGunLateralCm = 4.f;
 
 	/** Aim, chest-camera view: the rear sight this far below the lens, cm, square to the aim (the camera's own aim
 	 *  up-tilt then shows it a little higher). 3 keeps the old body's hold as Jack tuned it (in the picture 0.4-0.9 cm
 	 *  under the lens); the GASP body, placed from its head, had it 9-10 cm lower, which bent the wrists. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="-10", ClampMax="30"))
-	float AimSightBelowLensCm = 3.f;
+	float AimSightBelowLensCm = 5.f;
 
 	/** Weapon obstruction: a sweep from the shoulders to the muzzle (plus ObstructionMarginCm) finds walls, doors and
 	 *  people in the way. The gun then comes back along the barrel, up to ObstructionMaxRetractCm, and tips its muzzle
