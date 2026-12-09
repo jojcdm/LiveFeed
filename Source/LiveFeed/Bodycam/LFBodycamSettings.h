@@ -218,7 +218,7 @@ public:
 
 	/** Chest-bone mode: side-to-side rock, one cycle per stride, sine amplitude (real footage: per-clip medians 2.8-4.7, calm 1.6). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="10"))
-	float StrideRollDegrees = 3.f;
+	float StrideRollDegrees = 3.6f;   // 3 -> 3.6 (2026-12-09, reference video): still inside the real 2.8-4.7
 
 	/** Random change of each stride's rock amplitude (0.3 = +-30%). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="1"))
@@ -292,7 +292,7 @@ public:
 
 	/** Body inertia: dip forward when starting, rock back when stopping (per 1000 cm/s^2). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="5"))
-	float AccelTiltDegrees = 1.2f;
+	float AccelTiltDegrees = 1.6f;   // 1.2 -> 1.6 (2026-12-09): the camera tips more as the body starts and stops
 
 	/** Camera kick when landing from a fall. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="5"))
@@ -331,21 +331,25 @@ public:
 	float CrouchBlendSpeed = 9.f;
 
 	// ---------- Lens (post-process material) ----------
+	// 2026-12-09, Jack, from a reference video: "the fisheye lens feel a little more". Barrel 0.25/0.06 -> 0.38/0.08
+	// (the corners still fill the frame: no round black border), colour fringing towards the edges 0.5 -> 1.0,
+	// corners a little darker (0.24 -> 0.3) and softer (0.12 -> 0.18).
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="1"))
-	float BarrelK1 = 0.25f;
+	float BarrelK1 = 0.38f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="-0.5", ClampMax="0.5"))
-	float BarrelK2 = 0.06f;
+	float BarrelK2 = 0.08f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="3"))
-	float ChromaticAberration = 0.5f;
+	float ChromaticAberration = 1.f;
 
-	/** Corner darkening: corners at 1 - 0.85 x this of the centre. 0.24 puts them at ~0.8, as measured on real Axon clips. */
+	/** Corner darkening: corners at 1 - 0.85 x this of the centre. 0.24 put them at ~0.8, as measured on real Axon
+	 *  clips; 0.3 (~0.75) for the stronger lens. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="1.5"))
-	float Vignette = 0.24f;
+	float Vignette = 0.3f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="1"))
-	float EdgeSoftness = 0.12f;
+	float EdgeSoftness = 0.18f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="2"))
 	float LensFlare = 0.f;  // ghosts of the weapon light read as a blob in the sky; raise for headlights etc.
@@ -491,11 +495,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="1"))
 	float HighlightClip = 0.25f;
 
+	/** 2026-12-09 (Jack's reference video: harder, greyer picture): 0.88 -> 0.8 and contrast 1.06 -> 1.12, checked
+	 *  against the real Axon mid-tones (median 67-85 of 255 on lit frames). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="2"))
-	float Saturation = 0.88f;
+	float Saturation = 0.8f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0.5", ClampMax="2"))
-	float Contrast = 1.06f;
+	float Contrast = 1.12f;
 
 	/** Tone curve toe: lower crushes the blacks harder (Gemini spec: 0.68). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="1"))
@@ -508,7 +514,7 @@ public:
 	float MotionBlur = 1.f;   // full 1/30 s shutter at night: light trails as long as the frame-to-frame motion
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="10"))
-	float MotionBlurMax = 3.f;
+	float MotionBlurMax = 4.f;   // 3 -> 4 (2026-12-09): longer smears on fast turns, as in the reference
 
 	// ---------- Weapon feel ----------
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="10"))
