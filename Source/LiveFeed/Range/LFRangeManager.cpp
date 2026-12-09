@@ -10,6 +10,10 @@
 #include "EngineUtils.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/PackageName.h"
+#include "Components/DecalComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/CollisionProfile.h"
 
 ALFRangeManager::ALFRangeManager()
 {
@@ -70,6 +74,224 @@ int32 ALFRangeManager::ApplyScannedSurfaces(UWorld* World)
 		}
 	}
 	return Changed;
+}
+
+namespace LFRangeDressing
+{
+	template <class T>
+	T* LoadIfPresent(const TCHAR* ObjectPath)
+	{
+		const FString Path(ObjectPath);
+		return FPackageName::DoesPackageExist(FPackageName::ObjectPathToPackageName(Path)) ? LoadObject<T>(nullptr, *Path) : nullptr;
+	}
+
+	bool HasMaterial(const UStaticMeshComponent* C, const TCHAR* Name)
+	{
+		const UMaterialInterface* M = C->GetMaterial(0);
+		return M && M->GetName() == Name;
+	}
+}
+
+int32 ALFRangeManager::DressRange()
+{
+	using namespace LFRangeDressing;
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return 0;
+	}
+	static const TCHAR* MS = TEXT("/Game/Fab/Megascans/3D/");
+	UStaticMesh* MatMesh = LoadIfPresent<UStaticMesh>(TEXT("/Game/FloorMat/Meshes/SM_FloorMat.SM_FloorMat"));
+	UStaticMesh* Runner = LoadIfPresent<UStaticMesh>(*FString::Printf(TEXT("%sIndustrial_Abandoned_Factory_Doormat_Rubber_M_xeskajr/High/SM_xeskajr_tier_1/StaticMeshes/SM_xeskajr_tier_1.SM_xeskajr_tier_1"), MS));
+	UStaticMesh* Plywood = LoadIfPresent<UStaticMesh>(*FString::Printf(TEXT("%sIndustrial_New_Wood_Sheet_Plywood_S_xmijbhd/High/SM_xmijbhd_tier_1/StaticMeshes/SM_xmijbhd_tier_1.SM_xmijbhd_tier_1"), MS));
+	UStaticMesh* Corrugated = LoadIfPresent<UStaticMesh>(*FString::Printf(TEXT("%sCorrugated_Metal_Sheet_vb1kfhv/High/vb1kfhv_tier_1/StaticMeshes/vb1kfhv_tier_1.vb1kfhv_tier_1"), MS));
+	UStaticMesh* Chip = LoadIfPresent<UStaticMesh>(*FString::Printf(TEXT("%sConcrete_Debris_vlsscck/High/vlsscck_tier_1/StaticMeshes/vlsscck_tier_1.vlsscck_tier_1"), MS));
+	UMaterialInterface* Oil = LoadIfPresent<UMaterialInterface>(TEXT("/Game/Fab/Megascans/Decals/Oil_Stain_sdjliyi/High/sdjliyi_tier_1/Materials/MI_sdjliyi.MI_sdjliyi"));
+
+	// The range's own layout: shelves (one per booth), dividers behind the firing line, angled overhead baffles, the
+	// steel deflector.
+	TArray<UStaticMeshComponent*> Shelves, Dividers, Overheads;
+	const UStaticMeshComponent* Deflector = nullptr;
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		if (*It == this || Cast<ALFRangeTarget>(*It))
+		{
+			continue;
+		}
+		TArray<UStaticMeshComponent*> Meshes;
+		It->GetComponents(Meshes);
+		for (UStaticMeshComponent* C : Meshes)
+		{
+			if (!C->GetStaticMesh())
+			{
+				continue;
+			}
+			const float Pitch = FMath::Abs(C->GetComponentRotation().Pitch);
+			if (HasMaterial(C, TEXT("MI_Range_Bench")))
+			{
+				Shelves.Add(C);
+			}
+			else if (HasMaterial(C, TEXT("MI_Range_Baffle")) && Pitch > 10.f)
+			{
+				Overheads.Add(C);
+			}
+			else if (HasMaterial(C, TEXT("MI_Range_Baffle")) && C->GetComponentLocation().X < 0.f)
+			{
+				Dividers.Add(C);
+			}
+			else if (HasMaterial(C, TEXT("MI_Range_Steel")) && Pitch > 10.f)
+			{
+				Deflector = C;
+			}
+		}
+	}
+	auto HalfSize = [](const UStaticMeshComponent* C) { return C->GetStaticMesh()->GetBounds().BoxExtent * C->GetComponentScale(); };
+	auto MakeISM = [this](UStaticMesh* Mesh, FName Tag, bool bCollide) -> UInstancedStaticMeshComponent*
+	{
+		UInstancedStaticMeshComponent* I = NewObject<UInstancedStaticMeshComponent>(this);
+		I->SetStaticMesh(Mesh);
+		I->SetMobility(EComponentMobility::Static);
+		// Every prop lies flat on a surface that already casts its own shadow (floor, divider, baffle): none of
+		// them needs to cast one, which keeps them off the shadow maps.
+		I->SetCastShadow(false);
+		// Low-poly fallback meshes instead of Nanite: the props are small, flat and few, and drawing them through Nanite
+		// cost ~0.75 ms more GPU in the booth view (ProfileGPU, RTX 4080 laptop, 1080p, 2026-12-09).
+		I->bDisallowNanite = true;
+		I->SetUsingAbsoluteLocation(true);
+		I->SetUsingAbsoluteRotation(true);
+		I->SetUsingAbsoluteScale(true);
+		I->SetCollisionProfileName(bCollide ? UCollisionProfile::BlockAll_ProfileName : UCollisionProfile::NoCollision_ProfileName);
+		if (!Tag.IsNone())
+		{
+			I->ComponentTags.Add(Tag);
+		}
+		I->RegisterComponent();
+		AddInstanceComponent(I);
+		return I;
+	};
+	FRandomStream R(0x5EED);
+	int32 Placed = 0;
+
+	// An anti-fatigue mat (150 x 200 cm) in each booth, its front edge at the shelf.
+	if (MatMesh && Shelves.Num())
+	{
+		const FBox B = MatMesh->GetBoundingBox();
+		UInstancedStaticMeshComponent* I = MakeISM(MatMesh, TEXT("LF_Mat_Rubber"), true);
+		for (const UStaticMeshComponent* S : Shelves)
+		{
+			const FVector L = S->GetComponentLocation();
+			const float Front = L.X - HalfSize(S).X - 5.f;
+			I->AddInstance(FTransform(FRotator(0.f, 90.f, 0.f), FVector(Front - B.GetExtent().Y, L.Y, -B.Min.Z + 0.1f)), true);
+			++Placed;
+		}
+	}
+	// Rubber runners along the walkway behind the booths.
+	if (Runner && Shelves.Num())
+	{
+		const FBox B = Runner->GetBoundingBox();
+		float MinY = TNumericLimits<float>::Max(), MaxY = -MinY, X = 0.f;
+		for (const UStaticMeshComponent* S : Shelves)
+		{
+			MinY = FMath::Min(MinY, S->GetComponentLocation().Y);
+			MaxY = FMath::Max(MaxY, S->GetComponentLocation().Y);
+			X = S->GetComponentLocation().X;
+		}
+		const float Len = B.GetSize().X;
+		const float Gap = 15.f;
+		const int32 N = FMath::Max(1, FMath::FloorToInt((MaxY - MinY + 150.f + Gap) / (Len + Gap)));
+		const float Start = 0.5f * (MinY + MaxY) - 0.5f * (N * Len + (N - 1) * Gap) + 0.5f * Len;
+		UInstancedStaticMeshComponent* I = MakeISM(Runner, TEXT("LF_Mat_Rubber"), true);
+		for (int32 k = 0; k < N; ++k)
+		{
+			const float Y = Start + k * (Len + Gap);
+			I->AddInstance(FTransform(FRotator(0.f, 90.f + R.FRandRange(-1.5f, 1.5f), 0.f), FVector(X - 300.f, Y, -B.Min.Z + 0.1f)), true);
+			++Placed;
+		}
+	}
+	// Plywood facing on both sides of each booth divider, one sheet a side.
+	if (Plywood && Dividers.Num())
+	{
+		const FVector P = Plywood->GetBounds().BoxExtent;
+		UInstancedStaticMeshComponent* I = MakeISM(Plywood, TEXT("LF_Mat_Wood"), true);
+		for (const UStaticMeshComponent* D : Dividers)
+		{
+			const FQuat Q = D->GetComponentQuat();
+			const FVector E = HalfSize(D);
+			for (const float Side : { -1.f, 1.f })
+			{
+				// Roll 90 stands the flat sheet up: its X runs along the divider, its Y up, its thickness across.
+				const FQuat SheetQ = Q * FQuat(FRotator(0.f, 0.f, Side * 90.f));
+				const FVector Loc = D->GetComponentLocation() + Q.RotateVector(FVector(0.f, Side * (E.Y + P.Z + 0.2f), 0.f));
+				I->AddInstance(FTransform(SheetQ, Loc, FVector(E.X / P.X, E.Z / P.Y, 1.f)), true);
+				++Placed;
+			}
+		}
+	}
+	// Galvanised corrugated sheet on the face of each overhead baffle that looks down at the shooters.
+	if (Corrugated && Overheads.Num())
+	{
+		const FVector C = Corrugated->GetBounds().BoxExtent;
+		UInstancedStaticMeshComponent* I = MakeISM(Corrugated, TEXT("LF_Mat_SheetMetal"), true);
+		for (const UStaticMeshComponent* O : Overheads)
+		{
+			const FQuat Q = O->GetComponentQuat();
+			const FVector E = HalfSize(O);
+			const float Step = C.Y * 2.f * 0.9f;   // sheets lap by a tenth
+			const int32 N = FMath::CeilToInt((2.f * E.Y - 2.f * C.Y) / Step) + 1;
+			const float ZScale = 0.35f;
+			// The face whose normal points down: local -Z for these (pitched nose-down) boards.
+			const float Face = Q.GetUpVector().Z > 0.f ? -1.f : 1.f;
+			for (int32 k = 0; k < N; ++k)
+			{
+				const float Y = -E.Y + C.Y + k * (2.f * E.Y - 2.f * C.Y) / FMath::Max(1, N - 1);
+				const FVector Local(0.f, Y, Face * (E.Z + C.Z * ZScale + 0.3f));
+				const FQuat SheetQ = Q * FQuat(FRotator(0.f, (k & 1) ? 180.f : 0.f, Face > 0.f ? 0.f : 180.f));
+				I->AddInstance(FTransform(SheetQ, O->GetComponentLocation() + Q.RotateVector(Local), FVector(E.X / C.X, 1.f, ZScale)), true);
+				++Placed;
+			}
+		}
+	}
+	// Spalled concrete chips: a scatter at the foot of the trap, a few along the side walls downrange.
+	if (Chip && Deflector)
+	{
+		UInstancedStaticMeshComponent* I = MakeISM(Chip, NAME_None, false);
+		const FVector D = Deflector->GetComponentLocation();
+		const float HalfW = HalfSize(Deflector).Y;
+		for (int32 k = 0; k < 16; ++k)
+		{
+			const bool bTrap = k < 11;
+			const FVector Loc = bTrap
+				? FVector(D.X - R.FRandRange(150.f, 260.f), R.FRandRange(-HalfW + 30.f, HalfW - 30.f), 0.f)
+				: FVector(R.FRandRange(1100.f, D.X - 300.f), (k & 1 ? 1.f : -1.f) * (HalfW - R.FRandRange(8.f, 25.f)), 0.f);
+			I->AddInstance(FTransform(FRotator(0.f, R.FRandRange(0.f, 360.f), 0.f), Loc, FVector(R.FRandRange(0.6f, 1.3f))), true);
+			++Placed;
+		}
+	}
+	// A few old oil stains: two booths, the walkway, the floor in front of the trap.
+	if (Oil && Shelves.Num() >= 5 && Deflector)
+	{
+		const FVector Spots[] = {
+			FVector(Shelves[1]->GetComponentLocation().X - 70.f, Shelves[1]->GetComponentLocation().Y + 35.f, 0.f),
+			FVector(Shelves[4]->GetComponentLocation().X - 120.f, Shelves[4]->GetComponentLocation().Y - 25.f, 0.f),
+			FVector(Shelves[2]->GetComponentLocation().X - 330.f, 40.f, 0.f),
+			FVector(Deflector->GetComponentLocation().X - 330.f, -120.f, 0.f),
+			FVector(Deflector->GetComponentLocation().X - 450.f, 210.f, 0.f),
+		};
+		for (const FVector& S : Spots)
+		{
+			UDecalComponent* Dc = NewObject<UDecalComponent>(this);
+			Dc->SetDecalMaterial(Oil);
+			const float Size = R.FRandRange(22.f, 45.f);
+			Dc->DecalSize = FVector(10.f, Size, Size * R.FRandRange(0.7f, 1.f));
+			Dc->SetUsingAbsoluteLocation(true);
+			Dc->SetUsingAbsoluteRotation(true);
+			Dc->SetWorldLocationAndRotation(S, FRotator(-90.f, R.FRandRange(0.f, 360.f), 0.f));
+			Dc->RegisterComponent();
+			AddInstanceComponent(Dc);
+			++Placed;
+		}
+	}
+	return Placed;
 }
 
 ALFRangeManager* ALFRangeManager::Find(const UWorld* World)
@@ -150,6 +372,10 @@ void ALFRangeManager::BeginPlay()
 		Smoke->SetAmbient(AirCurrentCmS, bIndoor);
 	}
 	SetNight(bStartInNightMode);
+	if (bScannedProps)
+	{
+		UE_LOG(LogTemp, Log, TEXT("LIVE FEED: %d scanned props on the range"), DressRange());
+	}
 	if (bScannedSurfaces && GetNetMode() != NM_DedicatedServer)
 	{
 		const int32 N = ApplyScannedSurfaces(GetWorld());

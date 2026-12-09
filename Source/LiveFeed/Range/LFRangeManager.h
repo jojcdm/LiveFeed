@@ -97,6 +97,17 @@ public:
 	 *  Returns the number of slots changed. The scan instances keep names the ballistics read the same way. */
 	static int32 ApplyScannedSurfaces(UWorld* World);
 
+	/** Scanned props from the same local downloads, placed from the range's own layout at BeginPlay (all net modes, so
+	 *  bullets meet the same things everywhere): a rubber anti-fatigue mat in each booth and a rubber runner behind
+	 *  them, plywood facing on the booth dividers, galvanised corrugated sheet on the downrange baffles' shooter side,
+	 *  a few oil stains and concrete chips near the firing line and the trap. Each prop carries an LF_Mat_ tag, so the
+	 *  ballistics treat them as rubber, wood and sheet metal. Missing downloads are skipped. */
+	UPROPERTY(EditAnywhere, Category="Range")
+	bool bScannedProps = true;
+
+	/** Places the props (see bScannedProps) and returns how many were placed. */
+	int32 DressRange();
+
 	static ALFRangeManager* Find(const UWorld* World);
 
 	void SetNight(bool bInNight);
