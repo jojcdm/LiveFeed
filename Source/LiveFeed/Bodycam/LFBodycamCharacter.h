@@ -422,6 +422,8 @@ private:
 	float GunStateTime = 0.f;
 	bool bReloadApplied = false;
 	float AimAlpha = 0.f;          // eased raise to aim
+	FVector2D FreeAim = FVector2D::ZeroVector;   // the gun's lead on the view, deg (yaw, pitch); see bFreeAim
+	void TickFreeAim(float DeltaSeconds);
 	float AimRaw = 0.f;            // linear ramp behind AimAlpha
 	float CompressedRaw = 0.f;
 	FLFAimSpring AimSpring;        // barrel onto the point under screen centre
