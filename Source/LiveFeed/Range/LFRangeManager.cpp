@@ -15,6 +15,10 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/CollisionProfile.h"
 #include "Components/PointLightComponent.h"
+#include "Components/RectLightComponent.h"
+#include "Components/SkyLightComponent.h"
+#include "Components/ExponentialHeightFogComponent.h"
+#include "Engine/ExponentialHeightFog.h"
 
 ALFRangeManager::ALFRangeManager()
 {
@@ -466,6 +470,45 @@ ALFRangeManager* ALFRangeManager::Find(const UWorld* World)
 void ALFRangeManager::BeginPlay()
 {
 	Super::BeginPlay();
+	// Indoors: the sky light capped, and a thin height fog whose volumetric part catches the strips' light.
+	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+	{
+		TArray<USkyLightComponent*> Skies;
+		It->GetComponents(Skies);
+		for (USkyLightComponent* Sky : Skies)
+		{
+			if (Sky->Intensity > IndoorSkyLightMax)
+			{
+				Sky->SetIntensity(IndoorSkyLightMax);
+			}
+		}
+	}
+	if (RangeFogDensity > 0.f && GetNetMode() != NM_DedicatedServer)
+	{
+		UExponentialHeightFogComponent* Fog = nullptr;
+		for (TActorIterator<AExponentialHeightFog> It(GetWorld()); It && !Fog; ++It)
+		{
+			Fog = It->GetComponent();
+		}
+		if (!Fog)
+		{
+			FActorSpawnParameters P;
+			P.ObjectFlags |= RF_Transient;
+			if (AExponentialHeightFog* F = GetWorld()->SpawnActor<AExponentialHeightFog>(FVector(0.f, 0.f, 0.f), FRotator::ZeroRotator, P))
+			{
+				Fog = F->GetComponent();
+			}
+		}
+		if (Fog)
+		{
+			Fog->SetFogDensity(RangeFogDensity);
+			Fog->SetFogHeightFalloff(0.05f);
+			Fog->SetFogInscatteringColor(FLinearColor(0.004f, 0.004f, 0.0045f));
+			Fog->SetVolumetricFog(true);
+			Fog->SetVolumetricFogScatteringDistribution(RangeFogScattering);
+			Fog->SetVolumetricFogDistance(3000.f);
+		}
+	}
 	const FVector2D TubeAt(FailingTubeNear);
 	float TubeLightDist = 60.f, TubeFixtureDist = 60.f;   // nearest within 60 cm
 	AActor* TubeLightActor = nullptr;
@@ -522,6 +565,23 @@ void ALFRangeManager::BeginPlay()
 				if (ULocalLightComponent* Local = Cast<ULocalLightComponent>(L); Local && RangeLightRadiusCm > 0.f)
 				{
 					Local->SetAttenuationRadius(RangeLightRadiusCm);
+				}
+				if (RangeLightKelvin > 0.f)
+				{
+					L->SetUseTemperature(true);
+					L->SetTemperature(RangeLightKelvin);
+				}
+				if (URectLightComponent* Rect = Cast<URectLightComponent>(L))
+				{
+					if (RangeLightSourceCm.X > 0.f)
+					{
+						Rect->SetSourceWidth(RangeLightSourceCm.X);
+						Rect->SetSourceHeight(RangeLightSourceCm.Y);
+					}
+					if (RangeLightBarnDoorDeg > 0.f)
+					{
+						Rect->SetBarnDoorAngle(RangeLightBarnDoorDeg);
+					}
 				}
 			}
 			if (bFailingTube && D < TubeLightDist)

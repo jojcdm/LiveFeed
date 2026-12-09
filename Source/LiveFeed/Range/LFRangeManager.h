@@ -52,7 +52,29 @@ public:
 	 *  9 m instead of 14 m took the walk down the range from 61 to 74 fps at 1080p on the RTX 4080 laptop (2026-12-09),
 	 *  with no visible change (the auto exposure evens out the few lux). */
 	UPROPERTY(EditAnywhere, Category="Range|Lights", meta=(ClampMin="0"))
-	float RangeLightRadiusCm = 900.f;
+	float RangeLightRadiusCm = 600.f;   // 900 -> 600 (2026-12-09, Jack's list 2): pools of light, the trap in shadow
+
+	/** The overhead strips (2026-12-09, Jack's list 2): colour temperature (K), emitting area (cm, length x width) and
+	 *  barn-door angle (deg; smaller = the light is held under the fixture). 0 = keep the level's own value. */
+	UPROPERTY(EditAnywhere, Category="Range|Lights", meta=(ClampMin="0", ClampMax="10000"))
+	float RangeLightKelvin = 4400.f;
+
+	UPROPERTY(EditAnywhere, Category="Range|Lights")
+	FVector2D RangeLightSourceCm = FVector2D(120.f, 12.f);
+
+	UPROPERTY(EditAnywhere, Category="Range|Lights", meta=(ClampMin="0", ClampMax="90"))
+	float RangeLightBarnDoorDeg = 60.f;
+
+	/** The sky light indoors is capped at this (no sky reaches a closed range). */
+	UPROPERTY(EditAnywhere, Category="Range|Lights", meta=(ClampMin="0", ClampMax="1"))
+	float IndoorSkyLightMax = 0.1f;
+
+	/** Height fog with volumetric fog in the range (the shots' haze catches the strips' light). Density 0 = no fog. */
+	UPROPERTY(EditAnywhere, Category="Range|Lights", meta=(ClampMin="0", ClampMax="0.2"))
+	float RangeFogDensity = 0.01f;
+
+	UPROPERTY(EditAnywhere, Category="Range|Lights", meta=(ClampMin="-0.9", ClampMax="0.9"))
+	float RangeFogScattering = 0.6f;
 
 	/** The failing tube: the range light nearest this point (XY, cm) flickers. Default: right lane, 10.5 m out,
 	 *  in view from the booth. */

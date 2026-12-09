@@ -79,6 +79,19 @@ void FLFSmokeSim::EmitShot(const FVector& Muzzle, const FVector& BoreDir, const 
 		P.Opacity = Set.BloomOpacity * Random.FRandRange(0.7f, 1.3f);
 		P.Life = Set.LifeSecondsIndoor * LifeK * Vary();
 	}
+	// The lit puff: one denser, slower puff just past the muzzle.
+	for (int32 i = 0; i < Set.LitPuffs; ++i)
+	{
+		FPuff& P = Add(EKind::Plume);
+		P.Pos = Muzzle + Bore * Random.FRandRange(4.f, 10.f);
+		P.Vel = Random.VRandCone(Bore, FMath::DegreesToRadians(15.f)) * Random.FRandRange(60.f, 140.f);
+		P.DragSeconds = 0.12f;
+		P.Size0 = Set.LitPuffStartSizeCm * Random.FRandRange(0.85f, 1.15f);
+		P.Growth = Set.LitPuffGrowthCmPerSqrtSecond * Vary();
+		P.MaxSize = Set.LitPuffMaxSizeCm * Vary();
+		P.Opacity = Random.FRandRange(Set.LitPuffOpacityMin, FMath::Max(Set.LitPuffOpacityMin, Set.LitPuffOpacityMax));
+		P.Life = Random.FRandRange(Set.LitPuffLifeMin, FMath::Max(Set.LitPuffLifeMin, Set.LitPuffLifeMax));
+	}
 	// The blast blows away whatever the barrel was threading.
 	EndThread(0);
 	EndThread(1);

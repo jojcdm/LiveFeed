@@ -44,6 +44,28 @@ struct FLFObstruction
 		return Out;
 	}
 
+	/** Wall tuck, from a sweep straight out of the camera: a wall at NearCm or closer = 1 (fully tucked), at LengthCm
+	 *  or further = 0, linear between. */
+	static float TuckAlpha(float HitCm, float NearCm, float LengthCm)
+	{
+		return 1.f - FMath::Clamp((HitCm - NearCm) / FMath::Max(LengthCm - NearCm, 1.f), 0.f, 1.f);
+	}
+
+	/** The tucked "compressed ready": the gun moves by OffsetCm in the view's frame (X ahead, Y right, Z up) and its
+	 *  muzzle tips up PitchDeg about the view's right axis, both scaled by Alpha. Grip as in Apply. */
+	static FTransform ApplyTuck(const FTransform& Grip, float Alpha, const FQuat& View, const FVector& OffsetCm, float PitchDeg)
+	{
+		if (Alpha <= 0.f)
+		{
+			return Grip;
+		}
+		const FQuat Turn(View.GetAxisY(), FMath::DegreesToRadians(-PitchDeg * Alpha));
+		FTransform Out = Grip;
+		Out.SetRotation((Turn * Grip.GetRotation()).GetNormalized());
+		Out.SetLocation(Grip.GetLocation() + View.RotateVector(OffsetCm * Alpha));
+		return Out;
+	}
+
 	/** How far ahead the muzzle (MuzzleInGrip, in the gun's frame) reaches along the original barrel after Apply. */
 	static float MuzzleReach(const FTransform& Grip, const FTransform& Applied, const FVector& MuzzleInGrip)
 	{

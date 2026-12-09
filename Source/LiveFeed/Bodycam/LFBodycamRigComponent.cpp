@@ -914,7 +914,12 @@ void ULFBodycamRigComponent::ApplyPostProcess()
 	PP.bOverride_SceneFringeIntensity = true;
 	PP.SceneFringeIntensity = 0.f;
 	PP.bOverride_FilmGrainIntensity = true;
-	PP.FilmGrainIntensity = 0.f;
+	PP.FilmGrainIntensity = S->FilmGrain;
+	UTexture* Dirt = S->LensDirtIntensity > 0.f ? S->LensDirtMask.LoadSynchronous() : nullptr;
+	PP.bOverride_BloomDirtMask = Dirt != nullptr;
+	PP.BloomDirtMask = Dirt;
+	PP.bOverride_BloomDirtMaskIntensity = true;
+	PP.BloomDirtMaskIntensity = Dirt ? S->LensDirtIntensity : 0.f;
 	// Fixed-focus bodycam lens: only the near field is soft (UpdateNearBlur, every frame).
 	UpdateNearBlur(0.f);
 
@@ -931,6 +936,10 @@ void ULFBodycamRigComponent::ApplyPostProcess()
 	PP.WhiteTemp = S->WhiteBalance;
 	PP.bOverride_FilmToe = true;
 	PP.FilmToe = S->FilmToe;
+	PP.bOverride_FilmSlope = true;
+	PP.FilmSlope = S->FilmSlope;
+	PP.bOverride_FilmShoulder = true;
+	PP.FilmShoulder = S->FilmShoulder;
 	PP.bOverride_ColorGain = true;
 	PP.ColorGain = FVector4(1.f - S->ColorGainCool, 1.f, 1.f + S->ColorGainCool, 1.f);
 

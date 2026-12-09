@@ -77,7 +77,8 @@ bool FLFSmokeSpawnsOnShot::RunTest(const FString& Parameters)
 		return false;
 	}
 	const ULFGunSmokeSettings& Set = Smoke->GetSettings();
-	TestEqual(TEXT("puffs from one shot (jet + bloom + port + haze)"), Sim->Num(), Set.JetPuffs + Set.BloomPuffs + Set.PortPuffs + Set.HazePuffsPerShot);
+	TestEqual(TEXT("puffs from one shot (jet + bloom + lit puff + port + haze)"), Sim->Num(),
+		Set.JetPuffs + Set.BloomPuffs + Set.LitPuffs + Set.PortPuffs + Set.HazePuffsPerShot);
 	int32 Cards = 0;
 	for (TActorIterator<ALFGunSmokeActor> It(W.World); It; ++It)
 	{

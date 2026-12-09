@@ -82,6 +82,14 @@ public:
 	 *  caught of the fireball itself (0 = only the physical estimate), and its colour (K; 0 = the profile's). */
 	float MinLightLumens = 0.f;
 	float LightTempK = 0.f;
+	/** If LightCandela > 0 (2026-12-09, Jack's list 2): every shot lights the room with a fixed point light instead -
+	 *  this many candela, this radius (cm) and colour, for LightSeconds. */
+	float LightCandela = 0.f;
+	float LightRadiusCm = 500.f;
+	FLinearColor LightColor = FLinearColor(1.f, 0.745f, 0.47f);
+	float LightSeconds = 0.035f;
+	/** With the jagged flash (M_MuzzleStar): how long the flame shows, s (about two frames). */
+	float FlameSeconds = 0.03f;
 private:
 
 	UPROPERTY(Transient)
@@ -89,6 +97,15 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> FlameMID;
+
+	/** The jagged flash's second plane, lying along the bore (the first faces along it). Null with the old orb. */
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> FlameSide;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> FlameSideMID;
+
+	bool bStar = false;
 
 	FCapturedFrame Frames[2];
 	float Age = -1.f;            // seconds since the shot; <0 = idle

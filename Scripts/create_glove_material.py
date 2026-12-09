@@ -121,6 +121,47 @@ def mask_nodes(mat, x0=-1300, cuff_x=-4.0):
     return outs[0], outs[1], pre
 
 
+# Jack's list 2 (2026-12-09): a ripstop grid in the sleeves' normal (reinforcement threads every ~5 mm) and stitched
+# seams in the glove's, each with its roughness spread over the asked range. N: the normal so far, V: the fabric tone
+# (~0.8-1.2), P: pre-skinned position (cm). Out: xyz normal, w roughness.
+RIPSTOP_HLSL = r"""
+float2 q = float2(P.x + P.z * 0.5, P.y - P.z * 0.5) / 0.5;
+float2 d = abs(frac(q) - 0.5);
+float2 ridge = smoothstep(0.42, 0.5, d);
+float3 n = N;
+n.xy += float2(ridge.x * sign(frac(q.x) - 0.5), ridge.y * sign(frac(q.y) - 0.5)) * 0.18;
+float r = lerp(0.80, 0.92, saturate((V - 0.8) / 0.4) * 0.7 + max(ridge.x, ridge.y) * 0.3);
+return float4(normalize(n), r);
+"""
+
+STITCH_HLSL = r"""
+// Seams along the hand (every ~1.9 cm across it), stitched in 3 mm dashes; the thread pulls the fabric into a groove.
+float a = P.y / 1.9 + P.z * 0.08;
+float seam = smoothstep(0.06, 0.0, abs(frac(a) - 0.5) - 0.0);
+float dash = step(0.45, frac(P.x / 0.3));
+float3 n = N;
+n.x += seam * (frac(a) - 0.5) * 4.0;
+n.y += seam * dash * 0.35;
+float r = lerp(0.45, 0.68, saturate((V - 0.8) / 0.4) * 0.8 + seam * dash * 0.2);
+return float4(normalize(n), r);
+"""
+
+
+def detail(mat, code, pre, n_in, v_in, x, y, desc):
+    c = custom(mat, code, ["P", "N", "V"], unreal.CustomMaterialOutputType.CMOT_FLOAT4, x, y, desc)
+    MEL.connect_material_expressions(pre, "", c, "P")
+    MEL.connect_material_expressions(n_in, "", c, "N")
+    MEL.connect_material_expressions(v_in, "", c, "V")
+    outs = []
+    for mask in (("r", "g", "b"), ("a",)):
+        m = MEL.create_material_expression(mat, unreal.MaterialExpressionComponentMask, x + 250, y + 100 * len(outs))
+        for k in ("r", "g", "b", "a"):
+            m.set_editor_property(k, k in mask)
+        MEL.connect_material_expressions(c, "", m, "")
+        outs.append(m)
+    return outs[0], outs[1]
+
+
 def build_hands():
     # The hands only: opacity-masked to the glove region. Fabric-and-leather black: a darker, smoother palm-side
     # leather would need UVs; the whole glove is one synthetic finish, the knit cuff a little lighter and rougher.
@@ -141,13 +182,11 @@ def build_hands():
     MEL.connect_material_expressions(col, "", tone, "A")
     MEL.connect_material_expressions(fab_c, "", tone, "B")
     MEL.connect_material_property(tone, "", unreal.MaterialProperty.MP_BASE_COLOR)
-    MEL.connect_material_property(fab_n, "", unreal.MaterialProperty.MP_NORMAL)
-    rough = lerp(mat, scalar(mat, "GloveRoughness", 0.5, -500, 100), scalar(mat, "CuffRoughness", 0.85, -500, 160), cuff, -300, 120)
-    # Worn shine: smoother where the fabric is creased flat (the tone pattern), rougher in between.
-    rvar = MEL.create_material_expression(mat, unreal.MaterialExpressionMultiply, -150, 120)
-    MEL.connect_material_expressions(rough, "", rvar, "A")
-    MEL.connect_material_expressions(fab_c, "", rvar, "B")
-    MEL.connect_material_property(rvar, "", unreal.MaterialProperty.MP_ROUGHNESS)
+    st_n, st_r = detail(mat, STITCH_HLSL, pre, fab_n, fab_c, -600, 900, "GloveStitch")
+    MEL.connect_material_property(st_n, "", unreal.MaterialProperty.MP_NORMAL)
+    # The glove 0.45-0.68 (worn shine where the fabric is creased flat), the knit cuff rougher.
+    rough = lerp(mat, st_r, scalar(mat, "CuffRoughness", 0.85, -500, 160), cuff, -300, 120)
+    MEL.connect_material_property(rough, "", unreal.MaterialProperty.MP_ROUGHNESS)
     MEL.connect_material_property(scalar(mat, "GloveSpecular", 0.45, -500, 280), "", unreal.MaterialProperty.MP_SPECULAR)
     MEL.recompile_material(mat)
     EAL.save_loaded_asset(mat)
@@ -189,8 +228,9 @@ def build():
     col = lerp(mat, navy, glove_col, mask, -100, -150)
     MEL.connect_material_property(col, "", unreal.MaterialProperty.MP_BASE_COLOR)
 
-    glove_rough = lerp(mat, scalar(mat, "GloveRoughness", 0.5, -500, 100), scalar(mat, "CuffRoughness", 0.85, -500, 160), cuff, -300, 120)
-    rough = lerp(mat, scalar(mat, "Roughness", 0.92, -500, 40, "Uniform"), glove_rough, mask, -100, 80)
+    rip_n, rip_r = detail(mat, RIPSTOP_HLSL, pre, fab_n, fab_c, -600, 1250, "Ripstop")
+    glove_rough = lerp(mat, scalar(mat, "GloveRoughness", 0.55, -500, 100), scalar(mat, "CuffRoughness", 0.85, -500, 160), cuff, -300, 120)
+    rough = lerp(mat, rip_r, glove_rough, mask, -100, 80)
     MEL.connect_material_property(rough, "", unreal.MaterialProperty.MP_ROUGHNESS)
     spec = lerp(mat, scalar(mat, "Specular", 0.35, -500, 220, "Uniform"), scalar(mat, "GloveSpecular", 0.45, -500, 280), mask, -100, 240)
     MEL.connect_material_property(spec, "", unreal.MaterialProperty.MP_SPECULAR)
@@ -201,7 +241,7 @@ def build():
     tex.set_editor_property("texture", EAL.load_asset(BODY_NORMAL))
     tex.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_VIRTUAL_NORMAL)
     # The sleeves take the fabric normal (folds, weave), the glove the body's normal map.
-    flat = fab_n
+    flat = rip_n
     strength = MEL.create_material_expression(mat, unreal.MaterialExpressionMultiply, -500, 1050)
     MEL.connect_material_expressions(mask, "", strength, "A")
     MEL.connect_material_expressions(scalar(mat, "GloveNormalStrength", 1.0, -800, 1150), "", strength, "B")

@@ -745,7 +745,9 @@ void ULFBodyMeshComponent::ApplyHandgunIK(TArray<FTransform>& Pose, const ALFBod
 		{
 			const ULFBodycamSettings& S = *Character.GetBodycamSettings();
 			const FVector PalmLocal = Pose[ArmL.Hand].InverseTransformPosition(PalmCentre(Pose, true));
-			const FVector Target = FrameW.GetRelativeTransform(ToWorld).TransformPosition(S.LF9SupportPalmCm + FVector(S.SupportPalmStandOffCm, 0.f, 0.f));
+			FVector Palm = S.LF9SupportPalmCm;
+			Character.GetLF9SupportSocket(Palm);   // the gun's VB_ik_hand_l socket, when it has one
+			const FVector Target = FrameW.GetRelativeTransform(ToWorld).TransformPosition(Palm + FVector(S.SupportPalmStandOffCm, 0.f, 0.f));
 			HandL.AddToTranslation(Target - HandL.TransformPosition(PalmLocal));
 		}
 	}

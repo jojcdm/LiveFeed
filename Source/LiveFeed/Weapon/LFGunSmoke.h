@@ -108,6 +108,32 @@ public:
 	UPROPERTY(EditAnywhere, Category="Muzzle Bloom", meta=(ClampMin="0", ClampMax="1"))
 	float BloomOpacity = 0.055f;
 
+	// --- Lit puff (2026-12-09, Jack's list 2): one denser puff at the muzzle per shot that the room's light (and the
+	//     muzzle light) shows, opacity and life random in the ranges below. The jet and bloom above are unchanged. ---
+	UPROPERTY(EditAnywhere, Category="Lit Puff", meta=(ClampMin="0", ClampMax="4"))
+	int32 LitPuffs = 1;
+
+	UPROPERTY(EditAnywhere, Category="Lit Puff", meta=(ClampMin="0", ClampMax="1"))
+	float LitPuffOpacityMin = 0.15f;
+
+	UPROPERTY(EditAnywhere, Category="Lit Puff", meta=(ClampMin="0", ClampMax="1"))
+	float LitPuffOpacityMax = 0.25f;
+
+	UPROPERTY(EditAnywhere, Category="Lit Puff", meta=(Units="s"))
+	float LitPuffLifeMin = 1.0f;
+
+	UPROPERTY(EditAnywhere, Category="Lit Puff", meta=(Units="s"))
+	float LitPuffLifeMax = 1.5f;
+
+	UPROPERTY(EditAnywhere, Category="Lit Puff", meta=(Units="cm"))
+	float LitPuffStartSizeCm = 6.f;
+
+	UPROPERTY(EditAnywhere, Category="Lit Puff")
+	float LitPuffGrowthCmPerSqrtSecond = 22.f;
+
+	UPROPERTY(EditAnywhere, Category="Lit Puff", meta=(Units="cm"))
+	float LitPuffMaxSizeCm = 35.f;
+
 	// --- Cloud ---
 	/** Rise speed of the warm cloud (0.1-0.3 m/s). */
 	UPROPERTY(EditAnywhere, Category="Cloud", meta=(Units="cm/s"))

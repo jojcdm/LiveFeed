@@ -145,6 +145,19 @@ def build_prop(sample_set):
     mat = new_material(DST, "M_Prop4K")
     mat.set_editor_property("used_with_instanced_static_meshes", True)   # the range's props are instanced
     uv = tiled_uv(mat, -900, 0)
+    # Each instance (one per bay) slides the texture by its own random offset, so no two baffles or mats repeat the
+    # same marks (2026-12-09, Jack's list 2). UVOffsetJitter 0 = all alike.
+    rnd = MEL.create_material_expression(mat, unreal.MaterialExpressionPerInstanceRandom, -1300, 200)
+    jit = mul(mat, rnd, scalar(mat, "UVOffsetJitter", 1.0, -1300, 260), -1150, 200)
+    off = MEL.create_material_expression(mat, unreal.MaterialExpressionAppendVector, -1000, 200)
+    MEL.connect_material_expressions(jit, "", off, "A")
+    fr = MEL.create_material_expression(mat, unreal.MaterialExpressionFrac, -1150, 320)
+    MEL.connect_material_expressions(mul(mat, rnd, scalar(mat, "UVOffsetMix", 7.31, -1300, 340), -1250, 320), "", fr, "")
+    MEL.connect_material_expressions(mul(mat, fr, scalar(mat, "UVOffsetJitterV", 1.0, -1300, 400), -1050, 320), "", off, "B")
+    shifted = MEL.create_material_expression(mat, unreal.MaterialExpressionAdd, -850, 100)
+    MEL.connect_material_expressions(uv, "", shifted, "A")
+    MEL.connect_material_expressions(off, "", shifted, "B")
+    uv = shifted
     d = sample(mat, "D", sample_set["D"], "D", uv, -700, -300)
     n = sample(mat, "N", sample_set["N"], "N", uv, -700, 0)
     arm = sample(mat, "ARM", sample_set["ARM"], "ARM", uv, -700, 300)
