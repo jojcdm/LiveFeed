@@ -612,15 +612,17 @@ public:
 
 	/** Aim, chest-camera view: the sights sit straight in front of the chest lens (centred in the frame), moved this
 	 *  far right (cm; negative = left). 2026-12-08, Jack: the gun was "a little too left", "would prefer it to be more
-	 *  centered" (it followed the head, which sits off the lens: about 5 cm left on the GASP body). */
+	 *  centered" (it followed the head, which sits off the lens: about 5 cm left on the GASP body). Later the same day:
+	 *  centred looked "too much like real ADS", so 4 cm right of the lens. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="-15", ClampMax="15"))
-	float AimGunLateralCm = 0.f;
+	float AimGunLateralCm = 4.f;
 
 	/** Aim, chest-camera view: the rear sight this far below the lens, cm, square to the aim (the camera's own aim
 	 *  up-tilt then shows it a little higher). 3 keeps the old body's hold as Jack tuned it (in the picture 0.4-0.9 cm
-	 *  under the lens); the GASP body, placed from its head, had it 9-10 cm lower, which bent the wrists. */
+	 *  under the lens); the GASP body, placed from its head, had it 9-10 cm lower, which bent the wrists. 5: a little lower, less like
+	 *  aiming down the sights (2026-12-08). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="-10", ClampMax="30"))
-	float AimSightBelowLensCm = 3.f;
+	float AimSightBelowLensCm = 5.f;
 
 	/** Weapon obstruction: a sweep from the shoulders to the muzzle (plus ObstructionMarginCm) finds walls, doors and
 	 *  people in the way. The gun then comes back along the barrel, up to ObstructionMaxRetractCm, and tips its muzzle
