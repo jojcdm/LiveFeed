@@ -331,17 +331,24 @@ public:
 	float CrouchBlendSpeed = 9.f;
 
 	// ---------- Lens (post-process material) ----------
-	// 2026-12-09, Jack, from a reference video: "the fisheye lens feel a little more". Barrel 0.25/0.06 -> 0.38/0.08
-	// (the corners still fill the frame: no round black border), colour fringing towards the edges 0.5 -> 1.0,
-	// corners a little darker (0.24 -> 0.3) and softer (0.12 -> 0.18).
+	// 2026-12-09, Jack, from a reference video: "the fisheye lens feel a little more". Barrel 0.25/0.06 -> 0.38/0.08,
+	// then (his side-by-side notes: verticals near the edges should visibly bow) 0.48/0.1. The corners still fill the
+	// frame: no round black border. Colour fringing only in the outer part of the frame (none in the centre).
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="1"))
-	float BarrelK1 = 0.38f;
+	float BarrelK1 = 0.48f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="-0.5", ClampMax="0.5"))
-	float BarrelK2 = 0.08f;
+	float BarrelK2 = 0.1f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="3"))
-	float ChromaticAberration = 1.f;
+	/** Red/cyan fringing on edges in the outer ~20-40% of the frame, rising to about 1.5 x this many pixels (at 1280
+	 *  wide) in the corners; nothing in the middle. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="5"))
+	float ChromaticAberration = 2.5f;
+
+	/** The lens housing darkening the extreme corners (on top of Vignette): 0 = off, 1 = corners black. A soft falloff,
+	 *  not a hard round mask (Jack: no black circle border). 0.5 leaves the very corners at about a third. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="1"))
+	float CornerMaskStrength = 0.5f;
 
 	/** Corner darkening: corners at 1 - 0.85 x this of the centre. 0.24 put them at ~0.8, as measured on real Axon
 	 *  clips; 0.3 (~0.75) for the stronger lens. */
@@ -386,7 +393,7 @@ public:
 	 *  slightly soft, everything past ~1 m sharp. Blur diameter in pixels (at 1280 wide) at NearBlurAtCm; 0 = off.
 	 *  Off in sight view (the sights must stay crisp). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="12"))
-	float NearBlurPx = 2.5f;
+	float NearBlurPx = 0.f;   // 2.5 -> 0 (2026-12-09): a tiny-sensor bodycam is sharp from the hands to the far wall
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="10", ClampMax="100"))
 	float NearBlurAtCm = 35.f;
@@ -397,7 +404,7 @@ public:
 
 	// ---------- Exposure ----------
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="0.1", ClampMax="20"))
-	float AdaptDarkSpeed = 0.9f;
+	float AdaptDarkSpeed = 2.5f;   // 0.9 -> 2.5 (2026-12-09): small-sensor cameras re-expose quickly
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="0.1", ClampMax="20"))
 	float AdaptBrightSpeed = 8.f;   // real Axon: a weapon light on a near wall blows white ~3 frames, then recovers
@@ -410,7 +417,16 @@ public:
 	float ExposureBias = 1.5f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="-6", ClampMax="10"))
-	float MinEV100 = -2.5f;
+	float MinEV100 = -1.5f;   // -2.5 -> -1.5 (2026-12-09): the sensor can't brighten unlit corners as far: they stay near black
+
+	/** Each shot: how much the exposure drops (EV, recovering in ~0.3 s), and how long the auto exposure holds still
+	 *  afterwards, so the muzzle flash and smoke don't darken the room and leave it slowly brightening again (Jack's
+	 *  notes, 2026-12-09). 0 EV: the flash frame simply blows out, as on the real cameras. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="-3", ClampMax="0"))
+	float ShotExposureDipEV = 0.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="0", ClampMax="2"))
+	float ShotExposureHoldSeconds = 0.4f;
 
 	/** High enough that AE can stop down for the weapon light on a wall at 0.5 m (it was 11 in DA_Bodycam, which left
 	 *  the near beam a solid white disc). Daylight scenes meter well under this. */
@@ -485,7 +501,7 @@ public:
 
 	/** Camera sharpening: 0.12 gives a 1 px halo of ~12% (real native 720p Axon footage: 6-9%, target 10-15%). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="2"))
-	float Sharpen = 0.12f;
+	float Sharpen = 0.3f;   // 0.12 -> 0.3 (2026-12-09): more micro-contrast, as on the reference
 
 	/** Old lens-pass block smear. 0: section 14 Footage Look now does the compression. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="1"))
@@ -496,25 +512,31 @@ public:
 	float HighlightClip = 0.25f;
 
 	/** 2026-12-09 (Jack's reference video: harder, greyer picture): 0.88 -> 0.8 and contrast 1.06 -> 1.12, checked
-	 *  against the real Axon mid-tones (median 67-85 of 255 on lit frames). */
+	 *  against the real Axon mid-tones (median 67-85 of 255 on lit frames). Then (his side-by-side notes: cooler,
+	 *  steel-grey, crushed blacks) 0.72 and 1.18, the toe 0.68 -> 0.6, white balance 6100 -> 5600 K and a slight
+	 *  cyan push (ColorGainCool). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="2"))
-	float Saturation = 0.8f;
+	float Saturation = 0.72f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0.5", ClampMax="2"))
-	float Contrast = 1.12f;
+	float Contrast = 1.18f;
 
 	/** Tone curve toe: lower crushes the blacks harder (Gemini spec: 0.68). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="1"))
-	float FilmToe = 0.68f;
+	float FilmToe = 0.6f;
+
+	/** Cool steel-grey cast: red gain 1 - this, blue gain 1 + this. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="-0.2", ClampMax="0.2"))
+	float ColorGainCool = 0.04f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="2000", ClampMax="12000"))
-	float WhiteBalance = 6100.f;
+	float WhiteBalance = 5600.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="1"))
-	float MotionBlur = 1.f;   // full 1/30 s shutter at night: light trails as long as the frame-to-frame motion
+	float MotionBlur = 0.12f;   // 1 -> 0.12 (2026-12-09, Jack's notes): a short shutter, crisp in fast turns
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="10"))
-	float MotionBlurMax = 4.f;   // 3 -> 4 (2026-12-09): longer smears on fast turns, as in the reference
+	float MotionBlurMax = 1.f;   // 4 -> 1 (2026-12-09): no full-screen smear when turning
 
 	// ---------- Weapon feel ----------
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="10"))
@@ -600,7 +622,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(UIMin="-45", UIMax="10"))
 	float FlashlightPitch = -7.f;
 
-	// ---------- Overlay (burned-in text) ----------
+	// ---------- Overlay (burned-in text): bShowOverlay off hides the timestamp ----------
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="9 Overlay")
 	bool bShowOverlay = true;
 
@@ -939,6 +961,20 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(Units="ms"))
 	float FlashShutterNightMs = 33.f;
 
+	/** Strength of the rolling-shutter flash band (the rows that saw the 2 ms flash brighter and warmer). 1 was the
+	 *  full effect, which also pulled the rest of the frame down and read as a split screen (top dark, bottom orange)
+	 *  on Jack's capture in the dark range; the band now only brightens, and gently. 0 = the flash frame lit evenly. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="1"))
+	float FlashBandStrength = 0.3f;
+
+	/** Every shot lights the room for a frame (and a third of that the next): warm, crisp, strong on the hands and the
+	 *  near walls (2026-12-09, Jack's notes: the reference's flash "violently lights up" walls and silhouettes). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="200000"))
+	float MuzzleLightLumens = 5000.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="10000"))
+	float MuzzleLightTempK = 3000.f;
+
 	/** Fired cases stay on the floor; past this many the oldest goes. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="500"))
 	int32 BrassMaxOnFloor = 80;
@@ -1053,7 +1089,7 @@ public:
 
 	/** Luma noise std in the shadows (luma under ~30/255), in 8-bit code values, re-randomised every frame. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="0", ClampMax="10"))
-	float NoiseShadowCodes = 2.5f;
+	float NoiseShadowCodes = 4.5f;   // 2.5 -> 4.5 (2026-12-09): visible fine grain in the shadows
 
 	/** Luma noise std in the mid-tones, code values. Highlights get none. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="0", ClampMax="10"))
@@ -1070,7 +1106,7 @@ public:
 	/** Extra noise in really dark scenes only (grows with the square of the exposure gain), on top of NoiseGainScale:
 	 *  night chest-cam footage is noticeably grainier in the dark areas. 0.35 = +35% at full gain; day unchanged. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="0", ClampMax="2"))
-	float NightNoiseBoost = 0.35f;
+	float NightNoiseBoost = 0.6f;
 
 	/** Encoder smear: fine detail low-passed in 8x8 blocks, most in dark and flat areas. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="0", ClampMax="1"))

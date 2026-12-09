@@ -191,6 +191,10 @@ void ULFBodycamRigComponent::SetWeaponDynamics(const FRotator& BoreDeviation, fl
 void ULFBodycamRigComponent::AddExposurePump(float EV)
 {
 	ExposurePump = FMath::Clamp(ExposurePump + EV, -3.f, 3.f);
+	if (const UWorld* W = GetWorld())
+	{
+		ExposureHoldUntil = W->GetTimeSeconds() + GetSettings()->ShotExposureHoldSeconds;
+	}
 }
 
 void ULFBodycamRigComponent::SetFlashBand(float Top, float Bottom, float Strength)
@@ -199,7 +203,7 @@ void ULFBodycamRigComponent::SetFlashBand(float Top, float Bottom, float Strengt
 	{
 		LensMID->SetScalarParameterValue(TEXT("FlashTop"), Top);
 		LensMID->SetScalarParameterValue(TEXT("FlashBottom"), Bottom);
-		LensMID->SetScalarParameterValue(TEXT("FlashBand"), Strength);
+		LensMID->SetScalarParameterValue(TEXT("FlashBand"), Strength * GetSettings()->FlashBandStrength);
 	}
 }
 
@@ -592,7 +596,7 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 			FootageMID->SetScalarParameterValue(TEXT("Motion"), FMath::Clamp(CamTurnRate / FMath::Max(S->MotionFullDegPerSec, 1.f), 0.f, 1.f));
 		}
 		ExposurePump = FMath::FInterpTo(ExposurePump, 0.f, DeltaTime, 10.f);   // ~0.3 s to recover
-		Camera->PostProcessSettings.AutoExposureBias = S->ExposureBias + ExposurePump;
+		ApplyShotExposure(Camera->PostProcessSettings);
 		// Metering follows the view: how far away is what the camera looks at?
 		FHitResult Hit;
 		FCollisionQueryParams Q(SCENE_QUERY_STAT(LFMeterTrace), false, GetOwner());
@@ -823,6 +827,18 @@ void ULFBodycamRigComponent::UpdateMeterMask()
 	MeterMask = Slot;
 }
 
+void ULFBodycamRigComponent::ApplyShotExposure(FPostProcessSettings& PP) const
+{
+	const ULFBodycamSettings* S = GetSettings();
+	PP.AutoExposureBias = S->ExposureBias + ExposurePump;
+	// Hold the exposure still right after a shot: the flash, and the smoke in front of the lens (bright, in the middle
+	// of the centre-weighted meter), must not pull it down and leave the room slowly brightening again.
+	const UWorld* W = GetWorld();
+	const bool bHold = W && W->GetTimeSeconds() < ExposureHoldUntil;
+	PP.AutoExposureSpeedUp = bHold ? 0.02f : S->AdaptBrightSpeed;
+	PP.AutoExposureSpeedDown = bHold ? 0.02f : S->AdaptDarkSpeed;
+}
+
 void ULFBodycamRigComponent::ApplyPostProcess()
 {
 	if (!Camera)
@@ -847,11 +863,11 @@ void ULFBodycamRigComponent::ApplyPostProcess()
 	PP.bOverride_AutoExposureMeterMask = MeterMask != nullptr;
 	PP.AutoExposureMeterMask = MeterMask;
 	PP.bOverride_AutoExposureSpeedUp = true;
-	PP.AutoExposureSpeedUp = S->AdaptBrightSpeed;
 	PP.bOverride_AutoExposureSpeedDown = true;
-	PP.AutoExposureSpeedDown = S->AdaptDarkSpeed;
 	PP.bOverride_AutoExposureBias = true;
-	PP.AutoExposureBias = S->ExposureBias;
+	// Also here, not only in UpdateRig: in editor builds this runs after it every tick (live tuning), and used to
+	// reset the per-shot exposure values (so the shot hold, and before it the shot dip, never took effect in PIE).
+	ApplyShotExposure(PP);
 	PP.bOverride_AutoExposureMinBrightness = true;
 	PP.AutoExposureMinBrightness = S->MinEV100;
 	PP.bOverride_AutoExposureMaxBrightness = true;
@@ -910,6 +926,8 @@ void ULFBodycamRigComponent::ApplyPostProcess()
 	PP.WhiteTemp = S->WhiteBalance;
 	PP.bOverride_FilmToe = true;
 	PP.FilmToe = S->FilmToe;
+	PP.bOverride_ColorGain = true;
+	PP.ColorGain = FVector4(1.f - S->ColorGainCool, 1.f, 1.f + S->ColorGainCool, 1.f);
 
 	if (!LensMID)
 	{
@@ -927,6 +945,7 @@ void ULFBodycamRigComponent::ApplyPostProcess()
 		LensMID->SetScalarParameterValue(TEXT("K2"), S->BarrelK2);
 		LensMID->SetScalarParameterValue(TEXT("Chroma"), S->ChromaticAberration);
 		LensMID->SetScalarParameterValue(TEXT("Vignette"), S->Vignette);
+		LensMID->SetScalarParameterValue(TEXT("CornerMask"), S->CornerMaskStrength);
 		LensMID->SetScalarParameterValue(TEXT("EdgeSoft"), S->EdgeSoftness);
 		LensMID->SetScalarParameterValue(TEXT("Noise"), S->SensorNoise);
 		LensMID->SetScalarParameterValue(TEXT("Sharpen"), S->Sharpen);
