@@ -320,6 +320,17 @@ public:
 	UPROPERTY(EditAnywhere, Category="Impact")
 	FLinearColor ImpactDustColor = FLinearColor(0.62f, 0.58f, 0.52f);
 
+	/** Every impact's dust: thickness and size multipliers, and the steel spark's brightness multiplier, so hits read
+	 *  at range distances (7-25 m) through the bodycam. */
+	UPROPERTY(EditAnywhere, Category="Impact", meta=(ClampMin="0", ClampMax="4"))
+	float ImpactVisibilityScale = 1.6f;
+
+	UPROPERTY(EditAnywhere, Category="Impact", meta=(ClampMin="0.2", ClampMax="4"))
+	float ImpactSizeScale = 1.35f;
+
+	UPROPERTY(EditAnywhere, Category="Impact", meta=(ClampMin="0", ClampMax="10"))
+	float ImpactSparkScale = 2.5f;
+
 	/** Steel: a brief orange spark flash. */
 	UPROPERTY(EditAnywhere, Category="Impact", meta=(Units="lm"))
 	float SparkLumens = 2500.f;
