@@ -209,7 +209,7 @@ float FLFSmokeSim::ThreadAlphaOf(const FNode& N) const
 	const float In = FMath::Clamp(N.Age / 0.06f, 0.f, 1.f);
 	const float Out = FMath::Pow(FMath::Clamp(1.f - N.Age / FMath::Max(N.Life, 0.01f), 0.f, 1.f), 1.4f);
 	const float Dilute = S().ThreadWidthCm / FMath::Max(ThreadWidthOf(N), S().ThreadWidthCm);
-	return N.Opacity * In * Out * Dilute;
+	return N.Opacity * In * Out * Dilute * S().GunSmokeOpacityScale;
 }
 
 void FLFSmokeSim::StepThreads(float Dt)
@@ -268,7 +268,7 @@ float FLFSmokeSim::AlphaOf(const FPuff& P) const
 	const float Out = 1.f - FMath::SmoothStep(P.Life * 0.45f, P.Life, P.Age);
 	// The same smoke spread over a bigger card is thinner.
 	const float Dilute = P.Kind == EKind::Haze ? 1.f : FMath::Sqrt(P.Size0 / FMath::Max(SizeOf(P), P.Size0));
-	return P.Opacity * In * Out * Dilute;
+	return P.Opacity * In * Out * Dilute * (P.Kind == EKind::Dust ? 1.f : S().GunSmokeOpacityScale);
 }
 
 float FLFSmokeSim::SpinOf(const FPuff& P) const
@@ -620,7 +620,7 @@ ALFGunSmokeActor* ULFGunSmokeSubsystem::GetActor()
 {
 	if (!Actor)
 	{
-		Actor = SpawnSmokeActor(GetSettings().SmokeColor);
+		Actor = SpawnSmokeActor(GetSettings().SmokeColor * GetSettings().GunSmokeAlbedoScale);
 	}
 	return Actor;
 }
