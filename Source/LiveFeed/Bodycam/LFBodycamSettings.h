@@ -666,7 +666,27 @@ public:
 	 *  under the lens); the GASP body, placed from its head, had it 9-10 cm lower, which bent the wrists. 5: a little lower, less like
 	 *  aiming down the sights (2026-12-08). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="-10", ClampMax="30"))
-	float AimSightBelowLensCm = 5.f;
+	float AimSightBelowLensCm = 12.f;   // 5 -> 12 (2026-12-09, Jack's notes): the gun sits lower in the frame, under the point of aim, so the hits show above it
+
+	/** Aim, chest-camera view: the gun's natural inward cant (roll), degrees; the top of the slide leans towards the
+	 *  body's centre, as a relaxed two-handed hold does (2026-12-09). 0 = upright. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="-20", ClampMax="20"))
+	float AimCantDeg = 7.f;
+
+	/** Free aim: while aiming, the mouse first moves the gun inside this window (degrees from the view's centre, yaw
+	 *  and pitch); past it the view turns. The view then follows the gun back to centre at FreeAimFollowRate (1/s), so
+	 *  the gun leads and the chest camera trails it. Off = the gun stays on the view's centre. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	bool bFreeAim = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="15"))
+	float FreeAimYawDeg = 4.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="15"))
+	float FreeAimPitchDeg = 2.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="20"))
+	float FreeAimFollowRate = 1.5f;
 
 	/** Weapon obstruction: a sweep from the shoulders to the muzzle (plus ObstructionMarginCm) finds walls, doors and
 	 *  people in the way. The gun then comes back along the barrel, up to ObstructionMaxRetractCm, and tips its muzzle
@@ -803,7 +823,7 @@ public:
 	 *  further right and canted more, so the gun forearm no longer crosses the frame centre and the magwell faces the
 	 *  lens while the new magazine goes in. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
-	FVector ReloadGrip = FVector(42.f, 8.f, -14.f);
+	FVector ReloadGrip = FVector(48.f, 8.f, -12.f);   // 42 -> 48 cm out, 2 cm up (2026-12-09): further from the lens, readable
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
 	FRotator ReloadRotation = FRotator(30.f, -20.f, -32.f);
@@ -893,7 +913,7 @@ public:
 
 	/** Time from the shot to the top of the flip, ms. Real handgun flip is quick: 35-45 ms. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="25", ClampMax="150"))
-	float FlipPeakMs = 40.f;
+	float FlipPeakMs = 32.f;   // 40 -> 32 (2026-12-09, Jack's notes: a sharper, snappier kick)
 
 	/** Damping of the return: 1 = straight back with no bounce (stiff); 0.45-0.55 = swings ~1-2 deg below the aim point
 	 *  and wobbles once or twice before settling. */
@@ -902,7 +922,7 @@ public:
 
 	/** Time from the top of the flip until the muzzle is first back within 10% of it, ms (calm). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="20", ClampMax="1000"))
-	float FlipReturnMs = 80.f;
+	float FlipReturnMs = 70.f;
 
 	/** Flip and return time at full heart rate (stress, exertion). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="1", ClampMax="40"))
@@ -920,24 +940,24 @@ public:
 	float CantDeg = 1.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="0", ClampMax="10"))
-	float CantRandomDeg = 1.5f;
+	float CantRandomDeg = 3.f;   // 1.5 -> 3 (2026-12-09): each shot rolls the gun differently
 
 	/** Sideways kick per shot, deg: average (to the strong side) and +/- random. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="-5", ClampMax="5"))
 	float KickYawDeg = 0.8f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="0", ClampMax="5"))
-	float KickYawRandomDeg = 0.6f;
+	float KickYawRandomDeg = 1.2f;   // 0.6 -> 1.2: less purely vertical
 
 	/** The body's flinch seen by the chest camera, deg pitch at the flip's peak and roll; and a quick 1-2 frame shake. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="0", ClampMax="5"))
-	float CameraFlinchDeg = 0.45f;
+	float CameraFlinchDeg = 0.8f;   // 0.45 -> 0.8 (2026-12-09): a visible jolt into the chest camera
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="0", ClampMax="5"))
-	float CameraFlinchRollDeg = 0.2f;
+	float CameraFlinchRollDeg = 0.6f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="0", ClampMax="5"))
-	float CameraShakeDeg = 0.15f;
+	float CameraShakeDeg = 0.35f;
 
 	/** Copies the values above onto a pistol profile. */
 	void ApplyHandgunRecoil(ULFWeaponProfile& Profile) const;

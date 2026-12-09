@@ -236,7 +236,9 @@ void ALFBodycamCharacter::BeginPlay()
 	}
 	WeaponDynamics->SetProfile(Profile);
 	bLaserOn = S->bLaserStartsOn;
-	if (GConfig)
+	// The player's saved choice; not in automation tests, which measure the chest-camera hold (the saved sight view
+	// made LiveFeed.Bodycam.AimGunCentred and ObstructionAtWall fail on this machine).
+	if (GConfig && !GIsAutomationTesting)
 	{
 		GConfig->GetBool(LFSightView::Section, LFSightView::Key, bSightView, GGameUserSettingsIni);
 	}
@@ -1057,11 +1059,39 @@ void ALFBodycamCharacter::Input_Look(const FInputActionValue& Value)
 		return;
 	}
 	const ULFBodycamSettings* S = GetBodycamSettings();
-	const FVector2D Look = Value.Get<FVector2D>() * S->LookSensitivity;
+	FVector2D Look = Value.Get<FVector2D>() * S->LookSensitivity;
+	Look.Y = S->bInvertLookY ? -Look.Y : Look.Y;
+	if (S->bFreeAim && bHandgun && AimAlpha > 0.5f)
+	{
+		// Free aim: the gun takes the movement first, inside its window; only what goes past turns the view.
+		const FVector2D Want = FreeAim + Look;
+		FreeAim = FVector2D(FMath::Clamp(Want.X, -S->FreeAimYawDeg, S->FreeAimYawDeg), FMath::Clamp(Want.Y, -S->FreeAimPitchDeg, S->FreeAimPitchDeg));
+		Look = Want - FreeAim;
+	}
 	FRotator Rot = Controller->GetControlRotation();
 	Rot.Yaw = FRotator::NormalizeAxis(Rot.Yaw + Look.X);
-	Rot.Pitch = FMath::Clamp(FRotator::NormalizeAxis(Rot.Pitch) + (S->bInvertLookY ? -Look.Y : Look.Y), -S->MaxLookPitch, S->MaxLookPitch);
+	Rot.Pitch = FMath::Clamp(FRotator::NormalizeAxis(Rot.Pitch) + Look.Y, -S->MaxLookPitch, S->MaxLookPitch);
 	Rot.Roll = 0.f;
+	Controller->SetControlRotation(Rot);
+}
+
+void ALFBodycamCharacter::TickFreeAim(float DeltaSeconds)
+{
+	// The view follows the gun: the lead decays and the view turns by as much, so where the gun points doesn't move.
+	// Not aiming, it folds back into the view quickly.
+	const ULFBodycamSettings* S = GetBodycamSettings();
+	if (!Controller || FreeAim.IsNearlyZero(1e-4f))
+	{
+		FreeAim = FVector2D::ZeroVector;
+		return;
+	}
+	const bool bFree = S->bFreeAim && bHandgun && AimAlpha > 0.5f;
+	const float Rate = bFree ? S->FreeAimFollowRate : 12.f;
+	const FVector2D Take = FreeAim * (1.f - FMath::Exp(-Rate * DeltaSeconds));
+	FreeAim -= Take;
+	FRotator Rot = Controller->GetControlRotation();
+	Rot.Yaw = FRotator::NormalizeAxis(Rot.Yaw + Take.X);
+	Rot.Pitch = FMath::Clamp(FRotator::NormalizeAxis(Rot.Pitch) + Take.Y, -S->MaxLookPitch, S->MaxLookPitch);
 	Controller->SetControlRotation(Rot);
 }
 
@@ -1739,7 +1769,10 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 		return;
 	}
 
-	const FRotator Aim = GetAimRotation();
+	TickFreeAim(DeltaSeconds);
+	const FRotator AimView = GetAimRotation();
+	// The gun's own aim: the view's, plus the free-aim lead.
+	const FRotator Aim(AimView.Pitch + FreeAim.Y, AimView.Yaw + FreeAim.X, AimView.Roll);
 	const float AimPitch = FMath::Clamp(FRotator::NormalizeAxis(Aim.Pitch), -80.f, 80.f);
 	const FQuat BodyQ = FRotator(0.f, GetActorRotation().Yaw, 0.f).Quaternion();
 	const FTransform BodyFrame(BodyQ, 0.5f * (Body->GetBoneLocation(UpperL) + Body->GetBoneLocation(UpperR)));
@@ -1826,7 +1859,8 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 		if (BodycamCamera)
 		{
 			const FVector CamLoc = BodycamCamera->GetComponentLocation();
-			const FVector End = CamLoc + BodycamCamera->GetForwardVector() * 5000.f;
+			const FVector Fwd = (BodycamCamera->GetComponentQuat() * FRotator(FreeAim.Y, FreeAim.X, 0.f).Quaternion()).GetForwardVector();
+			const FVector End = CamLoc + Fwd * 5000.f;
 			FHitResult Hit;
 			FCollisionQueryParams Params(SCENE_QUERY_STAT(LFAimPoint), false, this);
 			AimPoint = GetWorld()->LineTraceSingleByChannel(Hit, CamLoc, End, ECC_Visibility, Params) ? Hit.ImpactPoint : End;
@@ -1858,6 +1892,8 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 			Barrel = TurnQ.RotateVector(Barrel);
 			Up2 = TurnQ.RotateVector(Up);
 		}
+		// Natural inward cant (top of the slide towards the body's centre), faded out in sight view.
+		Up2 = FQuat(Barrel.GetSafeNormal(), FMath::DegreesToRadians(-S->AimCantDeg * (1.f - SightAlpha))).RotateVector(Up2);
 		const FQuat GunW = FRotationMatrix::MakeFromYZ(Barrel, Up2).ToQuat();
 		const FVector GripW = Sight2 - GunW.RotateVector(GetPistolSightFromGrip());
 		Aimed = FPose{ BodyFrame.InverseTransformPosition(GripW), BodyQ.Inverse() * GunW };
