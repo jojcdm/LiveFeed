@@ -130,13 +130,24 @@ def build_hands():
     mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
     # The cuff starts 1 cm further up the forearm than the MetaHuman's sleeve ends, so it runs on just inside the
     # sleeve (any further and the mannequin's forearm pokes out of the MetaHuman's sleeve close to the lens).
-    mask, cuff, _ = mask_nodes(mat, cuff_x=-3.0)
+    mask, cuff, pre = mask_nodes(mat, cuff_x=-3.0)
     MEL.connect_material_property(mask, "", unreal.MaterialProperty.MP_OPACITY_MASK)
-    col = lerp(mat, vector(mat, "GloveColor", (0.022, 0.022, 0.024), -500, -300),
-               vector(mat, "CuffColor", (0.035, 0.035, 0.038), -500, -200), cuff, -300, -250)
-    MEL.connect_material_property(col, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    # 2026-12-09 (Jack's notes: the gloves read as flat black shapes): creases and a knit grain in the normal, a tone
+    # that varies across the glove, and a lift from near-black (0.022) so the light can show any of it.
+    fab_n, fab_c = RANGE_DEFS["fabric"](mat, pre, -900, 600, "Glove")
+    col = lerp(mat, vector(mat, "GloveColor", (0.04, 0.04, 0.042), -500, -300),
+               vector(mat, "CuffColor", (0.055, 0.055, 0.058), -500, -200), cuff, -300, -250)
+    tone = MEL.create_material_expression(mat, unreal.MaterialExpressionMultiply, -150, -250)
+    MEL.connect_material_expressions(col, "", tone, "A")
+    MEL.connect_material_expressions(fab_c, "", tone, "B")
+    MEL.connect_material_property(tone, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    MEL.connect_material_property(fab_n, "", unreal.MaterialProperty.MP_NORMAL)
     rough = lerp(mat, scalar(mat, "GloveRoughness", 0.5, -500, 100), scalar(mat, "CuffRoughness", 0.85, -500, 160), cuff, -300, 120)
-    MEL.connect_material_property(rough, "", unreal.MaterialProperty.MP_ROUGHNESS)
+    # Worn shine: smoother where the fabric is creased flat (the tone pattern), rougher in between.
+    rvar = MEL.create_material_expression(mat, unreal.MaterialExpressionMultiply, -150, 120)
+    MEL.connect_material_expressions(rough, "", rvar, "A")
+    MEL.connect_material_expressions(fab_c, "", rvar, "B")
+    MEL.connect_material_property(rvar, "", unreal.MaterialProperty.MP_ROUGHNESS)
     MEL.connect_material_property(scalar(mat, "GloveSpecular", 0.45, -500, 280), "", unreal.MaterialProperty.MP_SPECULAR)
     MEL.recompile_material(mat)
     EAL.save_loaded_asset(mat)
@@ -146,6 +157,8 @@ def build_hands():
     else:
         mi = tools.create_asset("MI_GloveHands", DIR, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
     MEL.set_material_instance_parent(mi, mat)
+    for k, v in (("Wrinkle", 1.4), ("Weave", 0.22), ("Heather", 0.35)):
+        MEL.set_material_instance_scalar_parameter_value(mi, k, v)
     EAL.save_loaded_asset(mi)
     unreal.log(f"GLOVE: built {path} and {mi_path}")
 
@@ -206,6 +219,8 @@ def build():
     else:
         mi = tools.create_asset("MI_UniformGloved_MH", DIR, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
     MEL.set_material_instance_parent(mi, mat)
+    # Deeper sleeve folds (2026-12-09, Jack's notes: the sleeves looked smooth).
+    MEL.set_material_instance_scalar_parameter_value(mi, "Wrinkle", 4.2)
     EAL.save_loaded_asset(mi)
     unreal.log(f"GLOVE: built {path} and {mi_path}")
 

@@ -1,4 +1,4 @@
-﻿// LIVE FEED - indoor range control: range lights on/off (night mode), target reset, range ventilation for gun smoke.
+// LIVE FEED - indoor range control: range lights on/off (night mode), target reset, range ventilation for gun smoke.
 //
 // One per range map. Lights are found by actor tag: "RangeLight" actors (their light components) and "RangeFixture"
 // actors (the glowing strip meshes, emissive scalar "Emissive") switch off in night mode; "NightLight" actors stay on.
@@ -77,6 +77,16 @@ public:
 
 	UPROPERTY(EditAnywhere, Category="Range|Lights", meta=(ClampMin="0", ClampMax="0.5"))
 	float FixtureVariation = 0.12f;
+
+	/** Contact shadows from the range lights, cm of world-space trace (0 = off): a body on the floor, the brass and the
+	 *  props sit on the ground instead of floating (2026-12-09, Jack's notes). */
+	UPROPERTY(EditAnywhere, Category="Range|Lights", meta=(ClampMin="0", ClampMax="60"))
+	float ContactShadowCm = 18.f;
+
+	/** Only the lights up to this far downrange (X, cm) trace contact shadows, where bodies and brass end up. With
+	 *  this limit they cost ~1.5 fps walking at 1080p (72 -> 70.7, RTX 4080 laptop, 2026-12-09). */
+	UPROPERTY(EditAnywhere, Category="Range|Lights", meta=(ClampMin="0"))
+	float ContactShadowRangeCm = 900.f;
 
 	/** A dead tube: the range light (and its strip) nearest this point (XY, cm) stays off. */
 	UPROPERTY(EditAnywhere, Category="Range|Lights")

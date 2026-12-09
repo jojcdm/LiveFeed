@@ -327,7 +327,7 @@ int32 ALFRangeManager::DressRange()
 			const FVector Top = S->GetComponentLocation() + FVector(0.f, 0.f, HalfSize(S).Z);
 			for (int32 k = 0; k < 2; ++k)
 			{
-				const float Sz = R.FRandRange(7.f, 16.f);
+				const float Sz = R.FRandRange(3.5f, 7.f);
 				AddDecal(Oil, Top + FVector(R.FRandRange(-10.f, 10.f), R.FRandRange(-50.f, 50.f), 0.f),
 					FRotator(-90.f, R.FRandRange(0.f, 360.f), 0.f), FVector(6.f, Sz, Sz * R.FRandRange(0.5f, 1.f)));
 			}
@@ -447,6 +447,12 @@ void ALFRangeManager::BeginPlay()
 				const float Scale = FMath::Lerp(FixtureFalloff.X, FixtureFalloff.Y, Along)
 					* (1.f + FixtureRandom.FRandRange(-FixtureVariation, FixtureVariation));
 				L->SetIntensity(L->Intensity * Scale);
+				if (ContactShadowCm > 0.f && It->GetActorLocation().X <= ContactShadowRangeCm)
+				{
+					L->ContactShadowLength = ContactShadowCm;
+					L->ContactShadowLengthInWS = true;
+					L->MarkRenderStateDirty();
+				}
 				if (ULocalLightComponent* Local = Cast<ULocalLightComponent>(L); Local && RangeLightRadiusCm > 0.f)
 				{
 					Local->SetAttenuationRadius(RangeLightRadiusCm);
