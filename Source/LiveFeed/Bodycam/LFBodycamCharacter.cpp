@@ -440,6 +440,10 @@ void ALFBodycamCharacter::Tick(float DeltaSeconds)
 	{
 		SyncExternalLocomotion();
 	}
+	if (bVaulting)
+	{
+		TickVault(DeltaSeconds);
+	}
 
 	const ULFBodycamSettings* Settings = GetBodycamSettings();
 	const bool bChestMount = Settings->MountMode == ELFBodycamMountMode::ChestBone
@@ -637,7 +641,9 @@ void ALFBodycamCharacter::ApplyFlashlightSettings()
 		L->SetSourceRadius(S->FlashlightSourceRadius);
 		L->SetSoftSourceRadius(S->FlashlightSoftSourceRadius);
 		L->SetVolumetricScatteringIntensity(S->FlashlightVolumetric);
-		L->SetIndirectLightingIntensity(S->FlashlightBounce);
+		L->ContactShadowLength = 12.f;   // cm, world space: what the beam hits sits on the floor
+		L->ContactShadowLengthInWS = true;
+		L->SetIndirectLightingIntensity(S->FlashlightBounce);   // also re-sends the light to the renderer
 	}
 	FlashlightMainCd = MainCd;
 	FlashlightSpillCd = SpillCd;
@@ -1228,7 +1234,133 @@ void ALFBodycamCharacter::TickFreeAim(float DeltaSeconds)
 	Controller->SetControlRotation(Rot);
 }
 
-void ALFBodycamCharacter::Input_JumpStart() { Jump(); }
+void ALFBodycamCharacter::Input_JumpStart()
+{
+	if (!bVaulting && !TryVault())
+	{
+		Jump();
+	}
+}
+
+bool ALFBodycamCharacter::TryVault()
+{
+	// Scripted on the host only (no replicated vault yet): a network client jumps instead.
+	UCharacterMovementComponent* Move = GetCharacterMovement();
+	if (!HasAuthority() || !Move || !Move->IsMovingOnGround() || bIsCrouched)
+	{
+		return false;
+	}
+	UWorld* W = GetWorld();
+	const float HH = GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	const float R = GetCapsuleComponent()->GetScaledCapsuleRadius();
+	const FVector Loc = GetActorLocation();
+	const float Feet = Loc.Z - HH;
+	FVector Fwd = GetActorForwardVector();
+	Fwd.Z = 0.f;
+	Fwd = Fwd.GetSafeNormal();
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(LFVault), false, this);
+	// 1. Something in front within reach: a wall, a car bonnet, or a counter with open space under it, so sweep a
+	// thin box from knee to chest height.
+	FHitResult Face;
+	const FVector From(Loc.X, Loc.Y, Feet + 80.f);
+	if (!W->SweepSingleByChannel(Face, From, From + Fwd * (R + 60.f), FQuat(FVector::UpVector, FMath::Atan2(Fwd.Y, Fwd.X)), ECC_Visibility,
+		FCollisionShape::MakeBox(FVector(2.f, R * 0.6f, 45.f)), Q) || Face.bStartPenetrating || Face.ImpactNormal.Z > 0.5f)
+	{
+		return false;
+	}
+	// 2. Its top, 40-125 cm up.
+	// Straight ahead (not towards wherever the box touched), 12 cm onto the top.
+	const FVector FacePt = FVector(Loc.X, Loc.Y, Face.ImpactPoint.Z) + Fwd * (Face.Distance + 2.f + 12.f);
+	FHitResult Top;
+	if (!W->LineTraceSingleByChannel(Top, FVector(FacePt.X, FacePt.Y, Feet + 140.f), FVector(FacePt.X, FacePt.Y, Feet + 30.f), ECC_Visibility, Q)
+		|| Top.bStartPenetrating)
+	{
+		return false;
+	}
+	const float TopZ = Top.ImpactPoint.Z;
+	if (TopZ - Feet < 40.f || TopZ - Feet > 125.f)
+	{
+		return false;
+	}
+	// 3. Open above the top (not a wall), out to the far side.
+	const float Over = TopZ + 25.f;
+	if (W->LineTraceTestByChannel(FVector(Loc.X, Loc.Y, Over), FVector(FacePt.X, FacePt.Y, Over) + Fwd * 100.f, ECC_Visibility, Q))
+	{
+		return false;
+	}
+	// 4. The far edge: the first spot past the face where the ground is 30 cm or more below the top.
+	FVector Land = FVector::ZeroVector;
+	for (float D = 25.f; D <= 110.f; D += 15.f)
+	{
+		const FVector P = FacePt - Fwd * 12.f + Fwd * D;
+		FHitResult Down;
+		if (W->LineTraceSingleByChannel(Down, FVector(P.X, P.Y, TopZ + 10.f), FVector(P.X, P.Y, TopZ - 220.f), ECC_Visibility, Q)
+			&& Down.ImpactPoint.Z < TopZ - 30.f && Down.ImpactNormal.Z > 0.7f)
+		{
+			Land = Down.ImpactPoint + Fwd * (R + 10.f);
+			break;
+		}
+	}
+	if (Land.IsZero())
+	{
+		return false;
+	}
+	FHitResult Floor;
+	if (!W->LineTraceSingleByChannel(Floor, FVector(Land.X, Land.Y, TopZ + 10.f), FVector(Land.X, Land.Y, TopZ - 220.f), ECC_Visibility, Q))
+	{
+		return false;
+	}
+	const FVector End(Land.X, Land.Y, Floor.ImpactPoint.Z + HH + 2.f);
+	if (W->OverlapAnyTestByChannel(End, FQuat::Identity, ECC_Pawn, FCollisionShape::MakeCapsule(R, HH), Q))
+	{
+		return false;
+	}
+	bVaulting = true;
+	bVaultPlanted = false;
+	VaultTime = 0.f;
+	VaultDir = Fwd;
+	VaultStart = Loc;
+	VaultTop = FVector(FacePt.X, FacePt.Y, TopZ + HH + 8.f);
+	VaultEnd = End;
+	Move->StopMovementImmediately();
+	Move->SetMovementMode(MOVE_None);
+	return true;
+}
+
+void ALFBodycamCharacter::TickVault(float DeltaSeconds)
+{
+	// 0.28 s up onto the hand (the body rises fast, then hangs), 0.34 s over and down (slow, then falling).
+	constexpr float Up = 0.28f, Down = 0.34f;
+	VaultTime += DeltaSeconds;
+	FVector P;
+	if (VaultTime < Up)
+	{
+		const float A = VaultTime / Up;
+		P = FMath::Lerp(VaultStart, VaultTop, A);
+		P.Z = FMath::Lerp(VaultStart.Z, VaultTop.Z, 1.f - FMath::Square(1.f - A));
+	}
+	else
+	{
+		if (!bVaultPlanted)
+		{
+			// The hand takes the weight: the chest camera jolts down.
+			bVaultPlanted = true;
+			BodycamRig->AddLandingImpact(180.f);
+		}
+		const float A = FMath::Min((VaultTime - Up) / Down, 1.f);
+		P = FMath::Lerp(VaultTop, VaultEnd, A);
+		P.Z = FMath::Lerp(VaultTop.Z, VaultEnd.Z, A * A);
+	}
+	SetActorLocation(P);
+	if (VaultTime >= Up + Down)
+	{
+		bVaulting = false;
+		UCharacterMovementComponent* Move = GetCharacterMovement();
+		Move->SetMovementMode(MOVE_Walking);
+		Move->Velocity = VaultDir * 220.f;
+		BodycamRig->AddLandingImpact(FMath::Max(300.f, (VaultTop.Z - VaultEnd.Z) * 4.f));
+	}
+}
 void ALFBodycamCharacter::Input_JumpStop() { StopJumping(); }
 void ALFBodycamCharacter::Input_SprintStart() { bWantsSprint = true; if (bIsCrouched) { UnCrouch(); } }
 void ALFBodycamCharacter::Input_SprintStop() { bWantsSprint = false; }

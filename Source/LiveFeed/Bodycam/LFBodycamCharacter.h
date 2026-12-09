@@ -424,6 +424,16 @@ private:
 	float AimAlpha = 0.f;          // eased raise to aim
 	FVector2D FreeAim = FVector2D::ZeroVector;   // the gun's lead on the view, deg (yaw, pitch); see bFreeAim
 	void TickFreeAim(float DeltaSeconds);
+
+	/** Vaulting (Space at a waist-high obstacle): a hand plant on the top, the body swung over, a heavy landing.
+	 *  TryVault finds an obstacle 40-125 cm high and at most 1 m deep with room to land, and starts the vault. */
+	bool TryVault();
+	void TickVault(float DeltaSeconds);
+	bool bVaulting = false;
+	bool bVaultPlanted = false;
+	float VaultTime = 0.f;
+	FVector VaultStart = FVector::ZeroVector, VaultTop = FVector::ZeroVector, VaultEnd = FVector::ZeroVector;
+	FVector VaultDir = FVector::ForwardVector;
 	float AimRaw = 0.f;            // linear ramp behind AimAlpha
 	float CompressedRaw = 0.f;
 	FLFAimSpring AimSpring;        // barrel onto the point under screen centre
