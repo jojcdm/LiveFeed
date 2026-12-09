@@ -7,6 +7,7 @@
 #include "Range/LFRangeManager.h"
 #include "Range/LFRangeTarget.h"
 #include "Weapon/LFGunSmoke.h"
+#include "Weapon/LFImpactDebris.h"
 #include "Weapon/LFBallistics.h"
 #include "Weapon/LFMuzzleFlashComponent.h"
 #include "Weapon/LFWeaponDynamicsComponent.h"
@@ -931,12 +932,17 @@ void ALFBodycamCharacter::ServerFire_Implementation(FVector_NetQuantize Origin, 
 	if (ULFBallisticsSubsystem* Ballistics = World->GetSubsystem<ULFBallisticsSubsystem>())
 	{
 		TWeakObjectPtr<ALFBodycamCharacter> WeakThis(this);
-		Ballistics->Fire(FLFAmmo::FromProfile(Profile), FVector(Origin), Dir, this, GetController(),
-			[WeakThis](const FLFBulletEvent& E)
+		const FLFAmmo Ammo = FLFAmmo::FromProfile(Profile);
+		const float MassKg = Ammo.MassKg();
+		Ballistics->Fire(Ammo, FVector(Origin), Dir, this, GetController(),
+			[WeakThis, MassKg](const FLFBulletEvent& E)
 			{
 				if (E.Kind != ELFBulletEventKind::Stop && WeakThis.IsValid())
 				{
-					WeakThis->MulticastImpactFX(E.Point, E.Normal, E.Dir, uint8(E.Material), uint8(E.Kind));
+					// The bullet's energy arriving (the event's own EnergyJ is what it left in the material).
+					const float ArrivingJ = 0.5f * MassKg * E.SpeedInMps * E.SpeedInMps;
+					WeakThis->MulticastImpactFX(E.Point, E.Normal, E.Dir, uint8(E.Material), uint8(E.Kind),
+						uint8(FMath::Clamp(FMath::RoundToInt(ArrivingJ / 10.f), 0, 255)));
 				}
 			});
 	}
@@ -944,7 +950,7 @@ void ALFBodycamCharacter::ServerFire_Implementation(FVector_NetQuantize Origin, 
 }
 
 void ALFBodycamCharacter::MulticastImpactFX_Implementation(FVector_NetQuantize Point, FVector_NetQuantizeNormal Normal,
-	FVector_NetQuantizeNormal Dir, uint8 Material, uint8 Kind)
+	FVector_NetQuantizeNormal Dir, uint8 Material, uint8 Kind, uint8 Energy10J)
 {
 	const ELFBallisticMaterial Mat = ELFBallisticMaterial(FMath::Min<uint8>(Material, uint8(ELFBallisticMaterial::Count) - 1));
 	const ELFBulletEventKind EventKind = ELFBulletEventKind(FMath::Min<uint8>(Kind, uint8(ELFBulletEventKind::Stop)));
@@ -965,6 +971,30 @@ void ALFBodycamCharacter::MulticastImpactFX_Implementation(FVector_NetQuantize P
 		}
 		// Debris blows out of the face the bullet came through: back towards the shooter on entry, onward on exit.
 		Smoke->EmitImpact(FVector(Point), FVector(Normal), Surface);
+		if (ULFImpactDebrisSubsystem* Debris = GetWorld()->GetSubsystem<ULFImpactDebrisSubsystem>())
+		{
+			float EnergyJ = Energy10J * 10.f;
+			bool bInk = false;
+			if (Surface == ELFImpactSurface::Paper)
+			{
+				// Paper throws little back at the shooter; most of it leaves out the back with the bullet.
+				if (EventKind == ELFBulletEventKind::Enter)
+				{
+					EnergyJ *= 0.35f;
+				}
+				FHitResult Probe;
+				FCollisionQueryParams Q(SCENE_QUERY_STAT(LFInkProbe), false);
+				if (GetWorld()->LineTraceSingleByChannel(Probe, FVector(Point) - FVector(Dir) * 5.f, FVector(Point) + FVector(Dir) * 2.f, ECC_Visibility, Q))
+				{
+					if (const ALFRangeTarget* T = Cast<ALFRangeTarget>(Probe.GetActor()))
+					{
+						FVector2D PaperPt;
+						bInk = EventKind == ELFBulletEventKind::Enter && T->WorldToPaper(FVector(Point), PaperPt) && ALFRangeTarget::ScoreAt(PaperPt) > 0;
+					}
+				}
+			}
+			Debris->EmitImpact(FVector(Point), FVector(Normal), FVector(Dir), Surface, EnergyJ, bInk);
+		}
 	}
 	if (ULFBallisticsSubsystem* Ballistics = GetWorld()->GetSubsystem<ULFBallisticsSubsystem>())
 	{
