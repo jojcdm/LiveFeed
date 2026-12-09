@@ -7,6 +7,7 @@
 # The glove takes the MetaHuman body's normal map (knuckles, creases), the sleeves stay plain navy fabric.
 # Needs the MetaHuman (Content/MetaHumans/MH_Officer). Safe to re-run.
 # Run: UnrealEditor-Cmd.exe LiveFeed.uproject -run=pythonscript -script=Scripts/create_glove_material.py
+import os
 import unreal
 
 MEL = unreal.MaterialEditingLibrary
@@ -14,6 +15,19 @@ EAL = unreal.EditorAssetLibrary
 tools = unreal.AssetToolsHelpers.get_asset_tools()
 DIR = "/Game/LiveFeed/Bodycam"
 BODY_NORMAL = "/Game/MetaHumans/MH_Officer/Body/Baked/T_Body_N_VT"
+
+
+def range_defs():
+    """The definitions of create_range_assets.py (fabric(), cloth()), without running its builds."""
+    p = os.path.join(unreal.Paths.project_dir(), "Scripts", "create_range_assets.py")
+    with open(p, encoding="utf-8") as f:
+        src = f.read()
+    ns = {"__name__": "create_range_assets_defs"}
+    exec(compile(src[:src.index("\nfolder(RANGE)")], p, "exec"), ns)
+    return ns
+
+
+RANGE_DEFS = range_defs()
 
 
 def new_material(path_dir, name):
@@ -104,7 +118,7 @@ def mask_nodes(mat, x0=-1300, cuff_x=-4.0):
         for k, v in params.items():
             MEL.connect_material_expressions(v, "", c, k)
         outs.append(c)
-    return outs
+    return outs[0], outs[1], pre
 
 
 def build_hands():
@@ -116,7 +130,7 @@ def build_hands():
     mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
     # The cuff starts 1 cm further up the forearm than the MetaHuman's sleeve ends, so it runs on just inside the
     # sleeve (any further and the mannequin's forearm pokes out of the MetaHuman's sleeve close to the lens).
-    mask, cuff = mask_nodes(mat, cuff_x=-3.0)
+    mask, cuff, _ = mask_nodes(mat, cuff_x=-3.0)
     MEL.connect_material_property(mask, "", unreal.MaterialProperty.MP_OPACITY_MASK)
     col = lerp(mat, vector(mat, "GloveColor", (0.022, 0.022, 0.024), -500, -300),
                vector(mat, "CuffColor", (0.035, 0.035, 0.038), -500, -200), cuff, -300, -250)
@@ -144,7 +158,8 @@ def build():
     mat = new_material(DIR, "M_UniformGloved")
     mat.set_editor_property("used_with_skeletal_mesh", True)
     mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
-    mask, cuff = mask_nodes(mat, cuff_x=-2.0)
+    mask, cuff, pre = mask_nodes(mat, cuff_x=-2.0)
+    fab_n, fab_c = RANGE_DEFS["fabric"](mat, pre, -900, 1400)
     # HideHands = 1: the hands are cut away (the mannequin's gloved hands are drawn in their place).
     hide = MEL.create_material_expression(mat, unreal.MaterialExpressionMultiply, -400, 500)
     MEL.connect_material_expressions(mask, "", hide, "A")
@@ -155,7 +170,10 @@ def build():
 
     glove_col = lerp(mat, vector(mat, "GloveColor", (0.022, 0.022, 0.024), -500, -300),
                      vector(mat, "CuffColor", (0.035, 0.035, 0.038), -500, -200), cuff, -300, -250)
-    col = lerp(mat, vector(mat, "Color", (0.07, 0.085, 0.13), -500, -100, "Uniform"), glove_col, mask, -100, -150)
+    navy = MEL.create_material_expression(mat, unreal.MaterialExpressionMultiply, -300, -100)
+    MEL.connect_material_expressions(vector(mat, "Color", (0.07, 0.085, 0.13), -500, -100, "Uniform"), "", navy, "A")
+    MEL.connect_material_expressions(fab_c, "", navy, "B")
+    col = lerp(mat, navy, glove_col, mask, -100, -150)
     MEL.connect_material_property(col, "", unreal.MaterialProperty.MP_BASE_COLOR)
 
     glove_rough = lerp(mat, scalar(mat, "GloveRoughness", 0.5, -500, 100), scalar(mat, "CuffRoughness", 0.85, -500, 160), cuff, -300, 120)
@@ -169,13 +187,16 @@ def build():
     tex.set_editor_property("parameter_name", "GloveNormal")
     tex.set_editor_property("texture", EAL.load_asset(BODY_NORMAL))
     tex.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_VIRTUAL_NORMAL)
-    flat = MEL.create_material_expression(mat, unreal.MaterialExpressionConstant3Vector, -500, 900)
-    flat.set_editor_property("constant", unreal.LinearColor(0.0, 0.0, 1.0, 1.0))
+    # The sleeves take the fabric normal (folds, weave), the glove the body's normal map.
+    flat = fab_n
     strength = MEL.create_material_expression(mat, unreal.MaterialExpressionMultiply, -500, 1050)
     MEL.connect_material_expressions(mask, "", strength, "A")
     MEL.connect_material_expressions(scalar(mat, "GloveNormalStrength", 1.0, -800, 1150), "", strength, "B")
     nrm = lerp(mat, flat, tex, strength, -300, 950)
     MEL.connect_material_property(nrm, "", unreal.MaterialProperty.MP_NORMAL)
+    sleeve = MEL.create_material_expression(mat, unreal.MaterialExpressionOneMinus, -700, 1700)
+    MEL.connect_material_expressions(mask, "", sleeve, "")
+    RANGE_DEFS["cloth"](mat, sleeve, -900, 1700)
 
     MEL.recompile_material(mat)
     EAL.save_loaded_asset(mat)

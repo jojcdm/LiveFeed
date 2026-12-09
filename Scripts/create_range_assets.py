@@ -383,6 +383,66 @@ return smoothstep(CuffX - 0.4, CuffX + 0.4, s);
 """
 
 
+# Uniform fabric, from the pre-skinned position P (cm; sticks to the cloth as it moves): soft folds and creases
+# (2-4 cm), heathered yarn colour (2-7 mm) and a fine weave in the normal. Out: xyz = tangent-space normal (the noise is
+# isotropic, so its orientation in the tangent plane doesn't matter), w = colour multiplier.
+FABRIC_HLSL = r"""
+struct LFFab
+{
+    float h(float3 c) { return frac(sin(dot(c, float3(127.1, 311.7, 74.7))) * 43758.5453); }
+    float vn(float3 p)
+    {
+        float3 i = floor(p);
+        float3 f = frac(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return lerp(lerp(lerp(h(i), h(i + float3(1, 0, 0)), f.x), lerp(h(i + float3(0, 1, 0)), h(i + float3(1, 1, 0)), f.x), f.y),
+                    lerp(lerp(h(i + float3(0, 0, 1)), h(i + float3(1, 0, 1)), f.x), lerp(h(i + float3(0, 1, 1)), h(i + float3(1, 1, 1)), f.x), f.y), f.z);
+    }
+    float folds(float3 p) { return vn(p * 0.2) * 0.6 + vn(p * 0.45 + 31.0) * 0.4; }
+};
+LFFab F;
+const float e = 0.15;
+float f0 = F.folds(P);
+float3 g = (float3(F.folds(P + float3(e, 0, 0)), F.folds(P + float3(0, e, 0)), F.folds(P + float3(0, 0, e))) - f0) / e;
+float3 n = float3(-g.x * Wrinkle, -g.y * Wrinkle, 1.0);
+n.xy += (float2(F.vn(P * 9.0 + 5.0), F.vn(P * 9.0 + 41.0)) - 0.5) * Weave;
+float heather = F.vn(P * 3.1) * 0.6 + F.vn(P * 7.3 + 11.0) * 0.4;
+float col = 1.0 + (heather - 0.5) * Heather + (f0 - 0.5) * 0.10;
+return float4(normalize(n), col);
+"""
+
+
+def fabric(mat, p_node, x, y, group="Uniform"):
+    """The FABRIC_HLSL node, fed by p_node (an interpolated pre-skinned position). Returns (normal, colour multiplier)."""
+    c = custom(mat, FABRIC_HLSL, ["P", "Wrinkle", "Weave", "Heather"], unreal.CustomMaterialOutputType.CMOT_FLOAT4, x, y, "Fabric")
+    MEL.connect_material_expressions(p_node, "", c, "P")
+    MEL.connect_material_expressions(scalar(mat, "Wrinkle", 2.6, x - 300, y + 60, group), "", c, "Wrinkle")
+    MEL.connect_material_expressions(scalar(mat, "Weave", 0.08, x - 300, y + 120, group), "", c, "Weave")
+    MEL.connect_material_expressions(scalar(mat, "Heather", 0.24, x - 300, y + 180, group), "", c, "Heather")
+    nrm = MEL.create_material_expression(mat, unreal.MaterialExpressionComponentMask, x + 250, y)
+    for k, v in (("r", True), ("g", True), ("b", True), ("a", False)):
+        nrm.set_editor_property(k, v)
+    MEL.connect_material_expressions(c, "", nrm, "")
+    mul = MEL.create_material_expression(mat, unreal.MaterialExpressionComponentMask, x + 250, y + 100)
+    for k, v in (("r", False), ("g", False), ("b", False), ("a", True)):
+        mul.set_editor_property(k, v)
+    MEL.connect_material_expressions(c, "", mul, "")
+    return nrm, mul
+
+
+def cloth(mat, amount_node, x, y, group="Uniform"):
+    """Cloth shading: a soft sheen at grazing angles (the fuzz of the fabric), the fuzz colour scaled by amount_node
+    (None = everywhere). The "Cloth" amount input isn't reachable from Python, so it stays at its default (full)."""
+    mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_CLOTH)
+    fuzz = vector(mat, "FuzzColor", (0.16, 0.18, 0.24), x, y, group)
+    if amount_node is not None:
+        m = MEL.create_material_expression(mat, unreal.MaterialExpressionMultiply, x + 200, y)
+        MEL.connect_material_expressions(fuzz, "", m, "A")
+        MEL.connect_material_expressions(amount_node, "", m, "B")
+        fuzz = m
+    MEL.connect_material_property(fuzz, "", unreal.MaterialProperty.MP_SUBSURFACE_COLOR)
+
+
 def build_uniform():
     # Duty uniform for the officer's body (arms in shot): dark navy fabric (albedo ~0.1, so it still shows shading
     # under the range lights instead of reading pure black), with bare hands below the cuffs. Skeletal meshes only.
@@ -393,13 +453,19 @@ def build_uniform():
     mask = custom(mat, UNIFORM_HLSL, ["P", "CuffX"], unreal.CustomMaterialOutputType.CMOT_FLOAT1, -500, 300, "HandMask")
     pre = MEL.create_material_expression(mat, unreal.MaterialExpressionPreSkinnedPosition, -800, 300)
     MEL.connect_material_expressions(pre, "", mask, "P")
+    pre_px = MEL.create_material_expression(mat, unreal.MaterialExpressionVertexInterpolator, -650, 700)
+    MEL.connect_material_expressions(pre, "", pre_px, "")
+    fab_n, fab_c = fabric(mat, pre_px, -500, 700)
     MEL.connect_material_expressions(scalar(mat, "CuffX", -0.8, -800, 400, "Uniform"), "", mask, "CuffX")
     # Pre-skinned position exists only in the vertex shader: compute the mask there and interpolate it.
     vi = MEL.create_material_expression(mat, unreal.MaterialExpressionVertexInterpolator, -350, 300)
     MEL.connect_material_expressions(mask, "", vi, "")
     mask = vi
     col = MEL.create_material_expression(mat, unreal.MaterialExpressionLinearInterpolate, -200, 0)
-    MEL.connect_material_expressions(vector(mat, "Color", (0.07, 0.085, 0.13), -500, -100, "Uniform"), "", col, "A")
+    navy = MEL.create_material_expression(mat, unreal.MaterialExpressionMultiply, -350, -100)
+    MEL.connect_material_expressions(vector(mat, "Color", (0.07, 0.085, 0.13), -500, -100, "Uniform"), "", navy, "A")
+    MEL.connect_material_expressions(fab_c, "", navy, "B")
+    MEL.connect_material_expressions(navy, "", col, "A")
     MEL.connect_material_expressions(vector(mat, "SkinColor", (0.42, 0.27, 0.19), -500, 50, "Uniform"), "", col, "B")
     MEL.connect_material_expressions(mask, "", col, "Alpha")
     MEL.connect_material_property(col, "", unreal.MaterialProperty.MP_BASE_COLOR)
@@ -408,6 +474,17 @@ def build_uniform():
     MEL.connect_material_expressions(scalar(mat, "SkinRoughness", 0.6, -500, 240, "Uniform"), "", rough, "B")
     MEL.connect_material_expressions(mask, "", rough, "Alpha")
     MEL.connect_material_property(rough, "", unreal.MaterialProperty.MP_ROUGHNESS)
+    # Fabric normal on the uniform only (flat on the hands), and the cloth sheen.
+    flat = MEL.create_material_expression(mat, unreal.MaterialExpressionConstant3Vector, -200, 500)
+    flat.set_editor_property("constant", unreal.LinearColor(0.0, 0.0, 1.0, 1.0))
+    nrm = MEL.create_material_expression(mat, unreal.MaterialExpressionLinearInterpolate, 0, 600)
+    MEL.connect_material_expressions(fab_n, "", nrm, "A")
+    MEL.connect_material_expressions(flat, "", nrm, "B")
+    MEL.connect_material_expressions(mask, "", nrm, "Alpha")
+    MEL.connect_material_property(nrm, "", unreal.MaterialProperty.MP_NORMAL)
+    not_hand = MEL.create_material_expression(mat, unreal.MaterialExpressionOneMinus, -200, 900)
+    MEL.connect_material_expressions(mask, "", not_hand, "")
+    cloth(mat, not_hand, -500, 900)
     finish(mat, path)
     mi_path = "/Game/LiveFeed/Bodycam/MI_Uniform_Navy"
     if EAL.does_asset_exist(mi_path):
