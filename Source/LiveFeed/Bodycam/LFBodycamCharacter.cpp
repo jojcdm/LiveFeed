@@ -505,6 +505,7 @@ void ALFBodycamCharacter::ApplyFlashlightSettings()
 		L->SetSourceRadius(S->FlashlightSourceRadius);
 		L->SetSoftSourceRadius(S->FlashlightSoftSourceRadius);
 		L->SetVolumetricScatteringIntensity(S->FlashlightVolumetric);
+		L->SetIndirectLightingIntensity(S->FlashlightBounce);
 	}
 	FlashlightMainCd = MainCd;
 	FlashlightSpillCd = SpillCd;

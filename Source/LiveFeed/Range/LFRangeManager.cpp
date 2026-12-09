@@ -14,6 +14,7 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/CollisionProfile.h"
+#include "Components/PointLightComponent.h"
 
 ALFRangeManager::ALFRangeManager()
 {
@@ -313,9 +314,34 @@ void ALFRangeManager::BeginPlay()
 	float TubeLightDist = 60.f, TubeFixtureDist = 60.f;   // nearest within 60 cm
 	AActor* TubeLightActor = nullptr;
 	UTextureLightProfile* Profile = FixtureProfile.LoadSynchronous();
+	// The dead tube: the light and the strip nearest DeadTubeNear (within 60 cm).
+	AActor* DeadLight = nullptr;
+	AActor* DeadFixture = nullptr;
+	if (bDeadTube)
+	{
+		float BestL = 60.f, BestF = 60.f;
+		for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+		{
+			const float D = FVector2D::Distance(FVector2D(It->GetActorLocation()), FVector2D(DeadTubeNear));
+			if (It->ActorHasTag(TEXT("RangeLight")) && D < BestL) { BestL = D; DeadLight = *It; }
+			if (It->ActorHasTag(TEXT("RangeFixture")) && D < BestF) { BestF = D; DeadFixture = *It; }
+		}
+	}
+	FRandomStream FixtureRandom(4417);
 	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
 	{
 		const float D = FVector2D::Distance(FVector2D(It->GetActorLocation()), TubeAt);
+		if (It->ActorHasTag(TEXT("RangeLight")) && *It == DeadLight)
+		{
+			TArray<ULightComponent*> Lights;
+			It->GetComponents(Lights);
+			for (ULightComponent* L : Lights)
+			{
+				L->SetVisibility(false);
+				DeadLights.Add(L);
+			}
+			continue;
+		}
 		if (It->ActorHasTag(TEXT("RangeLight")))
 		{
 			TArray<ULightComponent*> Lights;
@@ -326,6 +352,11 @@ void ALFRangeManager::BeginPlay()
 				{
 					L->SetIESTexture(Profile);
 				}
+				// Brighter at the firing line, dimmer downrange, no two fixtures quite alike.
+				const float Along = FMath::Clamp(float(It->GetActorLocation().X) / FixtureFalloffCm, 0.f, 1.f);
+				const float Scale = FMath::Lerp(FixtureFalloff.X, FixtureFalloff.Y, Along)
+					* (1.f + FixtureRandom.FRandRange(-FixtureVariation, FixtureVariation));
+				L->SetIntensity(L->Intensity * Scale);
 				if (ULocalLightComponent* Local = Cast<ULocalLightComponent>(L); Local && RangeLightRadiusCm > 0.f)
 				{
 					Local->SetAttenuationRadius(RangeLightRadiusCm);
@@ -347,6 +378,12 @@ void ALFRangeManager::BeginPlay()
 		{
 			if (UMaterialInstanceDynamic* MID = M->CreateAndSetMaterialInstanceDynamic(0))
 			{
+				if (*It == DeadFixture)
+				{
+					MID->SetScalarParameterValue(TEXT("Emissive"), 0.f);
+					DeadMIDs.Add(MID);
+					continue;
+				}
 				FixtureMIDs.Add(MID);
 				if (bFailingTube && D < TubeFixtureDist)
 				{
@@ -370,6 +407,10 @@ void ALFRangeManager::BeginPlay()
 	if (ULFGunSmokeSubsystem* Smoke = GetWorld()->GetSubsystem<ULFGunSmokeSubsystem>())
 	{
 		Smoke->SetAmbient(AirCurrentCmS, bIndoor);
+	}
+	if (bExitSign && GetNetMode() != NM_DedicatedServer)
+	{
+		PlaceExitSign();
 	}
 	SetNight(bStartInNightMode);
 	if (bScannedProps)
@@ -401,7 +442,7 @@ void ALFRangeManager::SetNight(bool bInNight)
 			It->GetComponents(Lights);
 			for (ULightComponent* L : Lights)
 			{
-				L->SetVisibility(!bNight);
+				L->SetVisibility(!bNight && !DeadLights.Contains(L));
 			}
 		}
 	}
@@ -409,6 +450,50 @@ void ALFRangeManager::SetNight(bool bInNight)
 	{
 		MID->SetScalarParameterValue(TEXT("Emissive"), bNight ? 0.f : FixtureEmissive);
 	}
+}
+
+void ALFRangeManager::PlaceExitSign()
+{
+	// On the back wall behind the firing line, found by a trace towards -X from ExitSignFrom.
+	FHitResult Hit;
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(LFExitSign), false, this);
+	const FVector From = ExitSignFrom;
+	if (!GetWorld()->LineTraceSingleByChannel(Hit, From, From - FVector(3000.f, 0.f, 0.f), ECC_Visibility, Q))
+	{
+		return;
+	}
+	const FVector N = Hit.ImpactNormal.GetSafeNormal();
+	const FRotator Facing = N.Rotation();
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	UMaterialInterface* Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/LiveFeed/Weapon/M_Debris.M_Debris"));
+	if (Cube)
+	{
+		// The sign box: 36 x 14 cm, 4 cm deep; a red glowing face.
+		UStaticMeshComponent* Sign = NewObject<UStaticMeshComponent>(this, TEXT("ExitSign"));
+		Sign->SetStaticMesh(Cube);
+		Sign->SetMobility(EComponentMobility::Movable);
+		Sign->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Sign->SetCastShadow(false);
+		Sign->SetWorldLocationAndRotation(Hit.ImpactPoint + N * 2.f, Facing);
+		Sign->SetWorldScale3D(FVector(0.04f, 0.36f, 0.14f));
+		Sign->RegisterComponent();
+		if (Mat)
+		{
+			UMaterialInstanceDynamic* MID = Sign->CreateAndSetMaterialInstanceDynamic(0);
+			MID->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.25f, 0.02f, 0.02f));
+			MID->SetVectorParameterValue(TEXT("Emissive"), FLinearColor(40.f, 1.5f, 0.8f));
+		}
+	}
+	UPointLightComponent* Glow = NewObject<UPointLightComponent>(this, TEXT("ExitSignLight"));
+	Glow->SetMobility(EComponentMobility::Movable);
+	Glow->SetIntensityUnits(ELightUnits::Lumens);
+	Glow->SetIntensity(ExitSignLumens);
+	Glow->SetLightColor(FLinearColor(1.f, 0.06f, 0.03f));
+	Glow->SetAttenuationRadius(900.f);
+	Glow->SetSourceRadius(12.f);
+	Glow->SetCastShadows(false);
+	Glow->SetWorldLocation(Hit.ImpactPoint + N * 15.f);
+	Glow->RegisterComponent();
 }
 
 float ALFRangeManager::AdvanceFailingTube(float Dt)
