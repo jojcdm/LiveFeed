@@ -1,7 +1,9 @@
-// LIVE FEED - indoor range control: range lights on/off (night mode), target reset, range ventilation for gun smoke.
+﻿// LIVE FEED - indoor range control: range lights on/off (night mode), target reset, range ventilation for gun smoke.
 //
 // One per range map. Lights are found by actor tag: "RangeLight" actors (their light components) and "RangeFixture"
 // actors (the glowing strip meshes, emissive scalar "Emissive") switch off in night mode; "NightLight" actors stay on.
+// The range lights take the strip fixture's light profile (IES), and one of them is a failing tube that drops out
+// now and then, like the one that's always on its way out in a real range.
 
 #pragma once
 
@@ -10,6 +12,8 @@
 #include "LFRangeManager.generated.h"
 
 class UMaterialInstanceDynamic;
+class ULightComponent;
+class UTextureLightProfile;
 
 UCLASS()
 class LIVEFEED_API ALFRangeManager : public AActor
@@ -30,8 +34,34 @@ public:
 	UPROPERTY(EditAnywhere, Category="Range")
 	bool bStartInNightMode = false;
 
+	/** Brightness of the fixtures' diffusers, cd/m2. It was 40, which left them as grey tubes; on a real bodycam they
+	 *  clip to white. A 4500 lm strip behind a 1.3 x 0.18 m lens is physically about 4500 / (pi x 0.234) = 6100, but
+	 *  at that the auto exposure metered on them and blacked out the room (much more than a real Axon does), so this
+	 *  is the lowest value that still clips them white. */
 	UPROPERTY(EditAnywhere, Category="Range")
-	float FixtureEmissive = 40.f;
+	float FixtureEmissive = 150.f;
+
+	/** Light profile for every range light (Scripts/create_range_ies.py: lensed LED strip, soft batwing). Empty = the
+	 *  lights' own (plain cosine). */
+	UPROPERTY(EditAnywhere, Category="Range|Lights")
+	TSoftObjectPtr<UTextureLightProfile> FixtureProfile = TSoftObjectPtr<UTextureLightProfile>(
+		FSoftObjectPath(TEXT("/Game/LiveFeed/Range/IES_LEDStrip.IES_LEDStrip")));
+
+	/** The failing tube: the range light nearest this point (XY, cm) flickers. Default: right lane, 10.5 m out,
+	 *  in view from the booth. */
+	UPROPERTY(EditAnywhere, Category="Range|Lights")
+	bool bFailingTube = true;
+
+	UPROPERTY(EditAnywhere, Category="Range|Lights", meta=(EditCondition="bFailingTube"))
+	FVector FailingTubeNear = FVector(1050.f, 300.f, 0.f);
+
+	/** Seconds between bursts of drop-outs (random in this range). */
+	UPROPERTY(EditAnywhere, Category="Range|Lights", meta=(EditCondition="bFailingTube"))
+	FVector2D FailingTubeQuietSeconds = FVector2D(2.f, 7.f);
+
+	/** Advances the failing tube by Dt seconds and returns its brightness, 0-1 (1 = steady). Deterministic for a seed. */
+	float AdvanceFailingTube(float Dt);
+	void SeedFailingTube(int32 Seed) { TubeRandom.Initialize(Seed); TubeTimer = 0.f; TubeDropsLeft = 0; TubeLevel = 1.f; }
 
 	/** The pouches refill after every reload, so practice never stops for an empty belt. Only maps with a range
 	 *  manager (Lvl_Range) have it; everywhere else the spare magazines (the profile's SpareMagazines) run out. */
@@ -61,10 +91,24 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
 
 private:
 	bool bNight = false;
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> FixtureMIDs;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<ULightComponent>> TubeLights;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> TubeMID;
+
+	TArray<float> TubeBaseIntensity;
+	FRandomStream TubeRandom{ 1971 };
+	float TubeTimer = 0.f;      // time left in the current phase
+	int32 TubeDropsLeft = 0;    // drop-outs left in the current burst
+	bool bTubeDropped = false;  // in a drop-out (else on)
+	float TubeLevel = 1.f;
 };

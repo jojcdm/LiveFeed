@@ -327,6 +327,18 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="0", ClampMax="20"))
 	float MaxEV100 = 18.f;
 
+	/** Lumen quality through the bodycam; 0 = the engine's own (1). Measured 2026-12-09 on the RTX 4080 laptop in
+	 *  the range booth: final gather 2 + scene detail 1.5 cost about 3 ms at 1080p (52 -> 45 fps) for no difference
+	 *  you could see in the bodycam picture, so they stay at the engine's values. Raise them for stills. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure|Lumen", meta=(ClampMin="0", ClampMax="4"))
+	float LumenFinalGatherQuality = 0.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure|Lumen", meta=(ClampMin="0", ClampMax="4"))
+	float LumenSceneDetail = 0.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure|Lumen", meta=(ClampMin="0", ClampMax="2"))
+	float LumenSceneLightingQuality = 0.f;
+
 	/** Metering window: the auto exposure averages the scene between these brightness percentiles. A small, bright
 	 *  subject (a target in the weapon light) sits in the top percent of the frame, so the top of the window decides
 	 *  whether it counts at all. */

@@ -847,6 +847,13 @@ void ULFBodycamRigComponent::ApplyPostProcess()
 	PP.bOverride_AutoExposureMaxBrightness = true;
 	PP.AutoExposureMaxBrightness = S->MaxEV100;
 
+	PP.bOverride_LumenFinalGatherQuality = S->LumenFinalGatherQuality > 0.f;
+	PP.LumenFinalGatherQuality = S->LumenFinalGatherQuality;
+	PP.bOverride_LumenSceneDetail = S->LumenSceneDetail > 0.f;
+	PP.LumenSceneDetail = S->LumenSceneDetail;
+	PP.bOverride_LumenSceneLightingQuality = S->LumenSceneLightingQuality > 0.f;
+	PP.LumenSceneLightingQuality = S->LumenSceneLightingQuality;
+
 	PP.bOverride_BloomIntensity = true;
 	PP.BloomIntensity = S->Bloom;
 	PP.bOverride_LensFlareIntensity = true;
