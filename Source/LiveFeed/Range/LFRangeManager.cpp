@@ -362,7 +362,7 @@ int32 ALFRangeManager::DressRange()
 			const FVector Top = S->GetComponentLocation() + FVector(0.f, 0.f, HalfSize(S).Z);
 			const float Sz = R.FRandRange(5.f, 9.f);
 			AddDecal(Soot, Top + FVector(R.FRandRange(-6.f, 8.f), R.FRandRange(-40.f, 40.f), 0.f),
-				FRotator(-90.f, R.FRandRange(0.f, 360.f), 0.f), FVector(6.f, Sz, Sz * R.FRandRange(0.6f, 1.f)));
+				FRotator(-90.f, R.FRandRange(0.f, 360.f), 0.f), FVector(1.5f, Sz, Sz * R.FRandRange(0.6f, 1.f)));   // 1.5 cm deep: not through the 4 cm shelf onto its underside
 		}
 	}
 	else if (Oil)
@@ -374,7 +374,7 @@ int32 ALFRangeManager::DressRange()
 			{
 				const float Sz = R.FRandRange(3.5f, 7.f);
 				AddDecal(Oil, Top + FVector(R.FRandRange(-10.f, 10.f), R.FRandRange(-50.f, 50.f), 0.f),
-					FRotator(-90.f, R.FRandRange(0.f, 360.f), 0.f), FVector(6.f, Sz, Sz * R.FRandRange(0.5f, 1.f)));
+					FRotator(-90.f, R.FRandRange(0.f, 360.f), 0.f), FVector(1.5f, Sz, Sz * R.FRandRange(0.5f, 1.f)));
 			}
 		}
 	}

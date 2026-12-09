@@ -135,6 +135,8 @@ SURFACES = {
     "MI_Range_Cardboard": ((0.48, 0.38, 0.26), 0.9, 0.0, 3.0, 0.12, 0.0),    # target backer
     "MI_Range_Bench":    ((0.20, 0.22, 0.24), 0.6, 0.0, 15.0, 0.1, 0.0),     # firing-line shelf
     "MI_Range_Paint":    ((0.75, 0.62, 0.10), 0.6, 0.0, 30.0, 0.05, 0.0),    # yellow floor lines
+    "MI_Range_BracketSteel": ((0.22, 0.22, 0.23), 0.42, 0.85, 2.5, 0.22, 0.0),   # shelf brackets: worn bare steel
+    "MI_Range_BoltRust": ((0.10, 0.06, 0.035), 0.86, 0.3, 0.4, 0.45, 0.0),       # rusted bolt heads and washers
 }
 
 

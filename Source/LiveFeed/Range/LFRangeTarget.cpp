@@ -186,8 +186,42 @@ void ALFRangeTarget::BuildStaples()
 	}
 }
 
+namespace
+{
+	// The bevelled box Scripts/lf_bevel.py made for this size, if any (its name: SM_Box_<w>x<d>x<h>_b<bevel>, cm,
+	// "." written "p", no trailing ".0").
+	UStaticMesh* LoadBevelBox(const FVector& SizeCm, float BevelCm)
+	{
+		auto F = [](float V)
+		{
+			FString S = FString::Printf(TEXT("%.1f"), V);
+			if (S.EndsWith(TEXT(".0")))
+			{
+				S.LeftChopInline(2);
+			}
+			return S.Replace(TEXT("."), TEXT("p"));
+		};
+		const FString Name = FString::Printf(TEXT("SM_Box_%sx%sx%s_b%s"), *F(SizeCm.X), *F(SizeCm.Y), *F(SizeCm.Z), *F(BevelCm));
+		return LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("/Game/LiveFeed/Bevel/%s.%s"), *Name, *Name), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	}
+}
+
 void ALFRangeTarget::ApplyMaterials()
 {
+	// Soft edges (2026-12-09, Jack's soft-edges batch): the wooden posts and base take 6 mm chamfered boxes, when the
+	// range map script has made them. The paper and its cardboard keep their cut edges.
+	for (UStaticMeshComponent* C : { PostL.Get(), PostR.Get(), Base.Get() })
+	{
+		if (C && C->GetStaticMesh() && !C->GetStaticMesh()->GetName().StartsWith(TEXT("SM_Box_")))
+		{
+			const FVector Size = C->GetRelativeScale3D() * 100.f;
+			if (UStaticMesh* Soft = LoadBevelBox(Size, 0.6f))
+			{
+				C->SetStaticMesh(Soft);
+				C->SetRelativeScale3D(FVector::OneVector);
+			}
+		}
+	}
 	BuildStaples();
 	auto Apply = [](UStaticMeshComponent* C, const TSoftObjectPtr<UMaterialInterface>& M)
 	{
