@@ -137,6 +137,14 @@ public:
 	 *  Returns the number of slots changed. The scan instances keep names the ballistics read the same way. */
 	static int32 ApplyScannedSurfaces(UWorld* World);
 
+	/** Where the scanned instances come from: /Game/LiveFeed/Range/Scanned, or with -RangeSet=<Name> on the command line
+	 *  /Game/Textures4K/Range/<Name> (side-by-side texture trials, Scripts/create_textures4k.py; local only); a slot the set lacks keeps the usual one. */
+	static FString ScannedFolder();
+
+	/** An optional surface or decal from ScannedFolder() (MI_Scan_BoothMat, MI_Scan_DividerFace, MI_Scan_BaffleSheet,
+	 *  MI_Decal_MuzzleSoot, MI_Decal_BulletSpall, MI_Decal_FiringLineTape), or null. */
+	static UMaterialInterface* ScannedOverride(const TCHAR* Name);
+
 	/** Scanned props from the same local downloads, placed from the range's own layout at BeginPlay (all net modes, so
 	 *  bullets meet the same things everywhere): a rubber anti-fatigue mat in each booth and a rubber runner behind
 	 *  them, plywood facing on the booth dividers, galvanised corrugated sheet on the downrange baffles' shooter side,

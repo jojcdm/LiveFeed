@@ -23,6 +23,30 @@ ALFRangeManager::ALFRangeManager()
 	SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Root")));
 }
 
+FString ALFRangeManager::ScannedFolder()
+{
+	FString Set;
+	if (FParse::Value(FCommandLine::Get(), TEXT("RangeSet="), Set) && !Set.IsEmpty())
+	{
+		return FString::Printf(TEXT("/Game/Textures4K/Range/%s"), *Set);
+	}
+	return TEXT("/Game/LiveFeed/Range/Scanned");
+}
+
+UMaterialInterface* ALFRangeManager::ScannedOverride(const TCHAR* Name)
+{
+	// A trial set's slot first, then the usual scanned instance, so a set only changes what it has.
+	for (const FString& Folder : { ScannedFolder(), FString(TEXT("/Game/LiveFeed/Range/Scanned")) })
+	{
+		const FString Pkg = Folder / Name;
+		if (FPackageName::DoesPackageExist(Pkg))
+		{
+			return LoadObject<UMaterialInterface>(nullptr, *FString::Printf(TEXT("%s.%s"), *Pkg, Name));
+		}
+	}
+	return nullptr;
+}
+
 int32 ALFRangeManager::ApplyScannedSurfaces(UWorld* World)
 {
 	if (!World)
@@ -39,13 +63,9 @@ int32 ALFRangeManager::ApplyScannedSurfaces(UWorld* World)
 	TMap<FName, UMaterialInterface*> Swap;
 	for (const auto& P : Pairs)
 	{
-		const FString Pkg = FString::Printf(TEXT("/Game/LiveFeed/Range/Scanned/%s"), P[1]);
-		if (FPackageName::DoesPackageExist(Pkg))
+		if (UMaterialInterface* M = ScannedOverride(P[1]))
 		{
-			if (UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, *FString::Printf(TEXT("%s.%s"), *Pkg, P[1])))
-			{
-				Swap.Add(FName(P[0]), M);
-			}
+			Swap.Add(FName(P[0]), M);
 		}
 	}
 	int32 Changed = 0;
@@ -147,6 +167,13 @@ int32 ALFRangeManager::DressRange()
 		}
 	}
 	auto HalfSize = [](const UStaticMeshComponent* C) { return C->GetStaticMesh()->GetBounds().BoxExtent * C->GetComponentScale(); };
+	auto OverrideAll = [](UMeshComponent* C, UMaterialInterface* M)
+	{
+		for (int32 k = 0; M && k < C->GetNumMaterials(); ++k)
+		{
+			C->SetMaterial(k, M);
+		}
+	};
 	auto MakeISM = [this](UStaticMesh* Mesh, FName Tag, bool bCollide) -> UInstancedStaticMeshComponent*
 	{
 		UInstancedStaticMeshComponent* I = NewObject<UInstancedStaticMeshComponent>(this);
@@ -178,6 +205,7 @@ int32 ALFRangeManager::DressRange()
 	{
 		const FBox B = MatMesh->GetBoundingBox();
 		UInstancedStaticMeshComponent* I = MakeISM(MatMesh, TEXT("LF_Mat_Rubber"), true);
+		OverrideAll(I, ScannedOverride(TEXT("MI_Scan_BoothMat")));
 		for (const UStaticMeshComponent* S : Shelves)
 		{
 			const FVector L = S->GetComponentLocation();
@@ -214,6 +242,7 @@ int32 ALFRangeManager::DressRange()
 	{
 		const FVector P = Plywood->GetBounds().BoxExtent;
 		UInstancedStaticMeshComponent* I = MakeISM(Plywood, TEXT("LF_Mat_Wood"), true);
+		OverrideAll(I, ScannedOverride(TEXT("MI_Scan_DividerFace")));
 		for (const UStaticMeshComponent* D : Dividers)
 		{
 			const FQuat Q = D->GetComponentQuat();
@@ -233,6 +262,7 @@ int32 ALFRangeManager::DressRange()
 	{
 		const FVector C = Corrugated->GetBounds().BoxExtent;
 		UInstancedStaticMeshComponent* I = MakeISM(Corrugated, TEXT("LF_Mat_SheetMetal"), true);
+		OverrideAll(I, ScannedOverride(TEXT("MI_Scan_BaffleSheet")));
 		for (const UStaticMeshComponent* O : Overheads)
 		{
 			const FQuat Q = O->GetComponentQuat();
@@ -319,8 +349,19 @@ int32 ALFRangeManager::DressRange()
 				FRotator(0.f, Side * 90.f, 0.f), FVector(20.f, W, R.FRandRange(14.f, 30.f)));
 		}
 	}
-	// Scuffs and powder marks on the shelves where the guns and magazines go down.
-	if (Oil)
+	// Scuffs and powder marks on the shelves where the guns and magazines go down: muzzle soot where the texture set
+	// has it, else small oil smudges.
+	if (UMaterialInterface* Soot = ScannedOverride(TEXT("MI_Decal_MuzzleSoot")))
+	{
+		for (const UStaticMeshComponent* S : Shelves)
+		{
+			const FVector Top = S->GetComponentLocation() + FVector(0.f, 0.f, HalfSize(S).Z);
+			const float Sz = R.FRandRange(5.f, 9.f);
+			AddDecal(Soot, Top + FVector(R.FRandRange(-6.f, 8.f), R.FRandRange(-40.f, 40.f), 0.f),
+				FRotator(-90.f, R.FRandRange(0.f, 360.f), 0.f), FVector(6.f, Sz, Sz * R.FRandRange(0.6f, 1.f)));
+		}
+	}
+	else if (Oil)
 	{
 		for (const UStaticMeshComponent* S : Shelves)
 		{
@@ -333,8 +374,23 @@ int32 ALFRangeManager::DressRange()
 			}
 		}
 	}
-	// Pockmarks on the steel deflector: old hits.
-	if (UMaterialInterface* Pock = LoadIfPresent<UMaterialInterface>(TEXT("/Game/LiveFeed/Weapon/M_ImpactDecal.M_ImpactDecal")); Pock && Deflector)
+	// Old hits on the steel deflector: spall clusters where the texture set has them, else small pockmarks.
+	UMaterialInterface* Spall = ScannedOverride(TEXT("MI_Decal_BulletSpall"));
+	if (Spall && Deflector)
+	{
+		FVector N = Deflector->GetUpVector();
+		N = N.X > 0.f ? -N : N;
+		const FVector Ext = HalfSize(Deflector);
+		const FVector Ax = Deflector->GetForwardVector(), Ay = Deflector->GetRightVector();
+		for (int32 k = 0; k < 14; ++k)
+		{
+			const FVector At = Deflector->GetComponentLocation() + N * Ext.Z + Ax * R.FRandRange(-Ext.X, Ext.X) * 0.8f
+				+ Ay * R.FRandRange(-Ext.Y, Ext.Y) * 0.85f;
+			const float Sz = R.FRandRange(18.f, 34.f);
+			AddDecal(Spall, At, (FRotationMatrix::MakeFromX(-N).Rotator() + FRotator(0.f, 0.f, R.FRandRange(0.f, 360.f))), FVector(6.f, Sz, Sz));
+		}
+	}
+	else if (UMaterialInterface* Pock = LoadIfPresent<UMaterialInterface>(TEXT("/Game/LiveFeed/Weapon/M_ImpactDecal.M_ImpactDecal")); Pock && Deflector)
 	{
 		FVector N = Deflector->GetUpVector();
 		N = N.X > 0.f ? -N : N;   // the face towards the shooters
@@ -352,6 +408,16 @@ int32 ALFRangeManager::DressRange()
 				MID->SetScalarParameterValue(TEXT("Seed"), R.FRandRange(0.f, 100.f));
 				MID->SetScalarParameterValue(TEXT("Metal"), 1.f);
 			}
+		}
+	}
+	// Yellow-and-black tape along the firing line, where the texture set has it (repeats every 10 cm along the line).
+	if (UMaterialInterface* Tape = ScannedOverride(TEXT("MI_Decal_FiringLineTape")); Tape && Deflector)
+	{
+		const float HalfW = HalfSize(Deflector).Y;
+		UDecalComponent* Dc = AddDecal(Tape, FVector(0.f, 0.f, 0.f), FRotator(-90.f, 0.f, 0.f), FVector(6.f, HalfW, 5.f));
+		if (UMaterialInstanceDynamic* MID = Dc->CreateDynamicMaterialInstance())
+		{
+			MID->SetScalarParameterValue(TEXT("TileU"), 2.f * HalfW / 10.f);
 		}
 	}
 	// Old brass the sweepers missed: behind the shelves and under the booths.
