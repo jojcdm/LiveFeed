@@ -1829,7 +1829,8 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 			FCollisionQueryParams Params(SCENE_QUERY_STAT(LFAimPoint), false, this);
 			AimPoint = GetWorld()->LineTraceSingleByChannel(Hit, CamLoc, End, ECC_Visibility, Params) ? Hit.ImpactPoint : End;
 		}
-		FVector Barrel = AimSpring.Step(AimPoint - Sight, DeltaSeconds, S->AimConvergeOmega);
+		const float AngScale = FMath::Clamp(S->LagAngularScale, 0.05f, 1.f);
+		FVector Barrel = AimSpring.Step(AimPoint - Sight, DeltaSeconds, S->AimConvergeOmega / AngScale);
 		FVector Sight2 = Sight, Up2 = Up;
 		{
 			// The gun's weight: it trails the view when turning and drifts with the stride (see FLFAimLag). It turns
@@ -1845,10 +1846,15 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 			const FVector2D L = AimLag.Step(FVector2D(Aim.Yaw, AimPitch), Target, DeltaSeconds, S->AimLagFreqHz, S->AimLagDamping, S->AimLagMaxDeg);
 			const FQuat AimQ = FRotator(AimPitch, Aim.Yaw, 0.f).Quaternion();
 			const FQuat LagQ = AimQ * FRotator(L.Y, L.X, 0.f).Quaternion() * AimQ.Inverse();
+			// The whole gun trails the turn as it would swinging about the forearms; only LagAngularScale of the lag
+			// turns it, about a point near the muzzle, so the grip end swings and the muzzle stays close to the view.
 			const FVector Pivot = Sight - Look * (0.4f * SightDistance);
-			Sight2 = Pivot + LagQ.RotateVector(Sight - Pivot);
-			Barrel = LagQ.RotateVector(Barrel);
-			Up2 = LagQ.RotateVector(Up);
+			const FVector Trail = Pivot + LagQ.RotateVector(Sight - Pivot) - Sight;
+			const FQuat TurnQ = FQuat::Slerp(FQuat::Identity, LagQ, AngScale);
+			const FVector Front = Sight + Barrel.GetSafeNormal() * S->LagPivotForwardCm;
+			Sight2 = Front + TurnQ.RotateVector(Sight - Front) + Trail;
+			Barrel = TurnQ.RotateVector(Barrel);
+			Up2 = TurnQ.RotateVector(Up);
 		}
 		const FQuat GunW = FRotationMatrix::MakeFromYZ(Barrel, Up2).ToQuat();
 		const FVector GripW = Sight2 - GunW.RotateVector(GetPistolSightFromGrip());
