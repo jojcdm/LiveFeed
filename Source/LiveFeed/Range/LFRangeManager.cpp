@@ -63,6 +63,7 @@ int32 ALFRangeManager::ApplyScannedSurfaces(UWorld* World)
 		{ TEXT("MI_Range_Concrete"), TEXT("MI_Scan_Floor") }, { TEXT("MI_Range_Wall"), TEXT("MI_Scan_Wall") },
 		{ TEXT("MI_Range_Ceiling"), TEXT("MI_Scan_Ceiling") }, { TEXT("MI_Range_Steel"), TEXT("MI_Scan_Steel") },
 		{ TEXT("MI_Range_Berm"), TEXT("MI_Scan_Berm") }, { TEXT("MI_Range_Bench"), TEXT("MI_Scan_BenchMetal") },
+		{ TEXT("MI_Range_Wood"), TEXT("MI_Scan_Wood") },
 	};
 	TMap<FName, UMaterialInterface*> Swap;
 	for (const auto& P : Pairs)
@@ -79,10 +80,8 @@ int32 ALFRangeManager::ApplyScannedSurfaces(UWorld* World)
 	}
 	for (TActorIterator<AActor> It(World); It; ++It)
 	{
-		if (Cast<ALFRangeTarget>(*It))
-		{
-			continue;   // the targets' own steel staples stay as they are
-		}
+		// On the targets only the wooden stand changes: their steel staples, paper and cardboard stay as they are.
+		const bool bTarget = Cast<ALFRangeTarget>(*It) != nullptr;
 		TArray<UStaticMeshComponent*> Meshes;
 		It->GetComponents(Meshes);
 		for (UStaticMeshComponent* Mesh : Meshes)
@@ -90,6 +89,10 @@ int32 ALFRangeManager::ApplyScannedSurfaces(UWorld* World)
 			for (int32 i = 0; i < Mesh->GetNumMaterials(); ++i)
 			{
 				const UMaterialInterface* Cur = Mesh->GetMaterial(i);
+				if (bTarget && (!Cur || Cur->GetFName() != FName(TEXT("MI_Range_Wood"))))
+				{
+					continue;
+				}
 				if (UMaterialInterface* const* To = Cur ? Swap.Find(Cur->GetFName()) : nullptr)
 				{
 					Mesh->SetMaterial(i, *To);
