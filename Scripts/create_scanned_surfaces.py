@@ -257,4 +257,22 @@ make_instance(master, "MI_Scan_Wall", wall, None, TileCm=200, Tile2Cm=250, Mix=0
 make_instance(master, "MI_Scan_Ceiling", ceiling, None, TileCm=120, Tile2Cm=150, Mix=0.5, Variation=0.03, Saturation=0.5)
 make_instance(master, "MI_Scan_Steel", metal, None, TileCm=200, Tile2Cm=230, Mix=0.7, Variation=0.05)
 make_instance(master, "MI_Scan_Berm", gravel, None, TileCm=150, Tile2Cm=190, Mix=0.7, Variation=0.05, Tint=(0.22, 0.22, 0.22))
+# The range places the scanned props (ALFRangeManager::DressRange) as instanced meshes; their downloaded base materials
+# must allow that, or the game draws them with the default checker material.
+PROPS = [
+    "/Game/Fab/Megascans/3D/Industrial_Abandoned_Factory_Doormat_Rubber_M_xeskajr/High/SM_xeskajr_tier_1/Materials/MI_xeskajr",
+    "/Game/Fab/Megascans/3D/Industrial_New_Wood_Sheet_Plywood_S_xmijbhd/High/SM_xmijbhd_tier_1/Materials/MI_xmijbhd",
+    "/Game/Fab/Megascans/3D/Corrugated_Metal_Sheet_vb1kfhv/High/vb1kfhv_tier_1/Materials/MI_vb1kfhv",
+    "/Game/Fab/Megascans/3D/Concrete_Debris_vlsscck/High/vlsscck_tier_1/Materials/MI_vlsscck",
+    "/Game/FloorMat/Materials/MI_FloorMat",
+]
+for p in PROPS:
+    if not EAL.does_asset_exist(p):
+        continue
+    base = EAL.load_asset(p).get_base_material()
+    if not base.get_editor_property("used_with_instanced_static_meshes"):
+        base.set_editor_property("used_with_instanced_static_meshes", True)
+        MEL.recompile_material(base)
+        EAL.save_loaded_asset(base)
+        unreal.log(f"SCANNED: {base.get_path_name()} now allows instanced meshes")
 unreal.log("SCANNED: done")

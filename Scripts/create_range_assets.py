@@ -108,6 +108,7 @@ return col;
 def build_surface_master():
     path = f"{RANGE}/M_RangeSurface"
     mat = new_material(RANGE, "M_RangeSurface")
+    mat.set_editor_property("used_with_instanced_static_meshes", True)   # the targets' staples (MI_Range_Steel)
     c = custom(mat, SURFACE_HLSL, ["WP", "Color", "Scale", "Amount", "Blocks"], unreal.CustomMaterialOutputType.CMOT_FLOAT3, desc="RangeSurface")
     wp = MEL.create_material_expression(mat, unreal.MaterialExpressionWorldPosition, -700, -200)
     MEL.connect_material_expressions(wp, "", c, "WP")
