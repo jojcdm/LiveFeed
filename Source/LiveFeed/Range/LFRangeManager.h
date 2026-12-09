@@ -66,6 +66,36 @@ public:
 	UPROPERTY(EditAnywhere, Category="Range|Lights", meta=(EditCondition="bFailingTube"))
 	FVector2D FailingTubeQuietSeconds = FVector2D(2.f, 7.f);
 
+	/** Uneven fixtures (2026-12-09, Jack's notes: the range was lit flat and even): each range light's brightness is
+	 *  scaled from FixtureFalloff.X at the firing line (X <= 0) to FixtureFalloff.Y at FixtureFalloffCm downrange, times
+	 *  a random +/- FixtureVariation (fixed seed: the same every run). */
+	UPROPERTY(EditAnywhere, Category="Range|Lights")
+	FVector2D FixtureFalloff = FVector2D(1.15f, 0.55f);
+
+	UPROPERTY(EditAnywhere, Category="Range|Lights", meta=(ClampMin="1"))
+	float FixtureFalloffCm = 2500.f;
+
+	UPROPERTY(EditAnywhere, Category="Range|Lights", meta=(ClampMin="0", ClampMax="0.5"))
+	float FixtureVariation = 0.12f;
+
+	/** A dead tube: the range light (and its strip) nearest this point (XY, cm) stays off. */
+	UPROPERTY(EditAnywhere, Category="Range|Lights")
+	bool bDeadTube = true;
+
+	UPROPERTY(EditAnywhere, Category="Range|Lights", meta=(EditCondition="bDeadTube"))
+	FVector DeadTubeNear = FVector(1800.f, -300.f, 0.f);
+
+	/** A lit red EXIT sign over the back wall, always on: in night mode the room isn't pure black. */
+	UPROPERTY(EditAnywhere, Category="Range|Lights")
+	bool bExitSign = true;
+
+	/** Where to look for the back wall (a trace from here towards -X), and the sign's light, lumens. */
+	UPROPERTY(EditAnywhere, Category="Range|Lights", meta=(EditCondition="bExitSign"))
+	FVector ExitSignFrom = FVector(-200.f, 250.f, 230.f);
+
+	UPROPERTY(EditAnywhere, Category="Range|Lights", meta=(EditCondition="bExitSign"))
+	float ExitSignLumens = 40.f;
+
 	/** Advances the failing tube by Dt seconds and returns its brightness, 0-1 (1 = steady). Deterministic for a seed. */
 	float AdvanceFailingTube(float Dt);
 	void SeedFailingTube(int32 Seed) { TubeRandom.Initialize(Seed); TubeTimer = 0.f; TubeDropsLeft = 0; TubeLevel = 1.f; }
@@ -111,6 +141,7 @@ public:
 	static ALFRangeManager* Find(const UWorld* World);
 
 	void SetNight(bool bInNight);
+	void PlaceExitSign();
 	void ToggleNight() { SetNight(!bNight); }
 	bool IsNight() const { return bNight; }
 
@@ -129,6 +160,12 @@ private:
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<ULightComponent>> TubeLights;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<ULightComponent>> DeadLights;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> DeadMIDs;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> TubeMID;

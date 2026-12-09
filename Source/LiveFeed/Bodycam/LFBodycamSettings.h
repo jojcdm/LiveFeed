@@ -234,11 +234,11 @@ public:
 
 	/** Roll towards the planted foot. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="5"))
-	float StepRollDegrees = 0.5f;
+	float StepRollDegrees = 0.9f;   // 0.5 -> 0.9 (2026-12-09): heavier steps
 
 	/** Pitch jolt per footfall (random direction bias). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="5"))
-	float StepPitchDegrees = 0.3f;
+	float StepPitchDegrees = 0.5f;   // 0.3 -> 0.5
 
 	/** Play real recorded chest motion (CMU mocap, Content/LiveFeed/Data/ChestStrides.json) between footfalls.
 	 *  The Step Dip/Sway/Roll/Pitch sliders above scale it (1x at their default values). */
@@ -293,6 +293,11 @@ public:
 	/** Body inertia: dip forward when starting, rock back when stopping (per 1000 cm/s^2). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="5"))
 	float AccelTiltDegrees = 1.6f;   // 1.2 -> 1.6 (2026-12-09): the camera tips more as the body starts and stops
+
+	/** Camera roll when strafing, degrees at a 2 m/s side step (the torso leans into it). Jack's notes 2026-12-09:
+	 *  the horizon stayed too level. Leaning (Q/E) rolls LeanRollDegrees. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="10"))
+	float StrafeRollDegrees = 3.5f;
 
 	/** Camera kick when landing from a fall. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="5"))
@@ -585,15 +590,19 @@ public:
 
 	/** Outer half-angle of the reflector spill, in degrees. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="10", ClampMax="89"))
-	float FlashlightSpillCone = 29.f;
+	float FlashlightSpillCone = 36.f;   // 29 -> 36, edge 4 -> 24 deg, spill 0.55 -> 0.35 (2026-12-09, Jack's notes: no hard cut-out circle)
 
 	/** Angular width of the spill's feathered outer rim. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0.5", ClampMax="30"))
-	float FlashlightSpillEdgeDegrees = 4.f;
+	float FlashlightSpillEdgeDegrees = 24.f;
+
+	/** How strongly the weapon light bounces off what it hits and lights the room around it (Lumen; 1 = physical). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="8"))
+	float FlashlightBounce = 1.5f;
 
 	/** Fraction of the total output carried by the broad spill. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="0.9"))
-	float FlashlightSpillFraction = 0.55f;
+	float FlashlightSpillFraction = 0.35f;
 
 	/** Size of the emitter (cm): softens the beam edge and shadows. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="10"))
