@@ -655,39 +655,43 @@ void ULFGunSmokeSubsystem::EmitImpact(const FVector& Pos, const FVector& Normal,
 	{
 		return;
 	}
+	// Readability at range distances (2026-12-09, Jack's notes: no dust or sparks were visible on his capture):
+	// ImpactVisibilityScale thickens and ImpactSizeScale widens every puff.
+	const float VisK = GetSettings().ImpactVisibilityScale, SizeK = GetSettings().ImpactSizeScale;
+	auto Emit = [&](float Strength, float Size) { A->GetSim().EmitImpact(Pos, Normal, Strength * VisK, Size * SizeK); };
 	switch (Surface)
 	{
 	case ELFImpactSurface::Drywall:
-		A->GetSim().EmitImpact(Pos, Normal, 1.2f, 1.15f);   // gypsum: a big soft white cloud
+		Emit(1.2f, 1.15f);   // gypsum: a big soft white cloud
 		break;
 	case ELFImpactSurface::Glass:
-		A->GetSim().EmitImpact(Pos, Normal, 0.12f, 0.3f);
+		Emit(0.12f, 0.3f);
 		break;
 	case ELFImpactSurface::SheetMetal:
-		A->GetSim().EmitImpact(Pos, Normal, 0.25f, 0.4f);
-		A->Flash(Pos + Normal.GetSafeNormal() * 4.f, GetSettings().SparkLumens * 0.5f, GetSettings().SparkSeconds * 0.7f);
+		Emit(0.25f, 0.4f);
+		A->Flash(Pos + Normal.GetSafeNormal() * 4.f, GetSettings().SparkLumens * GetSettings().ImpactSparkScale * 0.5f, GetSettings().SparkSeconds * 0.7f);
 		break;
 	case ELFImpactSurface::Concrete:
-		A->GetSim().EmitImpact(Pos, Normal, 1.1f, 1.f);
+		Emit(1.1f, 1.f);
 		break;
 	case ELFImpactSurface::Flesh:
-		A->GetSim().EmitImpact(Pos, Normal, 0.08f, 0.3f);
+		Emit(0.08f, 0.3f);
 		break;
 	case ELFImpactSurface::Steel:
-		A->GetSim().EmitImpact(Pos, Normal, 0.6f, 0.7f);
-		A->Flash(Pos + Normal.GetSafeNormal() * 5.f, GetSettings().SparkLumens, GetSettings().SparkSeconds);
+		Emit(0.6f, 0.7f);
+		A->Flash(Pos + Normal.GetSafeNormal() * 5.f, GetSettings().SparkLumens * GetSettings().ImpactSparkScale, GetSettings().SparkSeconds);
 		break;
 	case ELFImpactSurface::Rubber:
-		A->GetSim().EmitImpact(Pos, Normal, 0.45f, 0.6f);
+		Emit(0.45f, 0.6f);
 		break;
 	case ELFImpactSurface::Paper:
-		A->GetSim().EmitImpact(Pos, Normal, 0.15f, 0.35f);
+		Emit(0.15f, 0.35f);
 		break;
 	case ELFImpactSurface::Wood:
-		A->GetSim().EmitImpact(Pos, Normal, 0.5f, 0.6f);
+		Emit(0.5f, 0.6f);
 		break;
 	default:
-		A->GetSim().EmitImpact(Pos, Normal, 1.f, 1.f);
+		Emit(1.f, 1.f);
 		break;
 	}
 	A->UpdateCards();
