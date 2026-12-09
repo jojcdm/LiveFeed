@@ -9,12 +9,67 @@
 #include "Components/StaticMeshComponent.h"
 #include "EngineUtils.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Misc/PackageName.h"
 
 ALFRangeManager::ALFRangeManager()
 {
 	PrimaryActorTick.bCanEverTick = true;
 	PrimaryActorTick.bStartWithTickEnabled = false;
 	SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Root")));
+}
+
+int32 ALFRangeManager::ApplyScannedSurfaces(UWorld* World)
+{
+	if (!World)
+	{
+		return 0;
+	}
+	// The procedural instance each scan replaces. Steel and Berm keep their words, so the ballistics still read them as
+	// steel and rubber; Floor and Wall read as concrete, Ceiling as drywall, as before.
+	static const TCHAR* Pairs[][2] = {
+		{ TEXT("MI_Range_Concrete"), TEXT("MI_Scan_Floor") }, { TEXT("MI_Range_Wall"), TEXT("MI_Scan_Wall") },
+		{ TEXT("MI_Range_Ceiling"), TEXT("MI_Scan_Ceiling") }, { TEXT("MI_Range_Steel"), TEXT("MI_Scan_Steel") },
+		{ TEXT("MI_Range_Berm"), TEXT("MI_Scan_Berm") },
+	};
+	TMap<FName, UMaterialInterface*> Swap;
+	for (const auto& P : Pairs)
+	{
+		const FString Pkg = FString::Printf(TEXT("/Game/LiveFeed/Range/Scanned/%s"), P[1]);
+		if (FPackageName::DoesPackageExist(Pkg))
+		{
+			if (UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, *FString::Printf(TEXT("%s.%s"), *Pkg, P[1])))
+			{
+				Swap.Add(FName(P[0]), M);
+			}
+		}
+	}
+	int32 Changed = 0;
+	if (Swap.Num() == 0)
+	{
+		return 0;
+	}
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		if (Cast<ALFRangeTarget>(*It))
+		{
+			continue;   // the targets' own steel staples stay as they are
+		}
+		TArray<UStaticMeshComponent*> Meshes;
+		It->GetComponents(Meshes);
+		for (UStaticMeshComponent* Mesh : Meshes)
+		{
+			for (int32 i = 0; i < Mesh->GetNumMaterials(); ++i)
+			{
+				const UMaterialInterface* Cur = Mesh->GetMaterial(i);
+				if (UMaterialInterface* const* To = Cur ? Swap.Find(Cur->GetFName()) : nullptr)
+				{
+					Mesh->SetMaterial(i, *To);
+					++Changed;
+				}
+			}
+		}
+	}
+	return Changed;
 }
 
 ALFRangeManager* ALFRangeManager::Find(const UWorld* World)
@@ -95,6 +150,11 @@ void ALFRangeManager::BeginPlay()
 		Smoke->SetAmbient(AirCurrentCmS, bIndoor);
 	}
 	SetNight(bStartInNightMode);
+	if (bScannedSurfaces && GetNetMode() != NM_DedicatedServer)
+	{
+		const int32 N = ApplyScannedSurfaces(GetWorld());
+		UE_LOG(LogTemp, Log, TEXT("LIVE FEED: scanned surfaces on %d range slots"), N);
+	}
 
 	if (bSpawnTestSuspect && HasAuthority() && !TActorIterator<ALFTestSuspect>(GetWorld()))
 	{
