@@ -248,14 +248,20 @@ wall = scan_textures(f"{MS}/Painted_Concrete_Wall_ugkkedvlw/High/ugkkedvlw_tier_
 metal = scan_textures(f"{MS}/Metal_Sheet_uhwnbcqew/High/uhwnbcqew_tier_1/Materials/MI_uhwnbcqew")
 gravel = scan_textures(f"{MS}/Gravel_omfrI0/High/omfrI0_tier_1/Materials/MI_omfrI0")
 ceiling = scan_textures("/Game/Ceiling_Voronoi_Tiles_2/Material/MI_Ceiling_Voronoi_Tiles_2")
+painted_metal = scan_textures(f"{MS}/Scratched_Painted_Metal_tduwejdc/High/tduwejdc_tier_1/Materials/MI_tduwejdc")
 
 # Real sizes: Megascans surfaces are scanned 2 x 2 m; the ceiling tile sheet is taken as 1.2 m.
 make_instance(master, "MI_Scan_Floor", scuffed or industrial, industrial or scuffed, TileCm=200, Tile2Cm=200, Mix=1.0,
-              Variation=0.07, Wear=1.0, Saturation=0.3, Tint=(1.05, 1.05, 1.05))
-make_instance(master, "MI_Scan_Wall", wall, None, TileCm=200, Tile2Cm=250, Mix=0.6, Variation=0.04, Blocks=1.0,
+              Variation=0.12, Wear=1.0, Saturation=0.3, Tint=(1.05, 1.05, 1.05))
+# 2026-12-09 (Jack's notes: visible repeats on the block walls): more large-scale variation on the walls and floor.
+make_instance(master, "MI_Scan_Wall", wall, None, TileCm=200, Tile2Cm=250, Mix=0.6, Variation=0.12, Blocks=1.0,
               NormalStrength=0.6, Saturation=0.6)
 make_instance(master, "MI_Scan_Ceiling", ceiling, None, TileCm=120, Tile2Cm=150, Mix=0.5, Variation=0.03, Saturation=0.5)
 make_instance(master, "MI_Scan_Steel", metal, None, TileCm=200, Tile2Cm=230, Mix=0.7, Variation=0.05)
+# The booth shelves: worn, grey-painted steel (they looked like white plastic). The painted-metal download is partial on the
+# laptop (no colour or normal map), so the metal sheet stands in.
+make_instance(master, "MI_Scan_BenchMetal", painted_metal or metal, None, TileCm=120, Tile2Cm=150, Mix=0.6, Variation=0.1, Saturation=0.4,
+              MetallicMul=0.0, RoughnessMul=1.1, Tint=(1.6, 1.65, 1.7))   # painted over: not bare metal
 make_instance(master, "MI_Scan_Berm", gravel, None, TileCm=150, Tile2Cm=190, Mix=0.7, Variation=0.05, Tint=(0.22, 0.22, 0.22))
 # The range places the scanned props (ALFRangeManager::DressRange) as instanced meshes; their downloaded base materials
 # must allow that, or the game draws them with the default checker material.
