@@ -331,6 +331,16 @@ public:
 	UPROPERTY(EditAnywhere, Category="Look")
 	FLinearColor SmokeColor = FLinearColor(0.72f, 0.72f, 0.70f);
 
+	/** Overall thickness of the gun smoke (muzzle jet, bloom, port, haze, wisps; not impact dust), and how much of
+	 *  SmokeColor it reflects. 2026-12-09, Jack's side-by-side notes: the smoke made a milky-white cloud over the
+	 *  sights that darkened the whole picture; the reference's is thin, wispy, darker and never blocks the view.
+	 *  0.25 x opacity, 0.5 x brightness. */
+	UPROPERTY(EditAnywhere, Category="Look", meta=(ClampMin="0", ClampMax="2"))
+	float GunSmokeOpacityScale = 0.25f;
+
+	UPROPERTY(EditAnywhere, Category="Look", meta=(ClampMin="0", ClampMax="2"))
+	float GunSmokeAlbedoScale = 0.5f;
+
 	/** Soft-particle fade: cards fade out this close to the surface behind them. */
 	UPROPERTY(EditAnywhere, Category="Look", meta=(Units="cm"))
 	float SoftFadeCm = 25.f;

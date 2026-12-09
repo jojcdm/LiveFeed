@@ -77,6 +77,13 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UPointLightComponent> Light;
 
+public:
+	/** The flash's light on the surroundings in the first and second frame after a shot, lumens, whatever the shutter
+	 *  caught of the fireball itself (0 = only the physical estimate), and its colour (K; 0 = the profile's). */
+	float MinLightLumens = 0.f;
+	float LightTempK = 0.f;
+private:
+
 	UPROPERTY(Transient)
 	TObjectPtr<UStaticMeshComponent> Flame;
 

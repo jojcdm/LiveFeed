@@ -77,7 +77,7 @@ void ULFMuzzleFlashComponent::Flash(const FLFShotInfo& Shot)
 	PeakLumens = Shot.FlashPeakLumens * Secondary * (D / S);
 	DurationMs = D;
 	SizeCm = Shot.FlashSizeCm * (Shot.bSecondaryFlash ? 2.2f : 1.f);
-	Light->SetTemperature(Shot.FlashColorTempK);
+	Light->SetTemperature(LightTempK > 0.f ? LightTempK : Shot.FlashColorTempK);
 	Age = 0.f;
 	ShownFrame = -1;
 	ShowFrame(0);
@@ -134,10 +134,13 @@ void ULFMuzzleFlashComponent::ShowFrame(int32 Index)
 	ShownFrame = Index;
 	const bool bValid = Index >= 0 && Index < 2 && Frames[Index].Coverage > 0.f;
 	const float Level = bValid ? Frames[Index].Coverage * Frames[Index].Captured : 0.f;
-	Light->SetIntensity(PeakLumens * Level);
-	// The light shows in whatever rows caught it (hands, gun, ground); the fireball itself only when the band covers
-	// the muzzle's own rows, so with a short daylight shutter most shots show no fireball at all.
-	Light->SetVisibility(Level > 0.f);
+	// The light on the room: every shot lights the hands and the walls for a frame, then a dimmer one.
+	const float Floor = Index == 0 ? MinLightLumens : (Index == 1 ? MinLightLumens * 0.3f : 0.f);
+	const float Lumens = FMath::Max(PeakLumens * Level, Floor);
+	Light->SetIntensity(Lumens);
+	// The fireball itself only shows when the band covers the muzzle's own rows, so with a short daylight shutter most
+	// shots show no fireball at all.
+	Light->SetVisibility(Lumens > 0.f);
 	const bool bFlame = bValid && RowCaught(Frames[Index], Row);
 	if (Flame && Flame->GetStaticMesh())
 	{
