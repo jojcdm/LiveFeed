@@ -488,6 +488,10 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 		const float TargetRollI = FMath::Clamp(LocalAccel.Y / 1000.f * S->AccelTiltDegrees * 0.6f, -3.f, 3.f);
 		InertiaPitch = FMath::Clamp(FMath::FInterpTo(InertiaPitch, TargetPitch, DeltaTime, 5.f), -3.f, 3.f);
 		InertiaRoll = FMath::Clamp(FMath::FInterpTo(InertiaRoll, TargetRollI, DeltaTime, 5.f), -3.f, 3.f);
+		// Strafing: the torso leans into the side step, so the chest camera rolls with it.
+		const FVector LocalVel = Char ? Char->GetActorRotation().UnrotateVector(Velocity) : FVector::ZeroVector;
+		const float TargetStrafe = FMath::Clamp(LocalVel.Y / 200.f, -1.5f, 1.5f) * S->StrafeRollDegrees;
+		StrafeRoll = FMath::FInterpTo(StrafeRoll, TargetStrafe, DeltaTime, 4.f);
 	}
 
 	const float T = TimeAccum * S->IdleBreathSpeed;
@@ -510,7 +514,8 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 	Rot.Pitch = BodyPitch + S->MountPitchBias + LookSpring.Offset.X + RecoilSpring.Offset.X + WeaponCameraKick.Pitch
 		+ StepRotSpring.Offset.X + MRot.X + BreathPitch + WalkNoisePitch + InertiaPitch + SprintPitch;
 	Rot.Yaw = LookSpring.Offset.Y + RecoilSpring.Offset.Y + WeaponCameraKick.Yaw + MRot.Y * SprintTwist + BreathYaw + WalkNoiseYaw;
-	Rot.Roll = CurrentLean * S->LeanRollDegrees + (StepRotSpring.Offset.Y + MRot.Z) * SprintTwist + TurnRoll + InertiaRoll + WeaponCameraKick.Roll;
+	Rot.Roll = CurrentLean * S->LeanRollDegrees + (StepRotSpring.Offset.Y + MRot.Z) * SprintTwist + TurnRoll + InertiaRoll + StrafeRoll
+		+ WeaponCameraKick.Roll;
 
 	FVector ChestLocation;
 	FRotator ChestRotation;

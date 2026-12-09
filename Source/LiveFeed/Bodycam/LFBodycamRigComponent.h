@@ -163,6 +163,7 @@ private:
 	FVector SmoothedAccel = FVector::ZeroVector;
 	float InertiaPitch = 0.f;
 	float InertiaRoll = 0.f;
+	float StrafeRoll = 0.f;
 	float CurrentLean = 0.f;
 	float CrouchOffsetZ = 0.f;
 	float TimeAccum = 0.f;
