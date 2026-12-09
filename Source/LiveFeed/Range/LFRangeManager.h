@@ -47,6 +47,13 @@ public:
 	TSoftObjectPtr<UTextureLightProfile> FixtureProfile = TSoftObjectPtr<UTextureLightProfile>(
 		FSoftObjectPath(TEXT("/Game/LiveFeed/Range/IES_LEDStrip.IES_LEDStrip")));
 
+	/** Reach of each range light, cm (0 = the map's own, 1400). A fixture adds only a few lux past 9 m against
+	 *  ~400 at the firing line, but every shadowed light pays its soft-shadow cost on every pixel it reaches:
+	 *  9 m instead of 14 m took the walk down the range from 61 to 74 fps at 1080p on the RTX 4080 laptop (2026-12-09),
+	 *  with no visible change (the auto exposure evens out the few lux). */
+	UPROPERTY(EditAnywhere, Category="Range|Lights", meta=(ClampMin="0"))
+	float RangeLightRadiusCm = 900.f;
+
 	/** The failing tube: the range light nearest this point (XY, cm) flickers. Default: right lane, 10.5 m out,
 	 *  in view from the booth. */
 	UPROPERTY(EditAnywhere, Category="Range|Lights")

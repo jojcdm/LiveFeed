@@ -4,6 +4,7 @@
 #include "Range/LFTestSuspect.h"
 #include "Weapon/LFGunSmoke.h"
 #include "Components/LightComponent.h"
+#include "Components/LocalLightComponent.h"
 #include "Engine/TextureLightProfile.h"
 #include "Components/StaticMeshComponent.h"
 #include "EngineUtils.h"
@@ -47,6 +48,10 @@ void ALFRangeManager::BeginPlay()
 				if (Profile)
 				{
 					L->SetIESTexture(Profile);
+				}
+				if (ULocalLightComponent* Local = Cast<ULocalLightComponent>(L); Local && RangeLightRadiusCm > 0.f)
+				{
+					Local->SetAttenuationRadius(RangeLightRadiusCm);
 				}
 			}
 			if (bFailingTube && D < TubeLightDist)
