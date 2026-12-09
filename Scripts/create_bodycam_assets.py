@@ -48,7 +48,9 @@ float f  = 1.0 + K1 * r2  + K2 * r2  * r2;
 float fc = 1.0 + K1 * rc2 + K2 * rc2 * rc2;
 float2 d = c * (f / fc);
 float rn = saturate(r2 / rc2);
-float ca = Chroma * 0.004 * rn;
+// Lateral colour: none in the middle, growing through the outer part of the frame (Chroma ~ px at 1280 wide).
+float caW = smoothstep(0.3, 1.0, rn);
+float ca = Chroma * 0.0008 * caW * caW / max(length(d), 0.05);
 float2 uvR = d * (1.0 + ca) + 0.5;
 float2 uvG = d + 0.5;
 float2 uvB = d * (1.0 - ca) + 0.5;
@@ -104,18 +106,22 @@ float nC = frac(sin(dot(pix + t * 1.7, float2(39.3468, 11.135))) * 24634.6345) -
 float noiseAmt = Noise * 0.09 * lerp(1.0, 0.35, saturate(luma * 1.5));
 col += nL * noiseAmt + float3(nC, -nC * 0.5, nC * 0.3) * noiseAmt * 0.4;
 col *= 1.0 - Vignette * pow(rn, 1.6) * 0.85;
+// Lens housing: a soft extra darkening of the extreme corners only (not a hard round mask).
+float cm = smoothstep(0.55, 1.05, rn);
+col *= 1.0 - CornerMask * cm * cm;
 // Muzzle flash caught by the rolling shutter: only rows exposing during the ~2 ms flash saw it.
 // The flash light is lit for the whole rendered frame, so rows outside the band are pulled back down.
 float edge = 0.025;
 float band = smoothstep(FlashTop - edge, FlashTop + edge, UV.y) * (1.0 - smoothstep(FlashBottom - edge, FlashBottom + edge, UV.y));
 float fb = saturate(FlashBand);
-col *= lerp(1.0 - 0.45 * fb, 1.0 + 0.35 * fb, band);
+// Only brighten the band (pulling the other rows down read as a split screen, 2026-12-09).
+col *= 1.0 + 0.35 * fb * band;
 col += float3(0.10, 0.06, 0.02) * fb * band * (1.0 - saturate(luma));
 return saturate(col);
 """
 
 PARAMS = {
-    "K1": 0.25, "K2": 0.06, "Chroma": 0.5, "Vignette": 0.4, "EdgeSoft": 0.12,
+    "K1": 0.25, "K2": 0.06, "Chroma": 0.5, "Vignette": 0.4, "CornerMask": 0.5, "EdgeSoft": 0.12,
     "Noise": 0.3, "Sharpen": 0.3, "Compression": 0.08, "HighlightClip": 0.6,
     "FlashBand": 0.0, "FlashTop": 0.0, "FlashBottom": 1.0,
     "NearBlurPx": 2.5, "NearAtCm": 35.0, "FocusCm": 300.0,

@@ -753,10 +753,12 @@ float ALFBodycamCharacter::PickFlashShutterMs() const
 void ALFBodycamCharacter::PlayShotFX(const FLFShotInfo& Shot)
 {
 	MuzzleFlash->ShutterMs = PickFlashShutterMs();
+	MuzzleFlash->MinLightLumens = GetBodycamSettings()->MuzzleLightLumens;
+	MuzzleFlash->LightTempK = GetBodycamSettings()->MuzzleLightTempK;
 	MuzzleFlash->Flash(Shot);
 	if (IsLocallyControlled())
 	{
-		BodycamRig->AddExposurePump(-0.6f);
+		BodycamRig->AddExposurePump(GetBodycamSettings()->ShotExposureDipEV);
 	}
 }
 

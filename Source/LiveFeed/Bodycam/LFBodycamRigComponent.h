@@ -120,6 +120,8 @@ private:
 	FRotator WeaponCameraKick = FRotator::ZeroRotator;
 	float WeaponCameraBackCm = 0.f;
 	float ExposurePump = 0.f;
+	double ExposureHoldUntil = -1.0;
+	void ApplyShotExposure(FPostProcessSettings& PP) const;
 	void ApplyAnimatedGripOffset(const ALFBodycamCharacter& Character);
 
 	FLFAngularSpring LookSpring;
