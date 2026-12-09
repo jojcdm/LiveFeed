@@ -24,5 +24,7 @@ void ULFBodycamSettings::ApplyHandgunRecoil(ULFWeaponProfile& Profile) const
 	Profile.YawSpreadDeg = KickYawRandomDeg;
 	Profile.CameraFlinchDeg = CameraFlinchDeg;
 	Profile.CameraFlinchRollDeg = CameraFlinchRollDeg;
+	Profile.CameraFlinchSeconds = CameraFlinchSeconds;
+	Profile.RiseSpread = FlipRandomFraction;
 	Profile.CameraShakeDeg = CameraShakeDeg;
 }

@@ -261,7 +261,8 @@ bool FLFObstructionWallTest::RunTest(const FString&)
 		const FVector M = Char->GetPosedMuzzle();
 		AddInfo(FString::Printf(TEXT("wall %.0f cm short of the free muzzle: obstruction %.2f, muzzle %.1f cm in front of the wall face (free %.1f cm past it)"),
 			Short, Char->GetObstructionAlpha(), Face - M.X, Short));
-		bPulled |= Char->GetObstructionAlpha() > 0.3f;
+		// The wall tuck (camera sphere trace) now usually gets there first and keeps the barrel sweep clear.
+		bPulled |= Char->GetObstructionAlpha() > 0.3f || Char->GetWallTuckAlpha() > 0.3f;
 		TestTrue(FString::Printf(TEXT("wall %.0f cm short: the muzzle stays out of the wall"), Short), M.X <= Face + 0.5f);
 		TestTrue(FString::Printf(TEXT("wall %.0f cm short: muzzle tipped up"), Short), M.Z > Free.Z);
 		Wall->Destroy();

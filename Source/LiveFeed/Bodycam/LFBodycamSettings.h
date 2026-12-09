@@ -126,9 +126,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0.3", ClampMax="1"))
 	float CrouchStrideScale = 0.7f;
 
-	/** Vertical dip kick per footfall. */
+	/** Vertical dip kick per footfall (the heel strike; the step spring brings it back up smoothly). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="5"))
-	float StepDipCm = 0.8f;
+	float StepDipCm = 1.5f;   // 0.8 -> 1.5 (2026-12-09, Jack's list 2); step rates stay the measured 1.5 / 3.75 Hz
 
 	/** Sideways shift towards the planted foot. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="5"))
@@ -152,7 +152,7 @@ public:
 
 	/** Roll towards the planted foot. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="5"))
-	float StepRollDegrees = 0.9f;   // 0.5 -> 0.9 (2026-12-09): heavier steps
+	float StepRollDegrees = 1.0f;   // 0.9 -> 1.0 (2026-12-09, Jack's list 2)
 
 	/** Pitch jolt per footfall (random direction bias). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="5"))
@@ -289,11 +289,18 @@ public:
 	float LensFlareThreshold = 16.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="4"))
-	float Bloom = 1.1f;
+	float Bloom = 0.9f;   // 1.1 -> 0.9 (2026-12-09, Jack's list 2)
 
 	/** Only light brighter than this blooms (Gemini spec: 0.75). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="8"))
-	float BloomThreshold = 0.75f;
+	float BloomThreshold = 1.3f;   // 0.75 -> 1.3 (2026-12-09, Jack's list 2)
+
+	/** Smudges on the lens window that light up around bright lights (T_LensDirt) and how strongly. 0 = clean. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="10"))
+	float LensDirtIntensity = 3.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens")
+	TSoftObjectPtr<UTexture> LensDirtMask = TSoftObjectPtr<UTexture>(FSoftObjectPath(TEXT("/Game/LiveFeed/Bodycam/T_LensDirt.T_LensDirt")));
 
 	/** Brightest value (after exposure) that feeds the dirty-lens bloom. Without a cap a clipped hotspot a few cm from
 	 *  a wall is hundreds of times over white and its glow covers the frame in a solid white blob. 0 = no cap. */
@@ -446,7 +453,18 @@ public:
 
 	/** Tone curve toe: lower crushes the blacks harder (Gemini spec: 0.68). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="1"))
-	float FilmToe = 0.6f;
+	float FilmToe = 0.65f;   // 0.6 -> 0.65 (2026-12-09, Jack's list 2)
+
+	/** Tone curve slope and shoulder (2026-12-09, Jack's list 2). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="1"))
+	float FilmSlope = 0.92f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="1"))
+	float FilmShoulder = 0.22f;
+
+	/** The engine's film grain on top of the footage look's sensor noise (2026-12-09, Jack's list 2). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="1"))
+	float FilmGrain = 0.22f;
 
 	/** Cool steel-grey cast: red gain 1 - this, blue gain 1 + this. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="-0.2", ClampMax="0.2"))
@@ -495,20 +513,20 @@ public:
 	float FlashlightLumens = 600.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="1000", ClampMax="12000"))
-	float FlashlightTemperature = 4900.f;
+	float FlashlightTemperature = 6000.f;   // 4900 -> 6000 K (2026-12-09, Jack's list 2)
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="1", ClampMax="60"))
-	float FlashlightInnerCone = 3.f;
+	float FlashlightInnerCone = 6.f;   // hotspot 3/10 -> 6/14 deg (2026-12-09, Jack's list 2)
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="1", ClampMax="80"))
-	float FlashlightOuterCone = 10.f;
+	float FlashlightOuterCone = 14.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="100", ClampMax="10000"))
 	float FlashlightRange = 4000.f;
 
 	/** Outer half-angle of the reflector spill, in degrees. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="10", ClampMax="89"))
-	float FlashlightSpillCone = 36.f;   // 29 -> 36, edge 4 -> 24 deg, spill 0.55 -> 0.35 (2026-12-09, Jack's notes: no hard cut-out circle)
+	float FlashlightSpillCone = 48.f;   // 36 -> 48 (2026-12-09, Jack's list 2); before that 29 -> 36, edge 4 -> 24 deg, spill 0.55 -> 0.35 (2026-12-09, Jack's notes: no hard cut-out circle)
 
 	/** Angular width of the spill's feathered outer rim. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0.5", ClampMax="30"))
@@ -517,6 +535,20 @@ public:
 	/** How strongly the weapon light bounces off what it hits and lights the room around it (Lumen; 1 = physical). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="8"))
 	float FlashlightBounce = 1.5f;
+
+	/** Candela mode (2026-12-09, Jack's list 2): the hotspot and the spill set directly in candela (0 = share FlashlightLumens by
+	 *  FlashlightSpillFraction instead). The spill's inner cone is FlashlightSpillInnerCone; it casts no shadows. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="200000"))
+	float FlashlightHotspotCandela = 15000.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="50000"))
+	float FlashlightSpillCandela = 2200.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="80"))
+	float FlashlightSpillInnerCone = 18.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon")
+	bool bFlashlightSpillShadows = false;
 
 	/** Fraction of the total output carried by the broad spill. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="0.9"))
@@ -688,14 +720,61 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
 	bool bFreeAim = true;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="15"))
-	float FreeAimYawDeg = 4.f;
+	/** The chest-camera (hip) window: 4 x 2.5 -> 10 x 6 deg (2026-12-09, Jack's list 2). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="20"))
+	float FreeAimYawDeg = 10.f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="15"))
-	float FreeAimPitchDeg = 2.5f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="20"))
+	float FreeAimPitchDeg = 6.f;
+
+	/** The window's edge is soft: over its outer fraction the view already takes a growing share of the movement
+	 *  (none at the inner edge, all of it at the limit), so the turn doesn't start with a jolt. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="0.5"))
+	float FreeAimSoftBleed = 0.18f;
+
+	/** The window in sight view (ADS), yaw and pitch, degrees: small but never zero, so the gun still leads. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0.5", ClampMax="10"))
+	float FreeAimSightYawDeg = 3.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0.5", ClampMax="10"))
+	float FreeAimSightPitchDeg = 2.f;
+
+	/** The gun's turn onto its aim as a spring: stiffness (1/s^2) and damping (1/s). ~190 / 21 settles in ~0.3 s with
+	 *  a slight overshoot. Stiffness 0 = the older critically damped AimConvergeOmega. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="2000"))
+	float AimSpringStiffness = 190.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="100"))
+	float AimSpringDamping = 21.f;
+
+	/** Sight view: the gun comes up this far past the sight line and settles back (degrees of pitch). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="5"))
+	float SightSettleOvershootDeg = 1.5f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="20"))
 	float FreeAimFollowRate = 1.5f;
+
+	/** Wall tuck (2026-12-09, Jack's list 2): a sphere (WallTuckRadiusCm) swept WallTuckLengthCm straight out of the
+	 *  camera; a wall WallTuckNearCm away or closer tucks the gun fully, none within WallTuckLengthCm not at all.
+	 *  Tucked, the gun moves WallTuckOffsetCm in the view's frame (X ahead, Z up) and tips WallTuckPitchDeg up. The
+	 *  shoulder-to-muzzle sweep (ObstructionMaxRetractCm etc.) still keeps it out of the wall after that. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	bool bWallTuck = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="1", ClampMax="30"))
+	float WallTuckRadiusCm = 8.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="20", ClampMax="200"))
+	float WallTuckLengthCm = 70.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="100"))
+	float WallTuckNearCm = 25.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	FVector WallTuckOffsetCm = FVector(-18.f, 0.f, -8.f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="60"))
+	float WallTuckPitchDeg = 25.f;
 
 	/** Weapon obstruction: a sweep from the shoulders to the muzzle (plus ObstructionMarginCm) finds walls, doors and
 	 *  people in the way. The gun then comes back along the barrel, up to ObstructionMaxRetractCm, and tips its muzzle
@@ -903,6 +982,24 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="10000"))
 	float MuzzleLightTempK = 3000.f;
 
+	/** The shot's light as a fixed point light instead (2026-12-09, Jack's list 2): candela, radius (cm), colour and
+	 *  how long it stays, s. 0 candela = the lumens above with the bodycam-frame model. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="200000"))
+	float MuzzleLightCandela = 4000.f;   // spec 12000 whited out the whole booth for two frames (Saved/Batch_JackList2/sheet_flash2.png)
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="50", ClampMax="5000"))
+	float MuzzleLightRadiusCm = 500.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	FLinearColor MuzzleLightColor = FLinearColor(FColor(0xFF, 0xBE, 0x78));
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0.005", ClampMax="0.2"))
+	float MuzzleLightSeconds = 0.035f;
+
+	/** How long the jagged flame shows (M_MuzzleStar), s: about two frames. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0.005", ClampMax="0.2"))
+	float MuzzleFlameSeconds = 0.03f;
+
 	/** Fired cases stay on the floor; past this many the oldest goes. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="500"))
 	int32 BrassMaxOnFloor = 80;
@@ -918,11 +1015,15 @@ public:
 
 	/** Muzzle flip of one shot, two-handed and calm, deg. An average officer ~8-10; a trained crush grip ~6. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="1", ClampMax="30"))
-	float FlipPeakDeg = 9.f;
+	float FlipPeakDeg = 3.75f;   // 9 -> 3.75 +- 20% = 3.0-4.5 deg (2026-12-09, Jack's list 2: spec values until real footage)
+
+	/** Shot-to-shot spread of the flip, +- this fraction. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="0", ClampMax="0.6"))
+	float FlipRandomFraction = 0.2f;
 
 	/** Time from the shot to the top of the flip, ms. Real handgun flip is quick: 35-45 ms. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="25", ClampMax="150"))
-	float FlipPeakMs = 32.f;   // 40 -> 32 (2026-12-09, Jack's notes: a sharper, snappier kick)
+	float FlipPeakMs = 35.f;   // 32 -> 35 ms snap (2026-12-09, Jack's list 2: spec values until real footage)
 
 	/** Damping of the return: 1 = straight back with no bounce (stiff); 0.45-0.55 = swings ~1-2 deg below the aim point
 	 *  and wobbles once or twice before settling. */
@@ -931,7 +1032,7 @@ public:
 
 	/** Time from the top of the flip until the muzzle is first back within 10% of it, ms (calm). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="20", ClampMax="1000"))
-	float FlipReturnMs = 70.f;
+	float FlipReturnMs = 180.f;   // 70 -> 180 ms spring return (2026-12-09, Jack's list 2: spec values until real footage)
 
 	/** Flip and return time at full heart rate (stress, exertion). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="1", ClampMax="40"))
@@ -942,28 +1043,32 @@ public:
 
 	/** How far the hands and gun come back toward the chest, cm (the elbows give with it). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="0", ClampMax="10"))
-	float KickBackCm = 4.f;
+	float KickBackCm = 2.5f;   // 4 -> 2.5 (2026-12-09, Jack's list 2: spec values until real footage)
 
 	/** Gun cant (roll) per shot, deg: average and +/- random. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="-10", ClampMax="10"))
-	float CantDeg = 1.f;
+	float CantDeg = 0.f;   // +-2.5 deg roll (2026-12-09, Jack's list 2: spec values until real footage)
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="0", ClampMax="10"))
-	float CantRandomDeg = 3.f;   // 1.5 -> 3 (2026-12-09): each shot rolls the gun differently
+	float CantRandomDeg = 2.5f;
 
 	/** Sideways kick per shot, deg: average (to the strong side) and +/- random. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="-5", ClampMax="5"))
-	float KickYawDeg = 0.8f;
+	float KickYawDeg = 0.3f;   // 0.3 +- 1.5 = -1.2..+1.8 deg (2026-12-09, Jack's list 2: spec values until real footage)
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="0", ClampMax="5"))
-	float KickYawRandomDeg = 1.2f;   // 0.6 -> 1.2: less purely vertical
+	float KickYawRandomDeg = 1.5f;
 
 	/** The body's flinch seen by the chest camera, deg pitch at the flip's peak and roll; and a quick 1-2 frame shake. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="0", ClampMax="5"))
-	float CameraFlinchDeg = 0.8f;   // 0.45 -> 0.8 (2026-12-09): a visible jolt into the chest camera
+	float CameraFlinchDeg = 0.4f;   // 0.8 -> 0.4 (2026-12-09, Jack's list 2: spec values until real footage)
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="0", ClampMax="5"))
-	float CameraFlinchRollDeg = 0.6f;
+	float CameraFlinchRollDeg = 0.2f;   // 0.6 -> 0.2, random side per shot
+
+	/** How long the chest jolt lasts, s (a half-sine bump per shot). 0 = it follows the gun's flip instead. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="0", ClampMax="0.5"))
+	float CameraFlinchSeconds = 0.09f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="12 Handgun Recoil", meta=(ClampMin="0", ClampMax="5"))
 	float CameraShakeDeg = 0.35f;
@@ -1084,7 +1189,7 @@ public:
 
 	/** Eye-to-chest blend time when raising or lowering the gun in sight view. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="15 Sight View", meta=(ClampMin="0.05", ClampMax="1"))
-	float SightViewSeconds = 0.25f;
+	float SightViewSeconds = 0.2f;   // 0.25 -> 0.2 (2026-12-09, Jack's list 2)
 
 	/** Rear sight distance from the eye in sight view (arms nearly straight). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="15 Sight View", meta=(ClampMin="35", ClampMax="80"))
@@ -1117,14 +1222,23 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="16 Aim Lag", meta=(ClampMin="0.05", ClampMax="1"))
 	float LagAngularScale = 0.45f;
 
-	/** Where the gun turns when it lags, cm ahead of the rear sight along the barrel (16 = about the muzzle of a
-	 *  full-size pistol): the grip end swings, the muzzle stays near the view. */
+	/** Where the gun turns when it lags, cm ahead of the rear sight along the barrel. -12 = about the right wrist
+	 *  (2026-12-09, Jack's list 2): the muzzle swings and the front sight drifts against the rear when turning and
+	 *  strafing. 16 = about the muzzle: the grip end swings, the muzzle stays near the view. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="16 Aim Lag", meta=(ClampMin="-40", ClampMax="40"))
-	float LagPivotForwardCm = 16.f;
+	float LagPivotForwardCm = -12.f;
 
 	/** Movement sway and strafe lag (1 = about 0.7 deg bob and 1 deg side drift per stride at walking pace). 0 = off. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="16 Aim Lag", meta=(ClampMin="0", ClampMax="3"))
 	float MoveSwayScale = 1.f;
+
+	/** The gun lags sideways when a strafe starts or stops (and swings back), up to this many cm (2026-12-09, Jack's
+	 *  list 2). It follows the change of sideways speed at WeaponStrafeLagRate (1/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="16 Aim Lag", meta=(ClampMin="0", ClampMax="5"))
+	float WeaponStrafeLagCm = 1.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="16 Aim Lag", meta=(ClampMin="0.5", ClampMax="30"))
+	float WeaponStrafeLagRate = 6.f;
 
 	/** Where the gun sits in the gun hand, cm, in the gun's frame (X across, Y along the barrel, Z up): negative Z
 	 *  lowers the gun so the web of the hand is high under the beavertail and the fingers wrap the grip. */

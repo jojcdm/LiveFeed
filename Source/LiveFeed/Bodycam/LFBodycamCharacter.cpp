@@ -43,6 +43,7 @@
 #include "PhysicalMaterials/PhysicalMaterial.h"
 #include "Engine/DirectionalLight.h"
 #include "Components/LightComponent.h"
+#include "Weapon/LFFreeAim.h"
 
 namespace LFSightView
 {
@@ -491,15 +492,21 @@ void ALFBodycamCharacter::ApplyFlashlightSettings()
 	const float Inner = FMath::Clamp(S->FlashlightInnerCone, 0.f, 86.f);
 	const float Outer = FMath::Clamp(S->FlashlightOuterCone, Inner + 0.5f, 87.f);
 	const float Spill = FMath::Clamp(S->FlashlightSpillCone, Outer + 1.f, 89.f);
-	const float SpillInner = FMath::Clamp(Spill - S->FlashlightSpillEdgeDegrees, 0.f, Spill - 0.5f);
+	const bool bCandela = S->FlashlightHotspotCandela > 0.f;
+	const float SpillInner = bCandela ? FMath::Clamp(S->FlashlightSpillInnerCone, 0.f, Spill - 0.5f)
+		: FMath::Clamp(Spill - S->FlashlightSpillEdgeDegrees, 0.f, Spill - 0.5f);
 	const auto EffectiveSolidAngle = [](float InnerDegrees, float OuterDegrees)
 	{
 		const float InnerCos = FMath::Cos(FMath::DegreesToRadians(InnerDegrees));
 		const float OuterCos = FMath::Cos(FMath::DegreesToRadians(OuterDegrees));
 		return 2.f * PI * (1.f - InnerCos + (InnerCos - OuterCos) / 3.f);
 	};
-	const float MainCd = S->FlashlightLumens * (1.f - S->FlashlightSpillFraction) / EffectiveSolidAngle(Inner, Outer);
-	const float SpillCd = S->FlashlightLumens * S->FlashlightSpillFraction / EffectiveSolidAngle(SpillInner, Spill);
+	const float MainCd = bCandela ? S->FlashlightHotspotCandela
+		: S->FlashlightLumens * (1.f - S->FlashlightSpillFraction) / EffectiveSolidAngle(Inner, Outer);
+	const float SpillCd = bCandela ? S->FlashlightSpillCandela
+		: S->FlashlightLumens * S->FlashlightSpillFraction / EffectiveSolidAngle(SpillInner, Spill);
+	Flashlight->SetCastShadows(true);
+	FlashlightSpill->SetCastShadows(!bCandela || S->bFlashlightSpillShadows);
 
 	for (USpotLightComponent* L : { Flashlight.Get(), FlashlightSpill.Get() })
 	{
@@ -764,6 +771,11 @@ void ALFBodycamCharacter::PlayShotFX(const FLFShotInfo& Shot)
 	MuzzleFlash->ShutterMs = PickFlashShutterMs();
 	MuzzleFlash->MinLightLumens = GetBodycamSettings()->MuzzleLightLumens;
 	MuzzleFlash->LightTempK = GetBodycamSettings()->MuzzleLightTempK;
+	MuzzleFlash->LightCandela = GetBodycamSettings()->MuzzleLightCandela;
+	MuzzleFlash->LightRadiusCm = GetBodycamSettings()->MuzzleLightRadiusCm;
+	MuzzleFlash->LightColor = GetBodycamSettings()->MuzzleLightColor;
+	MuzzleFlash->LightSeconds = GetBodycamSettings()->MuzzleLightSeconds;
+	MuzzleFlash->FlameSeconds = GetBodycamSettings()->MuzzleFlameSeconds;
 	MuzzleFlash->Flash(Shot);
 	if (IsLocallyControlled())
 	{
@@ -1070,10 +1082,13 @@ void ALFBodycamCharacter::Input_Look(const FInputActionValue& Value)
 	Look.Y = S->bInvertLookY ? -Look.Y : Look.Y;
 	if (S->bFreeAim && bHandgun && AimAlpha > 0.5f)
 	{
-		// Free aim: the gun takes the movement first, inside its window; only what goes past turns the view.
-		const FVector2D Want = FreeAim + Look;
-		FreeAim = FVector2D(FMath::Clamp(Want.X, -S->FreeAimYawDeg, S->FreeAimYawDeg), FMath::Clamp(Want.Y, -S->FreeAimPitchDeg, S->FreeAimPitchDeg));
-		Look = Want - FreeAim;
+		// Free aim: the gun takes the movement first, inside its window; only what goes past turns the view. The
+		// window is smaller in sight view, and its edge soft (FreeAimSoftBleed).
+		const FVector2D Limit(FMath::Lerp(S->FreeAimYawDeg, S->FreeAimSightYawDeg, SightAlpha),
+			FMath::Lerp(S->FreeAimPitchDeg, S->FreeAimSightPitchDeg, SightAlpha));
+		FVector2D ToView;
+		FreeAim = LFFreeAim::Take(FreeAim, Look, FVector2D(FMath::Max(Limit.X, 0.5f), FMath::Max(Limit.Y, 0.5f)), S->FreeAimSoftBleed, ToView);
+		Look = ToView;
 	}
 	FRotator Rot = Controller->GetControlRotation();
 	Rot.Yaw = FRotator::NormalizeAxis(Rot.Yaw + Look.X);
@@ -1836,9 +1851,26 @@ void ALFBodycamCharacter::UpdateReloadMagazines(float U, float D, const FTransfo
 	}
 }
 
-FTransform ALFBodycamCharacter::ApplyObstruction(const FTransform& Grip, const FTransform& BodyFrame, float DeltaSeconds)
+FTransform ALFBodycamCharacter::ApplyObstruction(const FTransform& InGrip, const FTransform& BodyFrame, float DeltaSeconds)
 {
 	const ULFBodycamSettings* S = GetBodycamSettings();
+	// Wall tuck first: from the camera, how close the wall ahead is; the gun goes back and tips up into compressed ready.
+	float TuckTarget = 0.f;
+	const FQuat ViewQ = GetAimRotation().Quaternion();
+	if (S->bWallTuck && bGunVisible && BodycamCamera && GetWorld())
+	{
+		const FVector From = BodycamCamera->GetComponentLocation();
+		FCollisionQueryParams P(SCENE_QUERY_STAT(LFWallTuck), false, this);
+		FHitResult Hit;
+		if (GetWorld()->SweepSingleByChannel(Hit, From, From + ViewQ.GetForwardVector() * S->WallTuckLengthCm, FQuat::Identity,
+			ECC_Visibility, FCollisionShape::MakeSphere(S->WallTuckRadiusCm), P))
+		{
+			TuckTarget = FLFObstruction::TuckAlpha(Hit.bStartPenetrating ? 0.f : Hit.Distance, S->WallTuckNearCm, S->WallTuckLengthCm);
+		}
+	}
+	WallTuckAlpha = FMath::FInterpTo(WallTuckAlpha, TuckTarget, DeltaSeconds, S->ObstructionBlendSpeed * (TuckTarget > WallTuckAlpha ? 1.5f : 1.f));
+	const float TuckEase = FMath::SmoothStep(0.f, 1.f, WallTuckAlpha);
+	const FTransform Grip = FLFObstruction::ApplyTuck(InGrip, TuckEase, ViewQ, S->WallTuckOffsetCm, S->WallTuckPitchDeg);
 	FVector MuzzleInGrip(0.f, 18.f, 0.f);
 	if (PistolMesh && PistolMesh->GetSkinnedAsset() && PistolMesh->DoesSocketExist(TEXT("Muzzle")))
 	{
@@ -1922,6 +1954,8 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 	SightRaw = FMath::FInterpConstantTo(SightRaw, bSightView && bAimHeld && bCanAim && IsLocallyControlled() ? 1.f : 0.f,
 		DeltaSeconds, 1.f / FMath::Max(S->SightViewSeconds, 0.05f));
 	SightAlpha = FMath::SmoothStep(0.f, 1.f, SightRaw);
+	// The sight-view settle: a bump of SightSettleOvershootDeg that peaks ~60 ms after the gun arrives and dies away.
+	SightSettleTime = SightRaw >= 1.f ? SightSettleTime + DeltaSeconds : 0.f;
 	// The trigger finger pulls through the trigger's travel while fire is held, and lets it reset on release.
 	TriggerPull = FMath::FInterpConstantTo(TriggerPull, bFireHeld && bCanAim && AimAlpha > 0.5f ? 1.f : 0.f, DeltaSeconds, 1.f / 0.04f);
 
@@ -1999,7 +2033,16 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 			AimPoint = GetWorld()->LineTraceSingleByChannel(Hit, CamLoc, End, ECC_Visibility, Params) ? Hit.ImpactPoint : End;
 		}
 		const float AngScale = FMath::Clamp(S->LagAngularScale, 0.05f, 1.f);
-		FVector Barrel = AimSpring.Step(AimPoint - Sight, DeltaSeconds, S->AimConvergeOmega / AngScale);
+		FVector Barrel = S->AimSpringStiffness > 0.f
+			? AimSpring.Step(AimPoint - Sight, DeltaSeconds, S->AimSpringStiffness / (AngScale * AngScale), S->AimSpringDamping / AngScale)
+			: AimSpring.Step(AimPoint - Sight, DeltaSeconds, S->AimConvergeOmega / AngScale);
+		if (SightSettleTime > 0.f && S->SightSettleOvershootDeg > 0.f)
+		{
+			const float X = SightSettleTime / 0.06f;
+			const float Bump = S->SightSettleOvershootDeg * X * FMath::Exp(1.f - X);
+			const FVector Side = FVector::CrossProduct(Barrel, Up).GetSafeNormal();
+			Barrel = FQuat(Side, FMath::DegreesToRadians(-Bump)).RotateVector(Barrel);
+		}
 		FVector Sight2 = Sight, Up2 = Up;
 		{
 			// The gun's weight: it trails the view when turning and drifts with the stride (see FLFAimLag). It turns
@@ -2021,7 +2064,11 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 			const FVector Trail = Pivot + LagQ.RotateVector(Sight - Pivot) - Sight;
 			const FQuat TurnQ = FQuat::Slerp(FQuat::Identity, LagQ, AngScale);
 			const FVector Front = Sight + Barrel.GetSafeNormal() * S->LagPivotForwardCm;
-			Sight2 = Front + TurnQ.RotateVector(Sight - Front) + Trail;
+			// Strafe start / stop: the gun trails the change of sideways speed by up to WeaponStrafeLagCm.
+			const float Vy = FVector::DotProduct(V, Right);
+			StrafeLagVel = FMath::FInterpTo(StrafeLagVel, Vy, DeltaSeconds, S->WeaponStrafeLagRate);
+			const float LagCm = FMath::Clamp((StrafeLagVel - Vy) / FMath::Max(S->WalkSpeed, 1.f), -1.f, 1.f) * S->WeaponStrafeLagCm;
+			Sight2 = Front + TurnQ.RotateVector(Sight - Front) + Trail + Right * LagCm;
 			Barrel = TurnQ.RotateVector(Barrel);
 			Up2 = TurnQ.RotateVector(Up);
 		}
@@ -2217,6 +2264,17 @@ bool ALFBodycamCharacter::GetLF9Grip(FTransform& OutFrame, float& OutStrong, flo
 	OutFrame = GetPistolMeshRelative() * HandgunGrip;
 	OutStrong = 1.f;
 	OutSupport = SupportOnGun;
+	return true;
+}
+
+bool ALFBodycamCharacter::GetLF9SupportSocket(FVector& OutPalmInMesh) const
+{
+	static const FName Socket(TEXT("VB_ik_hand_l"));
+	if (!bLF9 || !PistolMesh || !PistolMesh->DoesSocketExist(Socket))
+	{
+		return false;
+	}
+	OutPalmInMesh = PistolMesh->GetSocketTransform(Socket, RTS_Component).GetLocation();
 	return true;
 }
 

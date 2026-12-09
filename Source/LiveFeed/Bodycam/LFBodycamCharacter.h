@@ -83,6 +83,10 @@ public:
 	/** Handgun IK targets for this frame (world): the HandGrip_R socket transform the gun should be at, the support
 	 *  hand's target when off the gun, and how much the support hand is on the gun (1 = two-handed grip). */
 	bool GetHandgunIK(FTransform& OutGrip, FVector& OutSupportHand, float& OutSupportOnGun) const;
+
+	/** Where the support palm goes on the LF-9's frame (cm, the gun mesh's own space): its VB_ik_hand_l socket, if the
+	 *  mesh has one (Scripts/add_lf9_support_socket.py; 2026-12-09, Jack's list 2). False = no socket. */
+	bool GetLF9SupportSocket(FVector& OutPalmInMesh) const;
 	/** World targets for the trigger finger's pad and the two thumb tips, with how far to apply them (0..1). */
 	bool GetFingerTargets(FVector& OutTrigger, FVector& OutSupportThumb, FVector& OutStrongThumb, float& OutWeight, float& OutThumbWeight) const;
 	/** The LF-9 is the pistol in the hands (bUseLF9 and its mesh loaded). */
@@ -149,6 +153,9 @@ public:
 	ULFWeaponDynamicsComponent* GetWeaponDynamics() const { return WeaponDynamics; }
 	/** 0..1: how far the gun is pulled back and tipped up by something in front of the muzzle (wall, door, person). */
 	float GetObstructionAlpha() const { return ObstructionAlpha; }
+
+	/** How far the gun is tucked into compressed ready by a wall ahead of the camera (0-1). */
+	float GetWallTuckAlpha() const { return WallTuckAlpha; }
 	/** Where the muzzle would be this frame with nothing in the way (world). */
 	FVector GetUnobstructedMuzzle() const { return UnobstructedMuzzle; }
 	/** Where the posed gun's muzzle is this frame, after obstruction (world). */
@@ -366,6 +373,7 @@ private:
 	bool bSightView = false;   // local, saved in GameUserSettings.ini
 	float SightRaw = 0.f;
 	float SightAlpha = 0.f;
+	float SightSettleTime = 0.f;   // seconds since the gun arrived in sight view (the settle overshoot)
 	float ElbowTuckAlpha = 0.f;
 	bool bLaserOn = false;   // local only: other players don't see this player's laser yet
 	int32 ShotCount = 0;
@@ -438,6 +446,8 @@ private:
 	float ChestCamAheadOfEyeCm = -3.6f;   // chest lens ahead of the eyes along the look (measured each frame)
 	FRotator AppliedSway = FRotator::ZeroRotator;   // the hold sway actually put on the gun this frame
 	float ObstructionAlpha = 0.f;         // 0..1 smoothed: how far a wall in front has pushed the gun back and up
+	float StrafeLagVel = 0.f;             // the sideways speed the gun's strafe lag trails behind (cm/s)
+	float WallTuckAlpha = 0.f;            // 0..1 smoothed: the camera-sweep wall tuck into compressed ready
 	float ObstructionTarget = 0.f;
 	FVector UnobstructedMuzzle = FVector::ZeroVector;
 	FVector PosedMuzzle = FVector::ZeroVector;

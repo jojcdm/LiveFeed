@@ -286,20 +286,45 @@ def build_debris():
     finish(mat, path)
 
 
+HOLE_HLSL = r"""
+// A torn hole (2026-12-09, Jack's list 2: no bright ring; a dark, jagged torn-paper mark). L: position in the mark's
+// own space (the engine cylinder: radius 50 around Z), R: a per-instance random number so no two tears match.
+float r = length(L.xy) / 50.0;
+float a = atan2(L.y, L.x);
+float tear = 0.72 + 0.12 * sin(a * 7.0 + R * 40.0) + 0.08 * sin(a * 13.0 + R * 91.0) + 0.06 * frac(sin(a * 31.0 + R * 17.0) * 4375.5);
+return r < tear ? 1.0 : 0.0;
+"""
+
+
+def jagged_mark(mat):
+    mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
+    mat.set_editor_property("used_with_instanced_static_meshes", True)
+    c = custom(mat, HOLE_HLSL, ["L", "R"], unreal.CustomMaterialOutputType.CMOT_FLOAT1, desc="Tear")
+    wp = MEL.create_material_expression(mat, unreal.MaterialExpressionWorldPosition, -900, 200)
+    tp = MEL.create_material_expression(mat, unreal.MaterialExpressionTransformPosition, -650, 200)
+    tp.set_editor_property("transform_source_type", unreal.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_WORLD)
+    tp.set_editor_property("transform_type", unreal.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_LOCAL)
+    MEL.connect_material_expressions(wp, "", tp, "")
+    MEL.connect_material_expressions(tp, "", c, "L")
+    MEL.connect_material_expressions(MEL.create_material_expression(mat, unreal.MaterialExpressionPerInstanceRandom, -650, 300), "", c, "R")
+    MEL.connect_material_property(c, "", unreal.MaterialProperty.MP_OPACITY_MASK)
+
+
 def build_hole():
-    # The hole itself: the dark gap through the paper (the cardboard backer far behind it is in shadow).
+    # The hole: near-black (#0C0C0C), fully rough, with a torn, jagged edge.
     path = f"{RANGE}/M_BulletHole"
     mat = new_material(RANGE, "M_BulletHole")
-    mat.set_editor_property("used_with_instanced_static_meshes", True)
-    MEL.connect_material_property(vector(mat, "Color", (0.05, 0.04, 0.03), -300, 0), "", unreal.MaterialProperty.MP_BASE_COLOR)
-    MEL.connect_material_property(scalar(mat, "Roughness", 1.0, -300, 120), "", unreal.MaterialProperty.MP_ROUGHNESS)
+    jagged_mark(mat)
+    MEL.connect_material_property(vector(mat, "Color", (0.0037, 0.0037, 0.0037), -300, 0), "", unreal.MaterialProperty.MP_BASE_COLOR)
+    MEL.connect_material_property(scalar(mat, "Roughness", 0.95, -300, 120), "", unreal.MaterialProperty.MP_ROUGHNESS)
     finish(mat, path)
-    # The torn ring of paper fibre around it: shows as a pale halo on the dark silhouette (as real holes do).
+    # The torn fibre round it. On the black silhouette it is now dark too (no pale halo); on the white paper the target
+    # sets it to the bullet-wipe grey.
     path = f"{RANGE}/M_BulletHoleRing"
     mat = new_material(RANGE, "M_BulletHoleRing")
-    mat.set_editor_property("used_with_instanced_static_meshes", True)
-    MEL.connect_material_property(vector(mat, "Color", (0.78, 0.75, 0.68), -300, 0), "", unreal.MaterialProperty.MP_BASE_COLOR)
-    MEL.connect_material_property(scalar(mat, "Roughness", 1.0, -300, 120), "", unreal.MaterialProperty.MP_ROUGHNESS)
+    jagged_mark(mat)
+    MEL.connect_material_property(vector(mat, "Color", (0.02, 0.019, 0.017), -300, 0), "", unreal.MaterialProperty.MP_BASE_COLOR)
+    MEL.connect_material_property(scalar(mat, "Roughness", 0.95, -300, 120), "", unreal.MaterialProperty.MP_ROUGHNESS)
     finish(mat, path)
 
 
@@ -734,15 +759,18 @@ else if (part == 3) { r = 0.5; }
 else if (part == 4) { c = polymerMag ? FrameColor.rgb : float3(0.05, 0.05, 0.055); r = polymerMag ? FrameRough : 0.5; }
 c *= 1.0 + (smudge - 0.5) * 0.18;
 r += (smudge - 0.5) * 0.12 + (grain - 0.5) * 0.06;
+// Jack's list 2 (2026-12-09): slide roughness held in 0.34-0.48, polymer frame in 0.58-0.72 (stipple at the top end).
+if (part == 1) { r = clamp(r, 0.34, 0.48); }
+else if (part == 0 || polymerMag) { r = clamp(r, 0.58, 0.70); }
 if (metal > 0.5) { c = lerp(c, float3(0.56, 0.57, 0.58), wear); r = lerp(r, 0.24, wear); }
 else { c = lerp(c, c * 2.2 + 0.012, wear * 0.6); r = lerp(r, 0.42, wear * 0.6); }
-r = lerp(r, 0.86, stip * 0.75);
+r = lerp(r, 0.72, stip * 0.75);
 c = lerp(c, float3(0.75, 0.8, 0.75), sdot);
 return float4(c, saturate(r));
 """
 
 LF9_METAL_HLSL = LF9_COMMON + r"""
-return metal * (1.0 - sdot);
+return metal * (part == 1 ? 0.9 : 1.0) * (1.0 - sdot);
 """
 
 LF9_NORMAL_HLSL = LF9_COMMON + r"""
@@ -769,7 +797,7 @@ def build_lf9_material():
     pre = MEL.create_material_expression(mat, unreal.MaterialExpressionPreSkinnedPosition, -1400, 550)
     vi = MEL.create_material_expression(mat, unreal.MaterialExpressionVertexInterpolator, -1200, 550)
     MEL.connect_material_expressions(pre, "", vi, "")
-    params = [("Part", 0.0), ("WearAmount", 0.8), ("Stipple", 0.35), ("FrameRough", 0.62), ("SlideRough", 0.42), ("DotGlow", 8.0)]
+    params = [("Part", 0.0), ("WearAmount", 0.8), ("Stipple", 0.35), ("FrameRough", 0.65), ("SlideRough", 0.41), ("DotGlow", 1.0)]
     vparams = [("FrameColor", (0.022, 0.022, 0.024)), ("SlideColor", (0.075, 0.075, 0.08)),
                ("BarrelColor", (0.30, 0.26, 0.19)), ("DotColor", (0.25, 1.0, 0.35))]
     names = ["W", "St", "P"] + [n for n, _ in params] + [n for n, _ in vparams]

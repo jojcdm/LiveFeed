@@ -641,6 +641,21 @@ FRotator ULFWeaponDynamicsComponent::GetCameraKick() const
 	const double Flip = Rise * PitchGain / FMath::Max(P.MuzzleRiseDeg, 0.01f);
 	FRotator K(Flip * P.CameraFlinchDeg, Side * PitchGain / FMath::Max(P.MuzzleRiseDeg, 0.01f) * P.CameraFlinchDeg,
 		FMath::Sign(Roll) * FMath::Min(FMath::Abs(Flip), 2.0) * P.CameraFlinchRollDeg);
+	if (P.CameraFlinchSeconds > 0.f)
+	{
+		// A short jolt of its own per shot: up, and rolled to a side picked by the shot's shake phase.
+		K = FRotator::ZeroRotator;
+		for (const FShot& S : Shots)
+		{
+			const double Age = SimTime - S.StartTime;
+			if (Age >= 0.0 && Age < P.CameraFlinchSeconds)
+			{
+				const double B = FMath::Sin(UE_DOUBLE_PI * Age / P.CameraFlinchSeconds);
+				K.Pitch += B * P.CameraFlinchDeg;
+				K.Roll += B * P.CameraFlinchRollDeg * (FMath::Sin(S.ShakePhase) >= 0.0 ? 1.0 : -1.0);
+			}
+		}
+	}
 	for (const FShot& S : Shots)
 	{
 		const double Age = SimTime - S.StartTime;

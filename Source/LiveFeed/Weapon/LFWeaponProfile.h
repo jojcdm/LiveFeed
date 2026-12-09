@@ -215,6 +215,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Shooter", meta=(ClampMin="0", ClampMax="5"))
 	float CameraFlinchRollDeg = 0.f;
 
+	/** If above 0: the flinch is its own half-sine bump of this many seconds per shot (pitch up CameraFlinchDeg, roll
+	 *  CameraFlinchRollDeg to a random side) instead of following the gun's flip. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Shooter", meta=(ClampMin="0", ClampMax="0.5"))
+	float CameraFlinchSeconds = 0.f;
+
 	/** A quick shake of the chest camera at the shot (~30 Hz, gone in ~60 ms: one or two frames), deg. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Shooter", meta=(ClampMin="0", ClampMax="5"))
 	float CameraShakeDeg = 0.f;

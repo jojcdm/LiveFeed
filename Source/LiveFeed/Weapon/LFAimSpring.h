@@ -23,6 +23,12 @@ struct FLFAimSpring
 	/** Omega in rad/s (settles to ~2% in about 5.8 / Omega seconds). */
 	const FVector& Step(const FVector& Target, float DeltaSeconds, float Omega)
 	{
+		return Step(Target, DeltaSeconds, Omega * Omega, 2.f * Omega);
+	}
+
+	/** A spring of the given stiffness (1/s^2) and damping (1/s): below 2 * sqrt(Stiffness) it overshoots a little. */
+	const FVector& Step(const FVector& Target, float DeltaSeconds, float Stiffness, float Damping)
+	{
 		constexpr double Dt = 0.001;
 		const FVector T = Target.GetSafeNormal();
 		if (T.IsNearlyZero())
@@ -33,7 +39,7 @@ struct FLFAimSpring
 		while (Remainder >= Dt - 1e-9)
 		{
 			Remainder -= Dt;
-			const FVector Accel = (T - Dir) * (Omega * Omega) - Vel * (2.0 * Omega);
+			const FVector Accel = (T - Dir) * double(Stiffness) - Vel * double(Damping);
 			Vel += Accel * Dt;
 			Dir = (Dir + Vel * Dt).GetSafeNormal();
 			Vel -= Dir * FVector::DotProduct(Vel, Dir);   // stay on the unit sphere

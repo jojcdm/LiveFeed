@@ -65,10 +65,20 @@ fixture_mat = EAL.load_asset(f"{R}/M_RangeFixture")
 # Shell.
 box("Floor", (MID_X, 0, -10), (LEN, 2 * HALF_W + 40, 20), concrete)
 box("Ceiling", (MID_X, 0, HEIGHT + 10), (LEN, 2 * HALF_W + 40, 20), ceiling)
-box("Wall_L", (MID_X, -HALF_W - 10, HEIGHT / 2), (LEN, 20, HEIGHT), wall)
-box("Wall_R", (MID_X, HALF_W + 10, HEIGHT / 2), (LEN, 20, HEIGHT), wall)
-box("Wall_Rear", (LENGTH_FRONT - 10, 0, HEIGHT / 2), (20, 2 * HALF_W, HEIGHT), wall)
-box("Wall_Back", (LENGTH_BACK + 10, 0, HEIGHT / 2), (20, 2 * HALF_W, HEIGHT), steel)
+# The walls run 20 cm down into the floor slab (2026-12-09, Jack's list 2): no coincident faces at Z = 0, which left
+# black Lumen blotches along the wall/floor seams.
+SINK = 20.0
+box("Wall_L", (MID_X, -HALF_W - 10, (HEIGHT - SINK) / 2), (LEN, 20, HEIGHT + SINK), wall)
+box("Wall_R", (MID_X, HALF_W + 10, (HEIGHT - SINK) / 2), (LEN, 20, HEIGHT + SINK), wall)
+box("Wall_Rear", (LENGTH_FRONT - 10, 0, (HEIGHT - SINK) / 2), (20, 2 * HALF_W, HEIGHT + SINK), wall)
+box("Wall_Back", (LENGTH_BACK + 10, 0, (HEIGHT - SINK) / 2), (20, 2 * HALF_W, HEIGHT + SINK), steel)
+
+# A 10 cm dark rubber cove base along the foot of every wall (covers the seam, as on a real range).
+cove = mat("MI_Range_Berm")
+COVE_H, COVE_T = 10.0, 1.5
+box("Cove_L", (MID_X, -HALF_W + COVE_T / 2, COVE_H / 2), (LEN, COVE_T, COVE_H), cove, shadow=False, collide=False)
+box("Cove_R", (MID_X, HALF_W - COVE_T / 2, COVE_H / 2), (LEN, COVE_T, COVE_H), cove, shadow=False, collide=False)
+box("Cove_Rear", (LENGTH_FRONT + COVE_T / 2, 0, COVE_H / 2), (COVE_T, 2 * HALF_W, COVE_H), cove, shadow=False, collide=False)
 
 # Floor paint: firing line, and thin distance marks at 3, 7, 15 and 25 m.
 box("Line_Firing", (0, 0, 0.3), (10, 2 * HALF_W, 0.6), paint, shadow=False, collide=False)
@@ -117,11 +127,11 @@ for x in range(-450, 2700, 300):
         c.set_editor_property("intensity_units", unreal.LightUnits.LUMENS)
         c.set_intensity(4500.0)
         c.set_editor_property("use_temperature", True)
-        c.set_editor_property("temperature", 5000.0)
+        c.set_editor_property("temperature", 4400.0)
         c.set_editor_property("source_width", 120.0)
         c.set_editor_property("source_height", 12.0)
-        c.set_editor_property("barn_door_angle", 70.0)
-        c.set_editor_property("attenuation_radius", 1400.0)
+        c.set_editor_property("barn_door_angle", 60.0)
+        c.set_editor_property("attenuation_radius", 600.0)
         # Shadows only from the lights over the shooter and the near targets (cost).
         c.set_editor_property("cast_shadows", -150 <= x <= 750)
 

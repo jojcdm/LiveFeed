@@ -42,19 +42,39 @@ void ULFMuzzleFlashComponent::OnRegister()
 	Light->SetVisibility(false);
 	Light->RegisterComponent();
 
-	Flame = NewObject<UStaticMeshComponent>(Owner, NAME_None, RF_Transient);
-	Flame->SetupAttachment(this);
-	Flame->SetMobility(EComponentMobility::Movable);
-	Flame->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	Flame->SetCastShadow(false);
-	Flame->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere")));
-	if (UMaterialInterface* Mat = FlameMaterial.LoadSynchronous())
+	// The jagged flash (M_MuzzleStar on two planes) where it exists, else the older soft orb.
+	UMaterialInterface* Star = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/LiveFeed/Weapon/M_MuzzleStar.M_MuzzleStar"));
+	bStar = Star != nullptr;
+	auto MakeFlame = [this, Owner](UMaterialInterface* Mat, const TCHAR* Mesh, TObjectPtr<UMaterialInstanceDynamic>& OutMID)
 	{
-		FlameMID = UMaterialInstanceDynamic::Create(Mat, this);
-		Flame->SetMaterial(0, FlameMID);
+		UStaticMeshComponent* F = NewObject<UStaticMeshComponent>(Owner, NAME_None, RF_Transient);
+		F->SetupAttachment(this);
+		F->SetMobility(EComponentMobility::Movable);
+		F->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		F->SetCastShadow(false);
+		F->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, Mesh));
+		if (Mat)
+		{
+			OutMID = UMaterialInstanceDynamic::Create(Mat, this);
+			F->SetMaterial(0, OutMID);
+		}
+		F->SetVisibility(false);
+		F->RegisterComponent();
+		return F;
+	};
+	if (bStar)
+	{
+		Flame = MakeFlame(Star, TEXT("/Engine/BasicShapes/Plane.Plane"), FlameMID);
+		FlameSide = MakeFlame(Star, TEXT("/Engine/BasicShapes/Plane.Plane"), FlameSideMID);
+		if (FlameSideMID)
+		{
+			FlameSideMID->SetScalarParameterValue(TEXT("Along"), 1.f);
+		}
 	}
-	Flame->SetVisibility(false);
-	Flame->RegisterComponent();
+	else
+	{
+		Flame = MakeFlame(FlameMaterial.LoadSynchronous(), TEXT("/Engine/BasicShapes/Sphere.Sphere"), FlameMID);
+	}
 }
 
 void ULFMuzzleFlashComponent::Flash(const FLFShotInfo& Shot)
@@ -78,6 +98,40 @@ void ULFMuzzleFlashComponent::Flash(const FLFShotInfo& Shot)
 	DurationMs = D;
 	SizeCm = Shot.FlashSizeCm * (Shot.bSecondaryFlash ? 2.2f : 1.f);
 	Light->SetTemperature(LightTempK > 0.f ? LightTempK : Shot.FlashColorTempK);
+	if (LightCandela > 0.f)
+	{
+		Light->SetIntensityUnits(ELightUnits::Candelas);
+		Light->SetUseTemperature(false);
+		Light->SetLightColor(LightColor);
+		Light->SetAttenuationRadius(LightRadiusCm);
+		Light->SetIntensity(LightCandela);
+		Light->SetVisibility(true);
+	}
+	// A new random roll and spike pattern every shot.
+	const float Seed = FMath::FRandRange(0.f, 100.f);
+	const float RollDeg = FMath::FRandRange(0.f, 360.f);
+	if (bStar && Flame)
+	{
+		// The engine plane is 100 cm square facing +Z: turn it to face along the bore (local X), and the side plane to
+		// lie along it.
+		const float Sc = FMath::Max(SizeCm, 4.f) / 100.f;
+		Flame->SetRelativeRotation(FQuat(FVector::ForwardVector, FMath::DegreesToRadians(RollDeg)) * FRotator(90.f, 0.f, 0.f).Quaternion());
+		Flame->SetRelativeScale3D(FVector(Sc, Sc, 1.f));
+		Flame->SetRelativeLocation(FVector(1.f, 0.f, 0.f));
+		if (FlameSide)
+		{
+			FlameSide->SetRelativeRotation(FQuat(FVector::ForwardVector, FMath::DegreesToRadians(RollDeg + 90.f)));
+			FlameSide->SetRelativeScale3D(FVector(Sc * 1.3f, Sc * 0.7f, 1.f));
+			FlameSide->SetRelativeLocation(FVector(Sc * 40.f, 0.f, 0.f));
+		}
+		for (UMaterialInstanceDynamic* M : { FlameMID.Get(), FlameSideMID.Get() })
+		{
+			if (M)
+			{
+				M->SetScalarParameterValue(TEXT("Seed"), Seed);
+			}
+		}
+	}
 	Age = 0.f;
 	ShownFrame = -1;
 	ShowFrame(0);
@@ -137,12 +191,33 @@ void ULFMuzzleFlashComponent::ShowFrame(int32 Index)
 	// The light on the room: every shot lights the hands and the walls for a frame, then a dimmer one.
 	const float Floor = Index == 0 ? MinLightLumens : (Index == 1 ? MinLightLumens * 0.3f : 0.f);
 	const float Lumens = FMath::Max(PeakLumens * Level, Floor);
-	Light->SetIntensity(Lumens);
+	if (LightCandela <= 0.f)
+	{
+		Light->SetIntensity(Lumens);
+		Light->SetVisibility(Lumens > 0.f);
+	}
 	// The fireball itself only shows when the band covers the muzzle's own rows, so with a short daylight shutter most
 	// shots show no fireball at all.
-	Light->SetVisibility(Lumens > 0.f);
 	const bool bFlame = bValid && RowCaught(Frames[Index], Row);
-	if (Flame && Flame->GetStaticMesh())
+	if (bStar)
+	{
+		const bool bShow = bFlame && Level > 0.f && Age <= FlameSeconds;
+		for (UStaticMeshComponent* F : { Flame.Get(), FlameSide.Get() })
+		{
+			if (F)
+			{
+				F->SetVisibility(bShow);
+			}
+		}
+		for (UMaterialInstanceDynamic* M : { FlameMID.Get(), FlameSideMID.Get() })
+		{
+			if (M)
+			{
+				M->SetScalarParameterValue(TEXT("FlashIntensity"), FMath::Max(Level, 0.35f));
+			}
+		}
+	}
+	else if (Flame && Flame->GetStaticMesh())
 	{
 		// Engine sphere is 100 cm across: stretch along the bore (local X).
 		const float Len = SizeCm / 100.f;
@@ -174,6 +249,21 @@ void ULFMuzzleFlashComponent::TickComponent(float DeltaTime, ELevelTick TickType
 		return;
 	}
 	Age += DeltaTime;
+	// The fixed light and the jagged flame have their own (short) lifetimes.
+	if (LightCandela > 0.f && Age > LightSeconds)
+	{
+		Light->SetVisibility(false);
+	}
+	if (bStar && Age > FlameSeconds)
+	{
+		for (UStaticMeshComponent* F : { Flame.Get(), FlameSide.Get() })
+		{
+			if (F)
+			{
+				F->SetVisibility(false);
+			}
+		}
+	}
 	// Each bodycam frame stays on screen for one frame period, whatever the game's frame rate.
 	const int32 Frame = FMath::FloorToInt(Age * 1000.f / FramePeriodMs);
 	if (Frame != ShownFrame)
