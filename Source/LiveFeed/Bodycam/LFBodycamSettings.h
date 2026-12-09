@@ -316,8 +316,12 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="0.1", ClampMax="20"))
 	float AdaptBrightSpeed = 8.f;   // real Axon: a weapon light on a near wall blows white ~3 frames, then recovers
 
+	/** Exposure compensation, EV. 1.5 measured against the six CPD Axon Body 3 clips (Scripts/bwc_look_stats.py,
+	 *  2026-12-09): their lit frames have a median brightness of 67-85 and whites of 160-250 (of 255); the lit range
+	 *  at -0.4 (DA_Bodycam's old value) was 16 and 90, at 1.5 it is 75 and 203. At night the weapon-lit target's top end
+	 *  goes from 100 to 169 (real night frames: 180-250); the unlit room stays dark. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="-4", ClampMax="4"))
-	float ExposureBias = 0.4f;
+	float ExposureBias = 1.5f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="-6", ClampMax="10"))
 	float MinEV100 = -2.5f;

@@ -133,3 +133,18 @@ Night frames, real (median of 14–56 frames per clip) vs game:
 
 - Real footage is brighter and less saturated. Part of that is the scene: real streets have street lights, while our test map is moonlight plus the flashlight.
 - I tried auto-exposure metering and bias changes on the test map, and they barely moved the result. Re-check once the Bluebird motel blockout has practical lights, before retuning exposure or white balance.
+
+### 5b. Lit-scene look vs the six CPD clips (2026-12-09, applied)
+
+`Scripts/bwc_look_stats.py` (numbers only, no frames written): 90 frames per clip, split into lit (median ≥ 60) and dark frames, against the range booth view at 1280x720. Columns are 0–255 except where noted.
+
+| | Median | Black (2%) | White (98%) | Saturation | Sharpness (99% Laplacian) | Dark-area noise | 8x8 blocking (1 = none) |
+|---|---|---|---|---|---|---|---|
+| Real, lit frames (5 clips) | 67–85 | 10–20 | 161–251 | 40–81 | 27–90 | 1.9–4.4 | 1.01–1.26 |
+| Game, lit range, bias −0.4 (old) | 16 | 11 | 87–91 | 58 | 42–44 | 2.5 | 1.0 |
+| Game, lit range, bias 1.5 (now) | 75 | 29 | 203 | 38 | 92 | 2.3 | 0.95 |
+| Real, dark frames | 25–43 | 4–11 | 179–251 | 49–106 | 42–155 | 1.9–6.6 | 1.03–1.20 |
+| Game, night range + weapon light, −0.4 → 1.5 | 12 → 13 | 10 | 100 → 169 | 53 → 48 | 40 → 55 | 1.6 → 1.9 | 1.0 |
+
+- **Applied:** `ExposureBias` 1.5 (DA_Bodycam had −0.4). Noise, sharpness and saturation were already inside the real range; the game was about two stops too dark in lit scenes, with no real whites.
+- **Still off:** blacks are a little lifted in lit scenes (29 vs 10–20), and there is no H.264 blocking (the real clips show mild blocking, 1.03–1.26). Both are small next to the exposure gap. A filmic toe or a contrast tweak would fix the first; a block-quantisation pass in the footage material would fix the second.
