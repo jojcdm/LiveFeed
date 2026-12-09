@@ -1,0 +1,573 @@
+#include "Weapon/LFImpactDebris.h"
+
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
+#include "UObject/ConstructorHelpers.h"
+
+// ---------------------------------------------------------------------------------------------------------------
+// Recipes. All values are estimates [E] tuned by eye in the bodycam picture: the pieces are a little larger than the
+// real fragments (most real chips are 1-5 mm, under a pixel at 10 m), so they read at 5-15 m the way they do in real
+// footage, where motion blur and compression smear them into visible specks and streaks.
+
+int32 FLFDebrisSim::GetBursts(ELFImpactSurface Surface, FLFDebrisBurst Out[3])
+{
+	auto Chips = [](ELFDebrisLook Look, int32 N)
+	{
+		FLFDebrisBurst B;
+		B.Look = Look; B.Count = N; B.SizeMin = 0.4f; B.SizeMax = 1.5f; B.Shape = FVector(1.f, 0.8f, 0.6f);
+		B.SpeedMin = 250.f; B.SpeedMax = 900.f; B.ConeDeg = 50.f; B.ReflectWeight = 0.35f; B.Drag = 0.4f; B.Bounce = 0.3f;
+		B.Life = 1.6f; B.Persist = 6.f; B.SpinMax = 40.f;
+		return B;
+	};
+	auto Grit = [](ELFDebrisLook Look, int32 N)
+	{
+		FLFDebrisBurst B;
+		B.Look = Look; B.Count = N; B.SizeMin = 0.15f; B.SizeMax = 0.45f; B.Shape = FVector(1.f, 0.8f, 0.7f);
+		B.SpeedMin = 400.f; B.SpeedMax = 1500.f; B.ConeDeg = 35.f; B.ReflectWeight = 0.4f; B.Drag = 1.5f; B.Bounce = 0.2f;
+		B.Life = 0.8f; B.Persist = 0.f; B.SpinMax = 30.f;
+		return B;
+	};
+	auto Flakes = [](ELFDebrisLook Look, int32 N, float SizeMin, float SizeMax, float Thick)
+	{
+		FLFDebrisBurst B;
+		B.Look = Look; B.Count = N; B.SizeMin = SizeMin; B.SizeMax = SizeMax; B.Shape = FVector(1.f, 0.85f, Thick);
+		B.SpeedMin = 150.f; B.SpeedMax = 600.f; B.ConeDeg = 55.f; B.ReflectWeight = 0.1f; B.Drag = 3.5f; B.Bounce = 0.1f;
+		B.Flutter = 500.f; B.Life = 2.5f; B.Persist = 8.f; B.SpinMax = 25.f;
+		return B;
+	};
+
+	switch (Surface)
+	{
+	case ELFImpactSurface::Dust:
+		Out[0] = Chips(ELFDebrisLook::Concrete, 16);
+		Out[1] = Grit(ELFDebrisLook::Concrete, 20);
+		return 2;
+	case ELFImpactSurface::Concrete:
+		Out[0] = Chips(ELFDebrisLook::Concrete, 20);
+		Out[1] = Grit(ELFDebrisLook::Concrete, 26);
+		return 2;
+	case ELFImpactSurface::Paper:
+	{
+		Out[0] = Flakes(ELFDebrisLook::Paper, 20, 0.6f, 1.8f, 0.04f);
+		FLFDebrisBurst Card = Flakes(ELFDebrisLook::Cardboard, 6, 0.4f, 1.0f, 0.15f);
+		Card.Drag = 2.f; Card.Flutter = 200.f; Card.Life = 2.f;
+		Out[1] = Card;
+		return 2;
+	}
+	case ELFImpactSurface::Wood:
+	{
+		FLFDebrisBurst S = Chips(ELFDebrisLook::Wood, 9);
+		S.SizeMin = 0.7f; S.SizeMax = 2.4f; S.Shape = FVector(1.f, 0.18f, 0.12f); S.SpeedMin = 250.f; S.SpeedMax = 900.f;
+		S.ConeDeg = 45.f; S.Drag = 0.6f; S.SpinMax = 50.f; S.Persist = 8.f;
+		Out[0] = S;
+		Out[1] = Grit(ELFDebrisLook::Wood, 12);
+		return 2;
+	}
+	case ELFImpactSurface::Drywall:
+	{
+		FLFDebrisBurst C = Chips(ELFDebrisLook::Drywall, 12);
+		C.SizeMin = 0.4f; C.SizeMax = 1.8f; C.Shape = FVector(1.f, 0.8f, 0.5f); C.SpeedMin = 200.f; C.SpeedMax = 800.f;
+		C.ConeDeg = 55.f; C.ReflectWeight = 0.2f; C.Drag = 0.5f; C.Bounce = 0.25f; C.Persist = 8.f;
+		Out[0] = C;
+		FLFDebrisBurst G = Grit(ELFDebrisLook::Drywall, 20);
+		G.Drag = 2.f;
+		Out[1] = G;
+		return 2;
+	}
+	case ELFImpactSurface::Steel:
+	{
+		FLFDebrisBurst S;
+		S.Look = ELFDebrisLook::Spark; S.Count = 22; S.SizeMin = 0.12f; S.SizeMax = 0.25f; S.Shape = FVector(1.f, 1.f, 1.f);
+		S.SpeedMin = 1500.f; S.SpeedMax = 4500.f; S.ConeDeg = 35.f; S.ReflectWeight = 0.75f; S.Drag = 1.2f; S.Bounce = 0.45f;
+		S.Life = 0.45f; S.Persist = 0.f; S.SpinMax = 0.f;
+		Out[0] = S;
+		return 1;
+	}
+	case ELFImpactSurface::SheetMetal:
+	{
+		FLFDebrisBurst S;
+		S.Look = ELFDebrisLook::Spark; S.Count = 8; S.SizeMin = 0.1f; S.SizeMax = 0.2f;
+		S.SpeedMin = 1200.f; S.SpeedMax = 3000.f; S.ConeDeg = 40.f; S.ReflectWeight = 0.6f; S.Drag = 1.5f; S.Bounce = 0.4f;
+		S.Life = 0.3f; S.SpinMax = 0.f;
+		Out[0] = S;
+		FLFDebrisBurst P = Flakes(ELFDebrisLook::Paint, 8, 0.3f, 0.9f, 0.08f);
+		P.Drag = 2.f; P.Flutter = 150.f; P.Life = 1.5f; P.Persist = 6.f; P.SpeedMax = 800.f;
+		Out[1] = P;
+		return 2;
+	}
+	case ELFImpactSurface::Rubber:
+	{
+		FLFDebrisBurst C = Chips(ELFDebrisLook::Rubber, 14);
+		C.SizeMin = 0.3f; C.SizeMax = 0.8f; C.SpeedMin = 150.f; C.SpeedMax = 600.f; C.ReflectWeight = 0.2f;
+		C.Drag = 0.6f; C.Bounce = 0.55f; C.Life = 1.4f; C.Persist = 6.f;
+		Out[0] = C;
+		return 1;
+	}
+	case ELFImpactSurface::Glass:
+	{
+		FLFDebrisBurst C = Chips(ELFDebrisLook::Glass, 26);
+		C.SizeMin = 0.15f; C.SizeMax = 0.6f; C.Shape = FVector(1.f, 1.f, 0.2f); C.SpeedMin = 300.f; C.SpeedMax = 1200.f;
+		C.ConeDeg = 60.f; C.ReflectWeight = 0.3f; C.Drag = 0.8f; C.Bounce = 0.35f; C.Life = 1.4f; C.Persist = 8.f; C.SpinMax = 60.f;
+		Out[0] = C;
+		return 1;
+	}
+	default:
+		return 0;   // flesh keeps its faint mist only; None shows nothing
+	}
+}
+
+float FLFDebrisSim::EnergyScale(float EnergyJ)
+{
+	return EnergyJ > 0.f ? FMath::Clamp(FMath::Sqrt(EnergyJ / 500.f), 0.4f, 2.f) : 1.f;
+}
+
+int32 FLFDebrisSim::Emit(const FVector& Pos, const FVector& Normal, const FVector& Dir, ELFImpactSurface Surface,
+	float EnergyJ, float FloorZ, bool bInkFace)
+{
+	FLFDebrisBurst Bursts[3];
+	const int32 N = GetBursts(Surface, Bursts);
+	const float Scale = EnergyScale(EnergyJ);
+	int32 Added = 0;
+	for (int32 i = 0; i < N; ++i)
+	{
+		if (bInkFace && Bursts[i].Look == ELFDebrisLook::Paper)
+		{
+			// The printed face: most flakes carry the silhouette's ink (the paper's back is white).
+			FLFDebrisBurst Ink = Bursts[i];
+			Ink.Look = ELFDebrisLook::Ink;
+			Ink.Count = Bursts[i].Count * 2 / 3;
+			Bursts[i].Count -= Ink.Count;
+			Added += EmitBurst(Ink, Pos, Normal, Dir, Scale, FloorZ);
+		}
+		Added += EmitBurst(Bursts[i], Pos, Normal, Dir, Scale, FloorZ);
+	}
+	return Added;
+}
+
+int32 FLFDebrisSim::EmitBurst(const FLFDebrisBurst& B, const FVector& Pos, const FVector& Normal, const FVector& Dir,
+	float Scale, float FloorZ)
+{
+	const int32 Count = FMath::RoundToInt(B.Count * Scale);
+	if (Count <= 0)
+	{
+		return 0;
+	}
+	const FVector N = Normal.GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector);
+	const FVector D = Dir.GetSafeNormal(UE_SMALL_NUMBER, -N);
+	const FVector R = D - 2.0 * FVector::DotProduct(D, N) * N;   // the bullet's mirror direction
+	FVector Base = (N * (1.f - B.ReflectWeight) + R * B.ReflectWeight).GetSafeNormal(UE_SMALL_NUMBER, N);
+	if (FVector::DotProduct(Base, N) < 0.2)
+	{
+		Base = (Base + N * 0.6).GetSafeNormal(UE_SMALL_NUMBER, N);
+	}
+	const float SpeedScale = FMath::Sqrt(Scale);
+	const float Cone = FMath::DegreesToRadians(B.ConeDeg);
+
+	for (int32 i = 0; i < Count; ++i)
+	{
+		FPiece P;
+		FVector V = Rng.VRandCone(Base, Cone);
+		const double VN = FVector::DotProduct(V, N);
+		if (VN < 0.05)
+		{
+			V = (V - (VN - 0.05) * 2.0 * N).GetSafeNormal(UE_SMALL_NUMBER, N);   // never back into the surface
+		}
+		// More slow pieces than fast ones.
+		const float Speed = FMath::Lerp(B.SpeedMin, B.SpeedMax, FMath::Pow(Rng.FRand(), 1.5f)) * SpeedScale;
+		P.Vel = V * Speed;
+		P.Pos = Pos + N * 0.5;
+		P.PlaneP = Pos;
+		P.PlaneN = N;
+		P.FloorZ = FloorZ;
+		P.Size = B.Shape * Rng.FRandRange(B.SizeMin, B.SizeMax);
+		P.Rot = FRotationMatrix::MakeFromX(V).ToQuat() * FQuat(FVector::ForwardVector, Rng.FRandRange(0.f, UE_TWO_PI));
+		P.Spin = Rng.VRand() * Rng.FRandRange(0.3f, 1.f) * B.SpinMax;
+		P.Life = B.Life * Rng.FRandRange(0.6f, 1.2f);
+		P.Persist = B.Persist * Rng.FRandRange(0.7f, 1.2f);
+		P.Drag = B.Drag;
+		P.Bounce = B.Bounce;
+		P.Flutter = B.Flutter;
+		P.Look = B.Look;
+		Pieces.Add(P);
+	}
+
+	// Caps: the oldest go first.
+	if (Pieces.Num() > MaxPieces)
+	{
+		Pieces.RemoveAt(0, Pieces.Num() - MaxPieces, EAllowShrinking::No);
+	}
+	return Count;
+}
+
+int32 FLFDebrisSim::NumMoving() const
+{
+	int32 N = 0;
+	for (const FPiece& P : Pieces)
+	{
+		N += P.bResting ? 0 : 1;
+	}
+	return N;
+}
+
+void FLFDebrisSim::Step(float Dt)
+{
+	if (Dt <= 0.f || Pieces.Num() == 0)
+	{
+		return;
+	}
+	int32 Resting = 0;
+	int32 W = 0;
+	for (int32 i = 0; i < Pieces.Num(); ++i)
+	{
+		FPiece P = Pieces[i];
+		P.Age += Dt;
+		bool bKeep = true;
+		if (P.bResting)
+		{
+			P.RestAge += Dt;
+			bKeep = P.RestAge < P.Persist;
+		}
+		else
+		{
+			P.Vel.Z -= Gravity * Dt;
+			P.Vel *= FMath::Exp(-P.Drag * Dt);
+			if (P.Flutter > 0.f)
+			{
+				P.Vel += Rng.VRand() * (P.Flutter * Dt);
+			}
+			P.Pos += P.Vel * Dt;
+			const float SpinRate = P.Spin.Size();
+			if (SpinRate > UE_KINDA_SMALL_NUMBER)
+			{
+				P.Rot = (FQuat(P.Spin / SpinRate, SpinRate * Dt) * P.Rot).GetNormalized();
+			}
+
+			// Off the struck surface (it is a plane here: close enough for the few cm a piece can come back).
+			const double Dp = FVector::DotProduct(P.Pos - P.PlaneP, P.PlaneN);
+			if (Dp < 0.0)
+			{
+				P.Pos -= Dp * P.PlaneN;
+				const double Vn = FVector::DotProduct(P.Vel, P.PlaneN);
+				if (Vn < 0.0)
+				{
+					P.Vel -= (1.0 + P.Bounce) * Vn * P.PlaneN;
+					P.Vel *= 0.7;
+				}
+			}
+
+			// The floor: bounce, scrub speed, and settle.
+			const float Half = FMath::Min3(P.Size.X, P.Size.Y, P.Size.Z) * 0.5f;
+			if (P.Pos.Z < P.FloorZ + Half)
+			{
+				P.Pos.Z = P.FloorZ + Half;
+				if (P.Vel.Z < 0.0)
+				{
+					P.Vel.Z = -P.Vel.Z * P.Bounce;
+					P.Vel.X *= 0.4;   // chips skid and tumble to a stop within a metre or two of landing
+					P.Vel.Y *= 0.4;
+					P.Spin *= 0.6;
+				}
+				if (P.Vel.Size() < 40.0 || P.Look == ELFDebrisLook::Paper || P.Look == ELFDebrisLook::Ink)
+				{
+					if (P.Persist > 0.f && P.Look != ELFDebrisLook::Spark)
+					{
+						// Lie flat (the thinnest side down), keeping the heading.
+						P.bResting = true;
+						P.Vel = FVector::ZeroVector;
+						P.Spin = FVector::ZeroVector;
+						P.Rot = FQuat(FVector::UpVector, P.Rot.Rotator().Yaw * UE_PI / 180.f);
+					}
+					else
+					{
+						bKeep = false;
+					}
+				}
+			}
+			// Pieces that will rest fly until they land (or a few seconds past their life, if stuck on a ledge);
+			// the rest (grit, sparks) end with their life.
+			if (bKeep && !P.bResting && P.Age > P.Life + (P.Persist > 0.f ? 5.f : 0.f))
+			{
+				bKeep = false;
+			}
+			if (P.Pos.Z < P.FloorZ - 50.f)
+			{
+				bKeep = false;
+			}
+		}
+		if (bKeep)
+		{
+			Resting += P.bResting ? 1 : 0;
+			Pieces[W++] = P;
+		}
+	}
+	Pieces.SetNum(W, EAllowShrinking::No);
+
+	// Resting cap: the oldest resting pieces go first.
+	for (int32 i = 0; i < Pieces.Num() && Resting > MaxResting; )
+	{
+		if (Pieces[i].bResting)
+		{
+			Pieces.RemoveAt(i, 1, EAllowShrinking::No);
+			--Resting;
+		}
+		else
+		{
+			++i;
+		}
+	}
+}
+
+float FLFDebrisSim::Heat(const FPiece& P)
+{
+	if (P.Look != ELFDebrisLook::Spark)
+	{
+		return 1.f;
+	}
+	const float T = FMath::Clamp(1.f - P.Age / FMath::Max(P.Life, 0.01f), 0.f, 1.f);
+	return T * T;
+}
+
+FTransform FLFDebrisSim::PieceTransform(const FPiece& P, float MinSizeCm) const
+{
+	if (P.Look == ELFDebrisLook::Spark)
+	{
+		// A streak behind the spark: its travel over one shutter, at least its own size.
+		const double Speed = P.Vel.Size();
+		const FVector X = Speed > 1.0 ? P.Vel / Speed : FVector::UpVector;
+		const float Len = FMath::Max(P.Size.X * 2.f, float(Speed) * StreakSeconds);
+		const float Thick = FMath::Max(P.Size.Y, MinSizeCm * 0.7f) * FMath::Lerp(0.5f, 1.f, Heat(P));
+		return FTransform(FRotationMatrix::MakeFromX(X).ToQuat(), P.Pos - X * (Len * 0.5f), FVector(Len, Thick, Thick) / 100.f);
+	}
+	float F = 1.f;
+	if (P.bResting)
+	{
+		F = FMath::Clamp((P.Persist - P.RestAge) / 0.5f, 0.f, 1.f);
+	}
+	else
+	{
+		const float End = P.Life + (P.Persist > 0.f ? 5.f : 0.f);
+		F = FMath::Clamp((End - P.Age) / FMath::Max(0.25f * P.Life, 0.05f), 0.f, 1.f);
+	}
+	const float Longest = P.Size.GetMax();
+	const float Grow = Longest > 0.f && Longest < MinSizeCm ? MinSizeCm / Longest : 1.f;
+	return FTransform(P.Rot, P.Pos, P.Size * (F * Grow / 100.f));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+
+ALFImpactDebrisActor::ALFImpactDebrisActor()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.TickGroup = TG_PostPhysics;
+	SetCanBeDamaged(false);
+
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeMesh(TEXT("/Engine/BasicShapes/Cube.Cube"));
+	USceneComponent* Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
+	SetRootComponent(Root);
+	for (int32 i = 0; i < int32(ELFDebrisLook::Count); ++i)
+	{
+		UInstancedStaticMeshComponent* G = CreateDefaultSubobject<UInstancedStaticMeshComponent>(*FString::Printf(TEXT("Debris%d"), i));
+		G->SetupAttachment(Root);
+		G->SetStaticMesh(CubeMesh.Object);
+		G->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		G->SetCastShadow(false);   // pieces are a few mm: shadows would cost more than they show
+		G->SetMobility(EComponentMobility::Movable);
+		G->SetVisibleInRayTracing(false);
+		G->bAffectDistanceFieldLighting = false;
+		G->SetAbsolute(true, true, true);
+		if (i == int32(ELFDebrisLook::Spark))
+		{
+			G->SetNumCustomDataFloats(1);
+		}
+		else
+		{
+			G->SetHasPerInstancePrevTransforms(true);   // motion blur on the flying pieces
+		}
+		Groups.Add(G);
+	}
+}
+
+void ALFImpactDebrisActor::LookParams(ELFDebrisLook Look, FLinearColor& C, float& Rough, float& Metal, FLinearColor& Em)
+{
+	Rough = 0.85f; Metal = 0.f; Em = FLinearColor::Black;
+	switch (Look)
+	{
+	case ELFDebrisLook::Concrete:  C = FLinearColor(0.26f, 0.25f, 0.24f); break;   // broken block inside, darker than the paint
+	case ELFDebrisLook::Paper:     C = FLinearColor(0.80f, 0.78f, 0.72f); Rough = 0.95f; break;
+	case ELFDebrisLook::Ink:       C = FLinearColor(0.10f, 0.11f, 0.15f); Rough = 0.9f; break;
+	case ELFDebrisLook::Cardboard: C = FLinearColor(0.50f, 0.39f, 0.26f); Rough = 0.95f; break;
+	case ELFDebrisLook::Wood:      C = FLinearColor(0.62f, 0.48f, 0.30f); Rough = 0.8f; break;   // fresh-cut, paler than the stand's face
+	case ELFDebrisLook::Drywall:   C = FLinearColor(0.86f, 0.85f, 0.82f); Rough = 0.95f; break;
+	case ELFDebrisLook::Rubber:    C = FLinearColor(0.05f, 0.05f, 0.05f); Rough = 0.9f; break;
+	case ELFDebrisLook::Glass:     C = FLinearColor(0.06f, 0.07f, 0.07f); Rough = 0.05f; break;
+	case ELFDebrisLook::Paint:     C = FLinearColor(0.35f, 0.36f, 0.38f); Rough = 0.4f; break;
+	case ELFDebrisLook::Spark:     C = FLinearColor::Black; Rough = 1.f; Em = FLinearColor(1.f, 0.42f, 0.08f) * 400.f; break;
+	default:                       C = FLinearColor(0.5f, 0.5f, 0.5f); break;
+	}
+}
+
+void ALFImpactDebrisActor::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	Sim.Step(DeltaSeconds);
+	UpdateInstances();
+}
+
+void ALFImpactDebrisActor::UpdateInstances()
+{
+	if (MIDs.Num() == 0)
+	{
+		UMaterialInterface* Base = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/LiveFeed/Weapon/M_Debris.M_Debris"));
+		if (!Base)
+		{
+			Base = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+		}
+		for (int32 i = 0; i < Groups.Num(); ++i)
+		{
+			UMaterialInstanceDynamic* M = Base ? UMaterialInstanceDynamic::Create(Base, this) : nullptr;
+			if (M)
+			{
+				FLinearColor C, Em;
+				float R, Mt;
+				LookParams(ELFDebrisLook(i), C, R, Mt, Em);
+				M->SetVectorParameterValue(TEXT("Color"), C);
+				M->SetScalarParameterValue(TEXT("Roughness"), R);
+				M->SetScalarParameterValue(TEXT("Metallic"), Mt);
+				M->SetVectorParameterValue(TEXT("Emissive"), Em);
+				Groups[i]->SetMaterial(0, M);
+			}
+			MIDs.Add(M);
+		}
+	}
+
+	TArray<FLFDebrisSim::FPiece>& Pieces = Sim.GetPiecesMutable();
+	if (Pieces.Num() == 0 && bWasEmpty)
+	{
+		return;
+	}
+	// One pixel's width at 1 m from the camera, for the minimum drawn size.
+	FVector Cam = FVector::ZeroVector;
+	float PixelPerMetreCm = 0.f;
+	if (const APlayerController* PC = GetWorld()->GetFirstPlayerController())
+	{
+		if (PC->PlayerCameraManager)
+		{
+			Cam = PC->PlayerCameraManager->GetCameraLocation();
+			const float HalfFov = FMath::DegreesToRadians(FMath::Clamp(PC->PlayerCameraManager->GetFOVAngle(), 10.f, 170.f) * 0.5f);
+			PixelPerMetreCm = 2.f * 100.f * FMath::Tan(HalfFov) / 1920.f;
+		}
+	}
+	bWasEmpty = Pieces.Num() == 0;
+
+	for (int32 g = 0; g < Groups.Num(); ++g)
+	{
+		UInstancedStaticMeshComponent* G = Groups[g];
+		const bool bSpark = g == int32(ELFDebrisLook::Spark);
+		Cur.Reset();
+		Prev.Reset();
+		HeatData.Reset();
+		for (FLFDebrisSim::FPiece& P : Pieces)
+		{
+			if (int32(P.Look) != g)
+			{
+				continue;
+			}
+			const float MinCm = PixelPerMetreCm > 0.f ? MinPixels * PixelPerMetreCm * float(FVector::Dist(P.Pos, Cam)) * 0.01f : 0.f;
+			const FTransform X = Sim.PieceTransform(P, MinCm);
+			Cur.Add(X);
+			// Sparks draw their own streak; the rest smear from where they were last frame.
+			Prev.Add(bSpark || !P.bDrawn ? X : P.LastXf);
+			P.LastXf = X;
+			P.bDrawn = true;
+			if (bSpark)
+			{
+				HeatData.Add(FLFDebrisSim::Heat(P));
+			}
+		}
+		if (G->GetInstanceCount() != Cur.Num())
+		{
+			G->ClearInstances();
+			if (Cur.Num() > 0)
+			{
+				G->AddInstances(Cur, false, true);
+			}
+		}
+		if (Cur.Num() > 0)
+		{
+			if (bSpark)
+			{
+				G->BatchUpdateInstancesTransforms(0, Cur, true, false, false);
+				for (int32 i = 0; i < HeatData.Num(); ++i)
+				{
+					G->SetCustomDataValue(i, 0, HeatData[i], false);
+				}
+			}
+			else
+			{
+				G->BatchUpdateInstancesTransforms(0, Cur, Prev, true, false, false);
+			}
+			G->UpdateBounds();   // the pieces move: keep the component from being culled at its old box
+			G->MarkRenderStateDirty();
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+
+bool ULFImpactDebrisSubsystem::DoesSupportWorldType(const EWorldType::Type WorldType) const
+{
+	return WorldType == EWorldType::Game || WorldType == EWorldType::PIE;
+}
+
+ALFImpactDebrisActor* ULFImpactDebrisSubsystem::GetActor()
+{
+	UWorld* World = GetWorld();
+	if (!Actor && World && World->GetNetMode() != NM_DedicatedServer)
+	{
+		FActorSpawnParameters Params;
+		Params.ObjectFlags |= RF_Transient;
+		Actor = World->SpawnActor<ALFImpactDebrisActor>(FVector::ZeroVector, FRotator::ZeroRotator, Params);
+	}
+	return Actor;
+}
+
+void ULFImpactDebrisSubsystem::EmitImpact(const FVector& Pos, const FVector& Normal, const FVector& Dir,
+	ELFImpactSurface Surface, float EnergyJ, bool bInkFace)
+{
+	OnImpactFX.Broadcast(Pos, Normal, Surface, EnergyJ);
+	ALFImpactDebrisActor* A = GetActor();
+	if (!A)
+	{
+		return;
+	}
+	// The floor below (world-static only: pieces fall through people).
+	float FloorZ = Pos.Z - 1000.f;
+	FHitResult Hit;
+	const FVector From = Pos + Normal.GetSafeNormal() * 3.f;
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(LFDebrisFloor), false);
+	if (GetWorld()->LineTraceSingleByObjectType(Hit, From, From - FVector(0.f, 0.f, 800.f), FCollisionObjectQueryParams(ECC_WorldStatic), Q))
+	{
+		FloorZ = Hit.ImpactPoint.Z;
+	}
+	A->GetSim().Emit(Pos, Normal, Dir, Surface, EnergyJ, FloorZ, bInkFace);
+	A->UpdateInstances();   // on screen in the impact's own frame
+}
+
+void ULFImpactDebrisSubsystem::Clear()
+{
+	if (Actor)
+	{
+		Actor->GetSim().Clear();
+		Actor->UpdateInstances();
+	}
+}
+
+const FLFDebrisSim* ULFImpactDebrisSubsystem::GetSim() const
+{
+	return Actor ? &Actor->GetSim() : nullptr;
+}

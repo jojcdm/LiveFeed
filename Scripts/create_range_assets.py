@@ -208,6 +208,44 @@ bool boxH = (abs(p.y - 23.0) < 0.28 || abs(p.y - 31.0) < 0.28) && abs(p.x) < 4.5
 if (sil && (boxV || boxH)) c = lineCol;
 // Thin printed border.
 if ((abs(abs(p.x) - 27.0) < 0.15 && abs(p.y) < 42.0) || (abs(abs(p.y) - 42.0) < 0.15 && abs(p.x) < 27.0)) c = ink * 2.0;
+// 2026-12-09, "make the targets better": real printed paper rather than flat colour.
+// Value noise at two scales: fine paper grain (~3 mm) and the coarse unevenness of toner on a cheap print (~3 cm).
+float nz[2];
+float sc[2] = { 3.2, 0.33 };
+for (int o = 0; o < 2; o++)
+{
+    float2 q = p * sc[o] + o * 17.3;
+    float2 gi = floor(q);
+    float2 gf = frac(q);
+    gf = gf * gf * (3.0 - 2.0 * gf);
+    float2 k = float2(127.1, 311.7);
+    float a = frac(sin(dot(gi, k)) * 43758.5453);
+    float b = frac(sin(dot(gi + float2(1, 0), k)) * 43758.5453);
+    float d = frac(sin(dot(gi + float2(0, 1), k)) * 43758.5453);
+    float e = frac(sin(dot(gi + float2(1, 1), k)) * 43758.5453);
+    nz[o] = lerp(lerp(a, b, gf.x), lerp(d, e, gf.x), gf.y);
+}
+bool inked = sil && all(c == ink);
+if (inked)
+{
+    // Toner: a little lighter and greyer where it went down thin, with the grain showing through.
+    c = lerp(c, float3(0.16, 0.17, 0.20), 0.45 * nz[1] + 0.15 * nz[0]);
+}
+else
+{
+    c *= 0.955 + 0.06 * nz[0] + 0.04 * (nz[1] - 0.5);
+}
+// Folded for the box: a centre fold and two cross folds at the thirds. Each crease is a faint dark line with a
+// lighter edge beside it (the ridge catching the light).
+float folds[3] = { abs(p.x), abs(p.y - 14.67), abs(p.y + 14.67) };
+for (int f = 0; f < 3; f++)
+{
+    float dd = folds[f];
+    c *= 1.0 - 0.07 * exp(-dd * dd / 0.02) + 0.035 * exp(-(dd - 0.35) * (dd - 0.35) / 0.04);
+}
+// Handling: the edges a shade darker than the middle.
+float edge = min(29.0 - abs(p.x), 44.0 - abs(p.y));
+c *= lerp(0.93, 1.0, saturate(edge / 3.0));
 return c;
 """
 
@@ -224,6 +262,26 @@ def build_target():
     MEL.connect_material_expressions(tp, "", c, "L")
     MEL.connect_material_property(c, "", unreal.MaterialProperty.MP_BASE_COLOR)
     MEL.connect_material_property(scalar(mat, "Roughness", 0.92, -300, 200), "", unreal.MaterialProperty.MP_ROUGHNESS)
+    finish(mat, path)
+
+
+def build_debris():
+    # Impact debris (LFImpactDebris): an opaque lit piece per look (Color, Roughness, Metallic); sparks add Emissive
+    # times their heat, which rides in per-instance custom data 0 (1 for every other piece).
+    path = f"{WEAPON}/M_Debris"
+    folder(WEAPON)
+    mat = new_material(WEAPON, "M_Debris")
+    mat.set_editor_property("used_with_instanced_static_meshes", True)
+    MEL.connect_material_property(vector(mat, "Color", (0.5, 0.5, 0.5), -500, -100, "Debris"), "", unreal.MaterialProperty.MP_BASE_COLOR)
+    MEL.connect_material_property(scalar(mat, "Roughness", 0.85, -500, 0, "Debris"), "", unreal.MaterialProperty.MP_ROUGHNESS)
+    MEL.connect_material_property(scalar(mat, "Metallic", 0.0, -500, 80, "Debris"), "", unreal.MaterialProperty.MP_METALLIC)
+    heat = MEL.create_material_expression(mat, unreal.MaterialExpressionPerInstanceCustomData, -500, 260)
+    heat.set_editor_property("data_index", 0)
+    heat.set_editor_property("const_default_value", 1.0)
+    mul = MEL.create_material_expression(mat, unreal.MaterialExpressionMultiply, -250, 200)
+    MEL.connect_material_expressions(vector(mat, "Emissive", (0.0, 0.0, 0.0), -500, 160, "Debris"), "", mul, "A")
+    MEL.connect_material_expressions(heat, "", mul, "B")
+    MEL.connect_material_property(mul, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     finish(mat, path)
 
 
@@ -845,4 +903,5 @@ build_duty_pistol()
 build_lf9_material()
 build_brass()
 build_impact_decal()
+build_debris()
 unreal.log("RANGEASSETS: done")

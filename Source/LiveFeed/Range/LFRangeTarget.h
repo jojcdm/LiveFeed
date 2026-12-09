@@ -3,6 +3,12 @@
 // A generic silhouette with scoring zones (material M_RangeTarget), 58 x 88 cm, on two wooden posts. Shots that hit the
 // paper leave small dark 9 mm holes that stay until the range is reset, so groups can be read. The server registers
 // a hole from the shot's point damage (the normal fire path calls ApplyPointDamage) and replicates the hole list.
+//
+// 2026-12-09 ("make the targets better"): the paper and the cardboard it is stapled to shake when hit,
+// and the stand rocks a little in its base (a hit on a post rocks it harder). Holes on the white paper carry the grey
+// bullet-wipe ring; on the printed silhouette the torn fibre shows pale. Holes that land on or next to earlier ones
+// tear into one larger ragged hole. The print has paper grain, uneven toner and the creases of a folded target
+// (M_RangeTarget). The pieces a hit throws (confetti, cardboard flakes, wood splinters) come from LFImpactDebris.
 
 #pragma once
 
@@ -43,6 +49,37 @@ public:
 	UPROPERTY(EditAnywhere, Category="Range", meta=(ClampMin="10", ClampMax="2000"))
 	int32 MaxHoles = 500;
 
+	/** Holes closer than this (centre to centre) tear together: each neighbour makes a hole larger and more ragged. */
+	UPROPERTY(EditAnywhere, Category="Range|Holes", meta=(Units="cm", ClampMin="0"))
+	float TearRadiusCm = 1.4f;
+
+	UPROPERTY(EditAnywhere, Category="Range|Holes", meta=(ClampMin="1", ClampMax="4"))
+	float MaxTearScale = 2.4f;
+
+	/** Grey ring a bullet wipes onto white paper (lubricant and lead on its skin). */
+	UPROPERTY(EditAnywhere, Category="Range|Holes")
+	FLinearColor BulletWipeColor = FLinearColor(0.30f, 0.29f, 0.28f);
+
+	/** The paper swinging on its staples after a hit: peak angle, frequency, decay (1/s). */
+	UPROPERTY(EditAnywhere, Category="Range|Hit", meta=(Units="deg"))
+	float FlutterDeg = 0.6f;
+
+	UPROPERTY(EditAnywhere, Category="Range|Hit", meta=(Units="Hz"))
+	float FlutterHz = 6.5f;
+
+	UPROPERTY(EditAnywhere, Category="Range|Hit")
+	float FlutterDecay = 5.f;
+
+	/** The whole stand rocking in its base: peak angle per paper hit (a post hit is 3x), frequency, decay. */
+	UPROPERTY(EditAnywhere, Category="Range|Hit", meta=(Units="deg"))
+	float RockDeg = 0.2f;
+
+	UPROPERTY(EditAnywhere, Category="Range|Hit", meta=(Units="Hz"))
+	float RockHz = 2.2f;
+
+	UPROPERTY(EditAnywhere, Category="Range|Hit")
+	float RockDecay = 2.5f;
+
 	UPROPERTY(EditAnywhere, Category="Range|Look")
 	TSoftObjectPtr<class UMaterialInterface> PaperMaterial;
 
@@ -59,6 +96,7 @@ public:
 	TSoftObjectPtr<class UMaterialInterface> CardboardMaterial;
 
 	virtual void OnConstruction(const FTransform& Transform) override;
+	virtual void Tick(float DeltaSeconds) override;
 	virtual void PostInitializeComponents() override;
 	virtual float TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
@@ -82,6 +120,18 @@ public:
 	/** Zone score of a paper point: 5 (inner A / head box), 4, 3, 2 on the body, 0 off the silhouette. */
 	static int32 ScoreAt(const FVector2D& Paper);
 
+	/** How hole Index draws: its size factor (1 for a clean hole, larger where it tore into its neighbours) as
+	 *  (across, along) and its roll in the paper plane. Neighbours = holes within TearRadius. */
+	static void HoleShape(const TArray<FVector2D>& Holes, int32 Index, float TearRadius, float MaxTear, FVector2D& OutScale,
+		float& OutRollDeg);
+
+	/** Starts the hit reaction: Flutter (the paper) and Rock (the stand), each 1 for one paper hit. */
+	void Kick(float Flutter, float Rock);
+
+	/** Current paper and stand angles (deg), for tests. */
+	float GetFlutterAngle() const { return FlutterAngle; }
+	float GetRockAngle() const { return RockAngle; }
+
 	double GetLastHitTime() const { return LastHitTime; }
 
 	UStaticMeshComponent* GetPaper() const { return Paper; }
@@ -91,9 +141,20 @@ private:
 	void OnRep_Holes();
 	void RebuildMarks();
 	void ApplyMaterials();
+	void BuildStaples();
+	void ApplyLayout();
+	void ClearDebris();
 
 	UPROPERTY(VisibleAnywhere, Category="Range")
 	TObjectPtr<USceneComponent> Root;
+
+	/** Everything that rocks in the base (pivot at the top of the base bar). */
+	UPROPERTY(VisibleAnywhere, Category="Range")
+	TObjectPtr<USceneComponent> Stand;
+
+	/** The paper, its holes and the cardboard it is stapled to (pivot at the paper's top edge): they shake as one. */
+	UPROPERTY(VisibleAnywhere, Category="Range")
+	TObjectPtr<USceneComponent> PaperPivot;
 
 	UPROPERTY(VisibleAnywhere, Category="Range")
 	TObjectPtr<UStaticMeshComponent> Paper;
@@ -116,8 +177,19 @@ private:
 	UPROPERTY(VisibleAnywhere, Category="Range")
 	TObjectPtr<UInstancedStaticMeshComponent> HoleRings;
 
+	UPROPERTY(VisibleAnywhere, Category="Range")
+	TObjectPtr<UInstancedStaticMeshComponent> HoleWipes;
+
+	UPROPERTY(VisibleAnywhere, Category="Range")
+	TObjectPtr<UInstancedStaticMeshComponent> Staples;
+
 	UPROPERTY(ReplicatedUsing=OnRep_Holes)
 	TArray<FVector2D> Holes;
 
 	double LastHitTime = -1.0;
+	int32 LastHoleCount = 0;
+
+	float FlutterAmp = 0.f, RockAmp = 0.f;
+	float FlutterT = 0.f, RockT = 0.f;
+	float FlutterAngle = 0.f, RockAngle = 0.f;
 };

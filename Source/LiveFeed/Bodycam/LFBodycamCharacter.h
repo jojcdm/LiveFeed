@@ -248,9 +248,10 @@ protected:
 	UFUNCTION(NetMulticast, Unreliable)
 	void MulticastFireFX();
 
-	/** A bullet entered, left or glanced off something: debris and a mark (ELFBallisticMaterial, ELFBulletEventKind). */
+	/** A bullet entered, left or glanced off something: debris and a mark (ELFBallisticMaterial, ELFBulletEventKind).
+	 *  Energy10J: the bullet's energy there, in 10 J steps (sizes the debris). */
 	UFUNCTION(NetMulticast, Unreliable)
-	void MulticastImpactFX(FVector_NetQuantize Point, FVector_NetQuantizeNormal Normal, FVector_NetQuantizeNormal Dir, uint8 Material, uint8 Kind);
+	void MulticastImpactFX(FVector_NetQuantize Point, FVector_NetQuantizeNormal Normal, FVector_NetQuantizeNormal Dir, uint8 Material, uint8 Kind, uint8 Energy10J);
 
 	UPROPERTY(ReplicatedUsing=OnRep_GunState, BlueprintReadOnly, Category="Weapon")
 	ELFGunState GunState = ELFGunState::Ready;
