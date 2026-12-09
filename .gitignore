@@ -16,6 +16,10 @@ Plugins/*/Intermediate/
 Content/Megascans/
 Content/Fab/
 Content/MSPresets/
+# Other Fab downloads (ceiling tiles, floor mat) and the range's instances of the scans (Scripts/create_scanned_surfaces.py)
+Content/Ceiling_Voronoi_Tiles_2/
+Content/FloorMat/
+Content/LiveFeed/Range/Scanned/
 __pycache__/
 
 # LF-9 generated files (rebuild with Import/Pistol/lf9.py and build_glb.py)

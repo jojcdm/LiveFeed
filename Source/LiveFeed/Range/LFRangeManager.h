@@ -87,6 +87,16 @@ public:
 	UPROPERTY(EditAnywhere, Category="Range|Suspect")
 	float SuspectYaw = 90.f;
 
+	/** Scanned surfaces (Megascans / Fab, Scripts/create_scanned_surfaces.py): at BeginPlay the range's procedural
+	 *  floor, wall, ceiling, steel and berm materials are swapped for /Game/LiveFeed/Range/Scanned/MI_Scan_* where those
+	 *  exist. They are local only (the downloads are not in git), so without them the range keeps the procedural look. */
+	UPROPERTY(EditAnywhere, Category="Range")
+	bool bScannedSurfaces = true;
+
+	/** Swaps every MI_Range_<Name> slot in the world for MI_Scan_<Name> (Concrete -> Floor) where that instance exists.
+	 *  Returns the number of slots changed. The scan instances keep names the ballistics read the same way. */
+	static int32 ApplyScannedSurfaces(UWorld* World);
+
 	static ALFRangeManager* Find(const UWorld* World);
 
 	void SetNight(bool bInNight);
