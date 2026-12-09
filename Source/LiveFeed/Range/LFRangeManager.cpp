@@ -34,7 +34,7 @@ int32 ALFRangeManager::ApplyScannedSurfaces(UWorld* World)
 	static const TCHAR* Pairs[][2] = {
 		{ TEXT("MI_Range_Concrete"), TEXT("MI_Scan_Floor") }, { TEXT("MI_Range_Wall"), TEXT("MI_Scan_Wall") },
 		{ TEXT("MI_Range_Ceiling"), TEXT("MI_Scan_Ceiling") }, { TEXT("MI_Range_Steel"), TEXT("MI_Scan_Steel") },
-		{ TEXT("MI_Range_Berm"), TEXT("MI_Scan_Berm") },
+		{ TEXT("MI_Range_Berm"), TEXT("MI_Scan_Berm") }, { TEXT("MI_Range_Bench"), TEXT("MI_Scan_BenchMetal") },
 	};
 	TMap<FName, UMaterialInterface*> Swap;
 	for (const auto& P : Pairs)
@@ -289,6 +289,96 @@ int32 ALFRangeManager::DressRange()
 			Dc->SetWorldLocationAndRotation(S, FRotator(-90.f, R.FRandRange(0.f, 360.f), 0.f));
 			Dc->RegisterComponent();
 			AddInstanceComponent(Dc);
+			++Placed;
+		}
+	}
+	// Wear from use (2026-12-09, Jack's notes: the range looked clean and new). Fixed seed, so the same every run.
+	auto AddDecal = [this, &Placed](UMaterialInterface* M, const FVector& At, const FRotator& Facing, const FVector& Size) -> UDecalComponent*
+	{
+		UDecalComponent* Dc = NewObject<UDecalComponent>(this);
+		Dc->SetDecalMaterial(M);
+		Dc->DecalSize = Size;
+		Dc->SetUsingAbsoluteLocation(true);
+		Dc->SetUsingAbsoluteRotation(true);
+		Dc->SetWorldLocationAndRotation(At, Facing);
+		Dc->RegisterComponent();
+		AddInstanceComponent(Dc);
+		++Placed;
+		return Dc;
+	};
+	// Grime and old water marks along the foot of both side walls.
+	if (Oil && Deflector)
+	{
+		const float HalfW = HalfSize(Deflector).Y;
+		const float Far = Deflector->GetComponentLocation().X - 200.f;
+		for (int32 k = 0; k < 18; ++k)
+		{
+			const float Side = (k & 1) ? 1.f : -1.f;
+			const float W = R.FRandRange(60.f, 140.f);
+			AddDecal(Oil, FVector(R.FRandRange(-300.f, Far), Side * HalfW, R.FRandRange(10.f, 22.f)),
+				FRotator(0.f, Side * 90.f, 0.f), FVector(20.f, W, R.FRandRange(14.f, 30.f)));
+		}
+	}
+	// Scuffs and powder marks on the shelves where the guns and magazines go down.
+	if (Oil)
+	{
+		for (const UStaticMeshComponent* S : Shelves)
+		{
+			const FVector Top = S->GetComponentLocation() + FVector(0.f, 0.f, HalfSize(S).Z);
+			for (int32 k = 0; k < 2; ++k)
+			{
+				const float Sz = R.FRandRange(7.f, 16.f);
+				AddDecal(Oil, Top + FVector(R.FRandRange(-10.f, 10.f), R.FRandRange(-50.f, 50.f), 0.f),
+					FRotator(-90.f, R.FRandRange(0.f, 360.f), 0.f), FVector(6.f, Sz, Sz * R.FRandRange(0.5f, 1.f)));
+			}
+		}
+	}
+	// Pockmarks on the steel deflector: old hits.
+	if (UMaterialInterface* Pock = LoadIfPresent<UMaterialInterface>(TEXT("/Game/LiveFeed/Weapon/M_ImpactDecal.M_ImpactDecal")); Pock && Deflector)
+	{
+		FVector N = Deflector->GetUpVector();
+		N = N.X > 0.f ? -N : N;   // the face towards the shooters
+		const FVector Ext = HalfSize(Deflector);
+		const FVector Ax = Deflector->GetForwardVector(), Ay = Deflector->GetRightVector();
+		for (int32 k = 0; k < 40; ++k)
+		{
+			const FVector At = Deflector->GetComponentLocation() + N * Ext.Z + Ax * R.FRandRange(-Ext.X, Ext.X) * 0.9f
+				+ Ay * R.FRandRange(-Ext.Y, Ext.Y) * 0.9f;
+			const float Sz = R.FRandRange(1.5f, 3.5f);
+			UDecalComponent* Dc = AddDecal(Pock, At, FRotationMatrix::MakeFromX(-N).Rotator(), FVector(4.f, Sz, Sz));
+			UMaterialInstanceDynamic* MID = Dc->CreateDynamicMaterialInstance();
+			if (MID)
+			{
+				MID->SetScalarParameterValue(TEXT("Seed"), R.FRandRange(0.f, 100.f));
+				MID->SetScalarParameterValue(TEXT("Metal"), 1.f);
+			}
+		}
+	}
+	// Old brass the sweepers missed: behind the shelves and under the booths.
+	if (UStaticMesh* Cyl = LoadIfPresent<UStaticMesh>(TEXT("/Engine/BasicShapes/Cylinder.Cylinder")); Cyl && Shelves.Num() > 0)
+	{
+		UMaterialInterface* Brass = LoadIfPresent<UMaterialInterface>(TEXT("/Game/LiveFeed/Weapon/M_Brass.M_Brass"));
+		for (int32 k = 0; k < 45; ++k)
+		{
+			const UStaticMeshComponent* S = Shelves[R.RandRange(0, Shelves.Num() - 1)];
+			UStaticMeshComponent* Case = NewObject<UStaticMeshComponent>(this);
+			Case->SetStaticMesh(Cyl);
+			if (Brass)
+			{
+				Case->SetMaterial(0, Brass);
+			}
+			Case->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Case->SetCastShadow(false);
+			Case->SetUsingAbsoluteLocation(true);
+			Case->SetUsingAbsoluteRotation(true);
+			Case->SetUsingAbsoluteScale(true);
+			// 9 mm case: ~1 cm across, 1.9 cm long, lying on its side.
+			const FVector Sl = S->GetComponentLocation();
+			Case->SetWorldLocationAndRotation(FVector(Sl.X + R.FRandRange(-260.f, 40.f), Sl.Y + R.FRandRange(-70.f, 70.f), 0.5f),
+				FRotator(90.f, R.FRandRange(0.f, 360.f), 0.f));
+			Case->SetWorldScale3D(FVector(0.01f, 0.01f, 0.019f));
+			Case->RegisterComponent();
+			AddInstanceComponent(Case);
 			++Placed;
 		}
 	}
