@@ -1139,6 +1139,19 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="16 Aim Lag", meta=(ClampMin="0", ClampMax="15"))
 	float AimLagMaxDeg = 6.f;
 
+	/** How much of the lag turns the gun, against moving it (2026-12-09, Jack, from a reference video: "the end doesn't
+	 *  lag so far behind the back and grip part"). The whole gun still trails the turn by the full lag, as a block in
+	 *  the hands; only this share of it swings the barrel off the view, and the arms' pull onto the aim point
+	 *  (AimConvergeOmega) is this much quicker. 1 = the old swing (muzzle trailing ~13 deg at 90 deg/s), 0 = the gun
+	 *  only slides. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="16 Aim Lag", meta=(ClampMin="0.05", ClampMax="1"))
+	float LagAngularScale = 0.45f;
+
+	/** Where the gun turns when it lags, cm ahead of the rear sight along the barrel (16 = about the muzzle of a
+	 *  full-size pistol): the grip end swings, the muzzle stays near the view. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="16 Aim Lag", meta=(ClampMin="-40", ClampMax="40"))
+	float LagPivotForwardCm = 16.f;
+
 	/** Movement sway and strafe lag (1 = about 0.7 deg bob and 1 deg side drift per stride at walking pace). 0 = off. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="16 Aim Lag", meta=(ClampMin="0", ClampMax="3"))
 	float MoveSwayScale = 1.f;
