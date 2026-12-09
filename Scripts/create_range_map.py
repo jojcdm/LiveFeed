@@ -12,7 +12,13 @@ Needs the C++ classes (LFRangeTarget, LFRangeManager) and Scripts/create_range_a
 Run: UnrealEditor-Cmd.exe LiveFeed.uproject -run=pythonscript -script=Scripts/create_range_map.py
 """
 
+import os
+import sys
+
 import unreal
+
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import lf_bevel  # noqa: E402
 
 DST = "/Game/LiveFeed/Maps/Lvl_Range"
 R = "/Game/LiveFeed/Range"
@@ -38,12 +44,26 @@ elif not levels.new_level(DST, False):
 
 
 # NB: unreal.Rotator's positional order is (roll, pitch, yaw): always pass keywords.
-def box(label, centre, size, material, rot=unreal.Rotator(roll=0.0, pitch=0.0, yaw=0.0), tags=None, shadow=True, collide=True):
+# Soft edges (2026-12-09, Jack's soft-edges batch): every box gets real chamfered edges with weighted normals, sized
+# by what it is made of: 1-2 cm on block and drywall corners, 3-10 mm on wood and laminate, 1-5 mm on metal and
+# plastic. Kept sharp: the steel plate's cut edges, floor tape and paint.
+BEVEL_BY_MATERIAL = {
+    "MI_Range_Concrete": 1.0, "MI_Range_Wall": 1.5, "MI_Range_Ceiling": 1.5, "MI_Range_Baffle": 0.6,
+    "MI_Range_Bench": 0.6, "MI_Range_Berm": 2.0, "MI_Range_Steel": 0.0, "MI_Range_Paint": 0.0, "M_RangeFixture": 0.3,
+}
+
+
+def box(label, centre, size, material, rot=unreal.Rotator(roll=0.0, pitch=0.0, yaw=0.0), tags=None, shadow=True, collide=True, bevel=None):
     a = actors.spawn_actor_from_class(unreal.StaticMeshActor, unreal.Vector(*centre), rot)
     a.set_actor_label(label)
-    a.set_actor_scale3d(unreal.Vector(size[0] / 100.0, size[1] / 100.0, size[2] / 100.0))
+    if bevel is None:
+        bevel = BEVEL_BY_MATERIAL.get(material.get_name(), 0.0)
     smc = a.static_mesh_component
-    smc.set_static_mesh(CUBE)
+    if bevel > 0.0:
+        smc.set_static_mesh(lf_bevel.box_mesh(size, bevel))
+    else:
+        a.set_actor_scale3d(unreal.Vector(size[0] / 100.0, size[1] / 100.0, size[2] / 100.0))
+        smc.set_static_mesh(CUBE)
     smc.set_material(0, material)
     smc.set_cast_shadow(shadow)
     if not collide:
@@ -91,6 +111,43 @@ for y in (-300, -150, 0, 150, 300):
 for i in range(6):
     y = -375 + 150 * i
     box(f"Shelf_{i + 1}", (-12, y, 98), (36, 138, 4), bench)
+
+# Shelf brackets (2026-12-09, Jack's brackets batch): two 3 mm steel L-brackets with a gusset under each end of every
+# shelf, bolted to the partition (or the side wall) with four hex bolts and washers; the shelf sits on them.
+BRACKET = lf_bevel.bracket_mesh()
+BOLT = lf_bevel.bolt_mesh()
+bracket_steel = mat("MI_Range_BracketSteel")
+bolt_rust = mat("MI_Range_BoltRust")
+SHELF_BOTTOM = 96.0
+# The range manager faces each partition with a plywood sheet at play time (0.2 cm off the face, the sheet's own
+# thickness): the brackets go on that sheet, not under it.
+PLY = "/Game/Fab/Megascans/3D/Industrial_New_Wood_Sheet_Plywood_S_xmijbhd/High/SM_xmijbhd_tier_1/StaticMeshes/SM_xmijbhd_tier_1"
+FACING = 0.0
+if EAL.does_asset_exist(PLY):
+    # The manager puts the sheet's pivot extent.z + 0.2 off the face and stands it up with a 90 degree roll, which
+    # turns the sheet's local +Z outwards (measured in the captures): its outer face is max.z past the pivot.
+    _ply = EAL.load_asset(PLY)
+    FACING = 0.2 + _ply.get_bounds().box_extent.z + _ply.get_bounding_box().max.z
+FACING += 0.05   # just clear of the sheet
+unreal.log("RANGEMAP: partition facing %.2f cm" % FACING)
+for i in range(6):
+    y = -375 + 150 * i
+    for end in (-1, 1):
+        # The face the bracket is fixed to: the partition's (3 cm past the shelf's end) or the side wall's.
+        face = y + end * ((72.0 - FACING) if abs(y + end * 75) < HALF_W else 75.0)
+        yaw = 0.0 if end < 0 else 180.0   # the bracket's +Y (out from the face) points back under the shelf
+        for j, bx in enumerate((-22.0, -2.0)):
+            a = actors.spawn_actor_from_class(unreal.StaticMeshActor, unreal.Vector(bx, face, SHELF_BOTTOM),
+                                              unreal.Rotator(roll=0.0, pitch=0.0, yaw=yaw))
+            a.set_actor_label(f"Bracket_{i + 1}_{'L' if end < 0 else 'R'}{j}")
+            a.static_mesh_component.set_static_mesh(BRACKET)
+            a.static_mesh_component.set_material(0, bracket_steel)
+            b = actors.spawn_actor_from_class(unreal.StaticMeshActor, unreal.Vector(bx, face, SHELF_BOTTOM),
+                                              unreal.Rotator(roll=0.0, pitch=0.0, yaw=yaw))
+            b.set_actor_label(f"BracketBolts_{i + 1}_{'L' if end < 0 else 'R'}{j}")
+            b.static_mesh_component.set_static_mesh(BOLT)
+            b.static_mesh_component.set_material(0, bolt_rust)
+            b.static_mesh_component.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
 
 # Side baffles: angled rubber-faced panels along both walls every 3 m.
 for x in range(300, 2700, 300):
@@ -153,6 +210,12 @@ sc = sky.get_component_by_class(unreal.SkyLightComponent)
 sc.set_editor_property("mobility", unreal.ComponentMobility.MOVABLE)
 sc.set_editor_property("source_type", unreal.SkyLightSourceType.SLS_SPECIFIED_CUBEMAP)
 sc.set_intensity(0.0)
+
+# The targets' wooden posts and base: 6 mm chamfered boxes of their exact sizes (ALFRangeTarget picks them up by name).
+target_cdo = unreal.get_default_object(unreal.LFRangeTarget)
+for part in ("post_l", "post_r", "base"):
+    sc = target_cdo.get_editor_property(part).get_editor_property("relative_scale3d")
+    lf_bevel.box_mesh((sc.x * 100.0, sc.y * 100.0, sc.z * 100.0), 0.6)
 
 mgr = actors.spawn_actor_from_class(unreal.LFRangeManager, unreal.Vector(0, 0, 0))
 mgr.set_actor_label("RangeManager")

@@ -18,7 +18,12 @@ Run: UnrealEditor-Cmd.exe LiveFeed.uproject -run=pythonscript -script=Scripts/cr
 """
 import math
 import os
+import sys
+
 import unreal
+
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import lf_bevel  # noqa: E402
 
 DST = "/Game/LiveFeed/Maps/Lvl_Motel_Slice"
 MOTEL = "/Game/LiveFeed/Motel"
@@ -92,6 +97,17 @@ RUBBER = mat(None, "MI_Motel_Rubber")
 DARKMETAL = mat(None, "MI_Motel_DarkMetal")
 FABRIC = mat(None, "MI_Motel_Fabric")
 MATTRESS = mat(None, "MI_Motel_Mattress")
+
+# Soft edges (2026-12-09, Jack's soft-edges batch): chamfer by what the box is made of. Block, stucco and drywall
+# corners 1-2 cm, concrete walkway and stair edges 1 cm, wood 5 mm, metal 2-3 mm, soft goods rounder. Flat floor
+# finishes (carpet, linoleum, asphalt, paint) stay as they are.
+BEVELS = {}
+for _m, _b in ((FABRIC, 1.5), (MATTRESS, 3.0), (PORCELAIN, 1.0), (CEILING, 1.0), (PANEL, 0.5), (WAINSCOT, 0.5),
+               (DARKMETAL, 0.2), (METAL, 0.3), (RAIL, 0.2), (DOOR, 0.4), (STAIRS, 1.0), (WALKWAY, 1.0), (OVERHANG, 1.0),
+               (BLOCK, 1.5), (WALL_INT, 1.5), (WALL_EXT, 1.5), (CARPET, 0.0), (LINO, 0.0), (BATH_FLOOR, 0.0), (ASPHALT, 0.0),
+               (RUBBER, 0.5)):
+    if _m is not None:
+        BEVELS[_m.get_path_name()] = _b
 GLASS = asset(f"{MOTEL}/M_MotelGlass")
 GLOW = asset(f"{MOTEL}/M_MotelGlow")
 PANEL_MAT = asset(f"{MOTEL}/M_MotelPanel")
@@ -137,9 +153,15 @@ def rot(yaw=0.0, pitch=0.0, roll=0.0):
 N_ACTORS = [0]
 
 
-def box(label, centre, size, material, r=None, tags=None, shadow=True, collide=True, mesh=None):
+def box(label, centre, size, material, r=None, tags=None, shadow=True, collide=True, mesh=None, bevel=None):
     a = actors.spawn_actor_from_class(unreal.StaticMeshActor, unreal.Vector(*centre), r or rot())
     a.set_actor_label(label)
+    if bevel is None:
+        bevel = BEVELS.get(material.get_path_name(), 0.0) if material is not None else 0.0
+    # A chamfer needs room: none on boxes thinner than 2.5x the bevel (glass, plates, trim stays crisp).
+    if mesh is None and bevel > 0.0 and min(size) >= 2.5 * bevel:
+        mesh = lf_bevel.box_mesh(size, bevel)
+        size = (100.0, 100.0, 100.0)
     a.set_actor_scale3d(unreal.Vector(size[0] / 100.0, size[1] / 100.0, size[2] / 100.0))
     smc = a.static_mesh_component
     smc.set_static_mesh(mesh or CUBE)
