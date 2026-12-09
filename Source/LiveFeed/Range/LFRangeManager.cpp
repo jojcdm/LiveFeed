@@ -4,13 +4,15 @@
 #include "Range/LFTestSuspect.h"
 #include "Weapon/LFGunSmoke.h"
 #include "Components/LightComponent.h"
+#include "Engine/TextureLightProfile.h"
 #include "Components/StaticMeshComponent.h"
 #include "EngineUtils.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
 ALFRangeManager::ALFRangeManager()
 {
-	PrimaryActorTick.bCanEverTick = false;
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = false;
 	SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Root")));
 }
 
@@ -29,8 +31,30 @@ ALFRangeManager* ALFRangeManager::Find(const UWorld* World)
 void ALFRangeManager::BeginPlay()
 {
 	Super::BeginPlay();
+	const FVector2D TubeAt(FailingTubeNear);
+	float TubeLightDist = 60.f, TubeFixtureDist = 60.f;   // nearest within 60 cm
+	AActor* TubeLightActor = nullptr;
+	UTextureLightProfile* Profile = FixtureProfile.LoadSynchronous();
 	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
 	{
+		const float D = FVector2D::Distance(FVector2D(It->GetActorLocation()), TubeAt);
+		if (It->ActorHasTag(TEXT("RangeLight")))
+		{
+			TArray<ULightComponent*> Lights;
+			It->GetComponents(Lights);
+			for (ULightComponent* L : Lights)
+			{
+				if (Profile)
+				{
+					L->SetIESTexture(Profile);
+				}
+			}
+			if (bFailingTube && D < TubeLightDist)
+			{
+				TubeLightDist = D;
+				TubeLightActor = *It;
+			}
+		}
 		if (!It->ActorHasTag(TEXT("RangeFixture")))
 		{
 			continue;
@@ -42,8 +66,24 @@ void ALFRangeManager::BeginPlay()
 			if (UMaterialInstanceDynamic* MID = M->CreateAndSetMaterialInstanceDynamic(0))
 			{
 				FixtureMIDs.Add(MID);
+				if (bFailingTube && D < TubeFixtureDist)
+				{
+					TubeFixtureDist = D;
+					TubeMID = MID;
+				}
 			}
 		}
+	}
+	if (TubeLightActor)
+	{
+		TArray<ULightComponent*> Lights;
+		TubeLightActor->GetComponents(Lights);
+		for (ULightComponent* L : Lights)
+		{
+			TubeLights.Add(L);
+			TubeBaseIntensity.Add(L->Intensity);
+		}
+		SetActorTickEnabled(GetNetMode() != NM_DedicatedServer);
 	}
 	if (ULFGunSmokeSubsystem* Smoke = GetWorld()->GetSubsystem<ULFGunSmokeSubsystem>())
 	{
@@ -77,6 +117,56 @@ void ALFRangeManager::SetNight(bool bInNight)
 	for (UMaterialInstanceDynamic* MID : FixtureMIDs)
 	{
 		MID->SetScalarParameterValue(TEXT("Emissive"), bNight ? 0.f : FixtureEmissive);
+	}
+}
+
+float ALFRangeManager::AdvanceFailingTube(float Dt)
+{
+	// A tube on its way out: steady for a few seconds, then a burst of 1-5 quick drop-outs (40-140 ms, down to
+	// 5-45 %), each followed by a short recovery (30-180 ms), sometimes a slow dim-and-recover.
+	TubeTimer -= Dt;
+	while (TubeTimer <= 0.f)
+	{
+		if (bTubeDropped)
+		{
+			bTubeDropped = false;
+			TubeLevel = 1.f;
+			TubeTimer += TubeDropsLeft > 0 ? TubeRandom.FRandRange(0.03f, 0.18f)
+				: TubeRandom.FRandRange(FailingTubeQuietSeconds.X, FailingTubeQuietSeconds.Y);
+		}
+		else
+		{
+			if (TubeDropsLeft <= 0)
+			{
+				TubeDropsLeft = TubeRandom.RandRange(1, 5);
+			}
+			--TubeDropsLeft;
+			bTubeDropped = true;
+			TubeLevel = TubeRandom.FRand() < 0.15f ? TubeRandom.FRandRange(0.55f, 0.75f) : TubeRandom.FRandRange(0.05f, 0.45f);
+			TubeTimer += TubeLevel > 0.5f ? TubeRandom.FRandRange(0.25f, 0.6f) : TubeRandom.FRandRange(0.04f, 0.14f);
+		}
+	}
+	return TubeLevel;
+}
+
+void ALFRangeManager::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	const float Level = bNight ? 0.f : AdvanceFailingTube(DeltaSeconds);
+	if (bNight)
+	{
+		return;
+	}
+	for (int32 i = 0; i < TubeLights.Num(); ++i)
+	{
+		if (TubeLights[i])
+		{
+			TubeLights[i]->SetIntensity(TubeBaseIntensity[i] * Level);
+		}
+	}
+	if (TubeMID)
+	{
+		TubeMID->SetScalarParameterValue(TEXT("Emissive"), FixtureEmissive * Level);
 	}
 }
 
