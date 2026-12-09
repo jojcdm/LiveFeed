@@ -270,6 +270,18 @@ world(SCANMASTER, B, "MI_Scan_Floor", "BrushedConcrete2", "CrackedConcrete", tin
 prop(B, "MI_Scan_BaffleSheet", "WornCorrugatedIron", TileU=1.0, TileV=1.0)
 prop(B, "MI_Scan_DividerFace", "WoodCabinetWornLong", TileU=1.0, TileV=1.0)
 
+# ---- Range set C (2026-12-09, Jack: the packs' textures not tried yet): pitted concrete floor world-aligned at 280 cm
+# (only kept if that hides the repeat), painted plaster ceiling, the rubber bench mat on the shelf tops, worn wood on
+# the target stands. ----
+C = f"{DST}/Range/C"
+world(SCANMASTER, C, "MI_Scan_Floor", "ConcretePittedRough", tint=(1.1, 1.1, 1.1), TileCm=280, Tile2Cm=330, Mix=0.0,
+      Variation=0.12, Wear=1.0, Saturation=0.35)
+world(SCANMASTER, C, "MI_Scan_Ceiling", "PaintedPlasterWall", tint=(1.1, 1.1, 1.08), TileCm=250, Tile2Cm=320, Mix=0.0,
+      Variation=0.06, Saturation=0.3)
+world(SCANMASTER, C, "MI_Scan_BenchMetal", "RubberBenchMat", TileCm=90, Tile2Cm=110, Mix=0.0, Variation=0.05)
+world(SCANMASTER, C, "MI_Scan_Wood", "WoodCabinetWornLong", TileCm=120, Tile2Cm=150, Mix=0.0, Variation=0.08,
+      Saturation=0.7)
+
 # ---- Motel candidates (M_MotelSurface) ----
 M = f"{DST}/Motel"
 world(MOTELMASTER, M, "MI_Motel4K_WallExt_Blue", "BluePlasterWeathered", TileCm=250, Tile2Cm=320, Mix=0.6, Variation=0.12,
@@ -299,11 +311,21 @@ unreal.log("TEX4K: done")
 # ---- Kept after the side-by-sides (Saved/TextureAB, 2026-12-09): copied into the range's usual scanned folder, so the
 # range uses them without -RangeSet. The rest of the 4K candidates (walls, floor, counter, baffles) lost to the
 # current surfaces. ----
-KEEP = ["MI_Scan_DividerFace", "MI_Decal_MuzzleSoot", "MI_Decal_BulletSpall", "MI_Decal_FiringLineTape"]
+KEEP = [(A, "MI_Scan_DividerFace"), (A, "MI_Decal_MuzzleSoot"), (A, "MI_Decal_BulletSpall"), (A, "MI_Decal_FiringLineTape"),
+        # Set C (2026-12-09): the ribbed rubber bench mat on the shelf tops won over the plain painted top. The pitted
+        # floor showed its repeat at 280 cm, the dark worn wood read worse on the stands than the pale lumber, and the
+        # plaster ceiling made no visible difference behind the baffles: those keep the current surfaces.
+        (C, "MI_Scan_BenchMetal")]
 folder("/Game/LiveFeed/Range/Scanned")
-for k in KEEP:
+for src, k in KEEP:
     dst = f"/Game/LiveFeed/Range/Scanned/{k}"
     if EAL.does_asset_exist(dst):
+        # The scan-based instance it replaces is kept beside it as _Prev (the first time only).
+        prev = dst + "_Prev"
+        if not EAL.does_asset_exist(prev) and not k.startswith("MI_Decal") and k != "MI_Scan_DividerFace":
+            EAL.duplicate_asset(dst, prev)
+            EAL.save_asset(prev)
         EAL.delete_asset(dst)
-    EAL.duplicate_asset(f"{A}/{k}", dst)
+    EAL.duplicate_asset(f"{src}/{k}", dst)
+    EAL.save_asset(dst)   # duplicate_asset alone leaves the copy unsaved
     unreal.log(f"TEX4K: kept {k}")
