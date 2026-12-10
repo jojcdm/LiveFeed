@@ -311,6 +311,8 @@ private:
 	void UpdateHandgunPose(float DeltaSeconds);
 	void UpdatePistolBones();
 	void SpawnBrass();
+	/** A round into a parked car's side or rear window: the tempered pane crumbles out of its frame (Realism #75). */
+	void ShatterTemperedPane(const FHitResult& Probe, const FVector& Dir);
 	/** A spent case touching something: its first landing plays the brass-drop sound (the clip holds the bounces). */
 	UFUNCTION()
 	void OnBrassHit(UPrimitiveComponent* HitComp, AActor* OtherActor, UPrimitiveComponent* OtherComp, FVector NormalImpulse,

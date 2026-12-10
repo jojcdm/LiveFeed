@@ -122,6 +122,13 @@ namespace LFPlaytest
 			At(TEXT("stairs_top"), FVector(-20.f, -90.f, 400.f), FRotator(-40.f, 180.f, 0.f)),   // looking down the flight
 			Walk(TEXT("stairs_down"), 5.f),
 			Look(TEXT("look_down"), 1.2f, -70.f),
+			// 2026-12-10 texture A/B: surfaces the route never framed: the bathroom floor, the dumpster, a wing wall.
+			At(TEXT("tex_bath_floor"), FVector(2180.f, -250.f, 400.f), FRotator(-55.f, -60.f, 0.f)),
+			Wait(TEXT("tex_bath_floor"), 0.6f),
+			At(TEXT("tex_dumpster"), FVector(2250.f, -1650.f, 100.f), FRotator(-12.f, 90.f, 0.f)),
+			Wait(TEXT("tex_dumpster"), 0.6f),
+			At(TEXT("tex_wall"), FVector(700.f, -260.f, 100.f), FRotator(-5.f, 90.f, 0.f)),
+			Wait(TEXT("tex_wall"), 0.6f),
 			FStep{ TEXT("end"), EAct::Quit, 0.5f },
 		};
 		return Steps;

@@ -21,6 +21,7 @@
 #include "Components/PoseableMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Materials/MaterialInstance.h"
 #include "Engine/SkeletalMeshSocket.h"
 #include "Engine/World.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -1048,10 +1049,15 @@ void ALFBodycamCharacter::MulticastImpactFX_Implementation(FVector_NetQuantize P
 			{
 				// Which pane: a mirror and a window break differently.
 				FHitResult Probe;
-				FCollisionQueryParams Q(SCENE_QUERY_STAT(LFGlassProbe), false);
+				FCollisionQueryParams Q(SCENE_QUERY_STAT(LFGlassProbe), true);
+				Q.bReturnFaceIndex = true;
 				if (GetWorld()->LineTraceSingleByChannel(Probe, FVector(Point) - FVector(Dir) * 5.f, FVector(Point) + FVector(Dir) * 2.f, ECC_Visibility, Q))
 				{
 					HitActor = Probe.GetActor();
+					if (EventKind == ELFBulletEventKind::Enter)
+					{
+						ShatterTemperedPane(Probe, FVector(Dir));
+					}
 				}
 			}
 			Sound->PlayImpact(FVector(Point), Surface, EventKind, Energy10J * 10.f, HitActor);
@@ -2534,6 +2540,69 @@ void ALFBodycamCharacter::UpdatePistolBones()
 		{
 			PistolMesh->SetBoneLocationByName(TEXT("Magazine"), MagazineRestLocation
 				+ GetBodycamSettings()->LF9MagazineDropDir.GetSafeNormal() * MagazineDropCm, EBoneSpaces::ComponentSpace);
+		}
+	}
+}
+
+void ALFBodycamCharacter::ShatterTemperedPane(const FHitResult& Probe, const FVector& Dir)
+{
+	// Realism #75: a car's side and rear windows are tempered glass. One round crazes the whole pane into ~1 cm cubes
+	// and it drops out of the frame at once; the windscreen is laminated and stays in (holed, spider-cracked).
+	// The parked cars carry their windows as material sections, so the pane that was hit is the section under the
+	// probe's face: it is hidden and a burst of glass cubes falls from where it was hit.
+	const AActor* Car = Probe.GetActor();
+	UPrimitiveComponent* Comp = Probe.GetComponent();
+	if (!Car || !Comp || !Car->ActorHasTag(TEXT("ParkedCar")) || Probe.FaceIndex < 0)
+	{
+		return;
+	}
+	int32 Section = INDEX_NONE;
+	const UMaterialInterface* M = Comp->GetMaterialFromCollisionFaceIndex(Probe.FaceIndex, Section);
+	if (!M || Section == INDEX_NONE)
+	{
+		return;
+	}
+	for (const UMaterialInterface* It = M; It; )
+	{
+		// City Sample names both the windscreen and the rear screen "windshield". Only the front one is laminated
+		// (stays in, holed); the rear screen is tempered like the side windows. Front = ahead of the car's centre.
+		if (It->GetName().Contains(TEXT("windshield"))
+			&& FVector::DotProduct(Probe.ImpactPoint - Car->GetActorLocation(), Car->GetActorForwardVector()) > 0.f)
+		{
+			return;
+		}
+		const UMaterialInstance* MI = Cast<UMaterialInstance>(It);
+		It = MI ? MI->Parent.Get() : nullptr;
+	}
+	static UMaterialInterface* Hidden = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/CitySampleVehicles/Material/M_Hide.M_Hide"),
+		nullptr, LOAD_NoWarn | LOAD_Quiet);
+	if (!Hidden)
+	{
+		return;
+	}
+	// Find the material slot the section draws with (sections and slots differ on merged meshes).
+	int32 Slot = Section;
+	if (const UStaticMeshComponent* SMC = Cast<UStaticMeshComponent>(Comp))
+	{
+		if (const UStaticMesh* SMesh = SMC->GetStaticMesh())
+		{
+			const FMeshSectionInfo Info = SMesh->GetSectionInfoMap().Get(0, Section);
+			Slot = Info.MaterialIndex;
+		}
+	}
+	if (Comp->GetMaterial(Slot) == Hidden)
+	{
+		return;
+	}
+	Comp->SetMaterial(Slot, Hidden);
+	UE_LOG(LogTemp, Log, TEXT("CAPTURE shatter %s slot %d (%s)"), *Car->GetName(), Slot, *M->GetName());
+	if (ULFImpactDebrisSubsystem* Debris = GetWorld()->GetSubsystem<ULFImpactDebrisSubsystem>())
+	{
+		// The cubes pour out of the frame: a few bursts spread across the pane, mostly falling, some inward.
+		for (int32 i = 0; i < 4; ++i)
+		{
+			const FVector P = Probe.ImpactPoint + FVector(FMath::FRandRange(-25.f, 25.f), FMath::FRandRange(-25.f, 25.f), FMath::FRandRange(-15.f, 15.f));
+			Debris->EmitImpact(P, Probe.ImpactNormal, Dir, ELFImpactSurface::Glass, 400.f, false);
 		}
 	}
 }

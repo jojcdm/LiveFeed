@@ -215,6 +215,34 @@ def make_mi(parent, path_dir, name, textures=None, scalars=None, vectors=None):
 
 
 SETS = find_sets()
+# 2026-12-10: Jack's three Poly Haven 4K packs (Incoming/Textures, 83 sets, local only). Only the candidates picked for
+# a side-by-side are imported (8 GB in all): set PH_<name>, Poly Haven naming (_diffuse/_diff/_col_1, _nor_dx, _arm).
+PH_SRC = "C:/Dev/LiveFeed/Incoming/Textures"
+PH_PICK = ("asphalt_01", "concrete_pavement", "plaster_brick_pattern", "floor_tiles_02", "green_metal_rust",
+           "concrete_floor_02", "metal_plate")
+
+
+def find_polyhaven():
+    out = {}
+    for root, dirs, files in os.walk(PH_SRC):
+        name = os.path.basename(root)
+        if name not in PH_PICK:
+            continue
+        got = {}
+        for f in files:
+            p = os.path.join(root, f).replace("\\", "/")
+            if any(k in f for k in ("_diffuse_4k", "_diff_4k", "_col_1_4k")):
+                got["D"] = p
+            elif "_nor_dx_4k" in f:
+                got["N"] = p
+            elif "_arm_4k" in f:
+                got["ARM"] = p
+        if len(got) == 3:
+            out["PH_" + name] = got
+    return out
+
+
+SETS.update(find_polyhaven())
 T = {name: import_set(name, files) for name, files in sorted(SETS.items())}
 missing = [n for n, t in T.items() if len(t) < 3]
 if missing:
@@ -314,6 +342,31 @@ world(MOTELMASTER, M, "MI_Motel4K_Stairs", "ConcretePavement02", "BrushedConcret
       Variation=0.12, Saturation=0.5, Grime=0.8, Wet=0.35)
 world(MOTELMASTER, M, "MI_Motel4K_Overhang", "WhiteStucco", tint=(0.5, 0.49, 0.42), TileCm=220, Tile2Cm=280, Mix=0.5,
       Variation=0.12, Saturation=0.5, Grime=0.6, Streaks=0.5)
+
+# ---- Poly Haven candidates (2026-12-10), side by side with the current surfaces ----
+# Motel: *_PH instances, used by create_motel_map.py when LF_MOTEL_TEX=PH (the A/B) or once kept.
+if "PH_asphalt_01" in T:   # darker, finer parking-lot asphalt (the night photos' lot reads darker than ours)
+    world(MOTELMASTER, M, "MI_Motel4K_Asphalt_PH", "PH_asphalt_01", TileCm=300, Tile2Cm=380, Mix=0.0, Variation=0.15,
+          Saturation=0.5, Wet=1.0, Puddle=0.38, PuddleScaleCm=420)
+if "PH_concrete_pavement" in T:   # broom-finished slabs with control joints, as motel walkways are poured
+    world(MOTELMASTER, M, "MI_Motel4K_Walkway_PH", "PH_concrete_pavement", tint=(0.55, 0.53, 0.5), TileCm=240, Tile2Cm=240,
+          Mix=0.0, Grime=1.0, Streaks=0.4, Variation=0.15, Saturation=0.5, Wet=0.55, Puddle=0.28, PuddleScaleCm=160)
+if "PH_plaster_brick_pattern" in T:   # painted concrete block: the classic motel wall
+    world(MOTELMASTER, M, "MI_Motel4K_WallExt_Stucco_PH", "PH_plaster_brick_pattern", tint=(0.8, 0.77, 0.68), TileCm=200,
+          Tile2Cm=200, Mix=0.0, Variation=0.12, Saturation=0.6, Grime=1.0, Streaks=0.9, Wet=0.15)
+if "PH_floor_tiles_02" in T:
+    world(MOTELMASTER, M, "MI_Motel4K_BathTiles_PH", "PH_floor_tiles_02", TileCm=120, Tile2Cm=120, Mix=0.0, Variation=0.08,
+          Grime=0.4)
+if "PH_green_metal_rust" in T:   # a new surface: the dumpster was plain paint
+    world(MOTELMASTER, M, "MI_Motel4K_Dumpster_PH", "PH_green_metal_rust", TileCm=150, Tile2Cm=150, Mix=0.0, Variation=0.1,
+          Grime=0.6, Streaks=0.5, Wet=0.3)
+# Range set D (-RangeSet=D): sealed concrete floor, painted steel deflector.
+D = f"{DST}/Range/D"
+if "PH_concrete_floor_02" in T:
+    world(SCANMASTER, D, "MI_Scan_Floor", "PH_concrete_floor_02", tint=(1.1, 1.1, 1.1), TileCm=250, Tile2Cm=300, Mix=0.0,
+          Variation=0.1)
+if "PH_metal_plate" in T:
+    world(SCANMASTER, D, "MI_Scan_Steel", "PH_metal_plate", TileCm=200, Tile2Cm=240, Mix=0.0, Variation=0.06)
 unreal.log("TEX4K: done")
 
 # ---- Kept after the side-by-sides (Saved/TextureAB, 2026-12-09): copied into the range's usual scanned folder, so the
@@ -323,7 +376,10 @@ KEEP = [(A, "MI_Scan_DividerFace"), (A, "MI_Scan_BaffleSheet"), (A, "MI_Decal_Mu
         # Set C (2026-12-09): the ribbed rubber bench mat on the shelf tops won over the plain painted top. The pitted
         # floor showed its repeat at 280 cm, the dark worn wood read worse on the stands than the pale lumber, and the
         # plaster ceiling made no visible difference behind the baffles: those keep the current surfaces.
-        (C, "MI_Scan_BenchMetal")]
+        (C, "MI_Scan_BenchMetal"),
+        # Set D (2026-12-10, Jack's Poly Haven packs): concrete_floor_02 won on the range floor (sealed, scuffed and
+        # stained like a used range; the old floor read near white under the strips). metal_plate was never framed.
+        (D, "MI_Scan_Floor")]
 folder("/Game/LiveFeed/Range/Scanned")
 for src, k in KEEP:
     dst = f"/Game/LiveFeed/Range/Scanned/{k}"

@@ -59,9 +59,22 @@ VARIANT = os.environ.get("LF_MOTEL_VARIANT", "B").upper()   # B was closer to th
 T4K = "/Game/Textures4K/Motel"
 
 
+# Poly Haven candidates (2026-12-10): LF_MOTEL_TEX=PH builds the map with every *_PH instance that exists (the A/B);
+# KEEP_PH lists the ones that won and are used by default.
+TEX_PH = os.environ.get("LF_MOTEL_TEX", "") == "PH"
+# A/B 2026-12-10 (Saved/Playtest/r9_tex_ab*.jpg): asphalt_01 won on the lot (darker, wetter, no repeating crack
+# lines; the night photos put our lot too bright). Lost or made no visible difference: concrete_pavement on the
+# walkway (read as bright floor tiles), floor_tiles_02 in the bath, plaster_brick_pattern on the walls, green_metal_rust
+# on the dumpster.
+KEEP_PH = {"MI_Motel4K_Asphalt"}
+
+
 def pick4k(name, fallback):
-    p = f"{T4K}/{name}"
-    return EAL.load_asset(p) if EAL.does_asset_exist(p) else fallback
+    for n in ((name + "_PH",) if (TEX_PH or name in KEEP_PH) else ()) + (name,):
+        p = f"{T4K}/{n}"
+        if EAL.does_asset_exist(p):
+            return EAL.load_asset(p)
+    return fallback
 
 
 def asset(path):
@@ -503,9 +516,9 @@ span("SodaMachine", 1440, -260, 15, 1520, -170, 200, mi(asset(f"{MOTEL}/M_MotelS
      {"NormalStrength": 0.0, "RoughnessMul": 0.35, "Grime": 0.6}, {"Tint": (0.45, 0.03, 0.03)}))
 box("SodaMachine_Front", (1439, -215, 120), (1, 70, 150), mi(GLOW, "MI_MotelGlow_Soda", {"Emissive": 6.0}, {"Color": (1.0, 0.9, 0.85)}),
     shadow=False, collide=False)
-span("Dumpster", 2150, -1350, 0, 2350, -1180, 130, mi(asset(f"{MOTEL}/M_MotelSurface"), "MI_Motel_Dumpster",
+span("Dumpster", 2150, -1350, 0, 2350, -1180, 130, pick4k("MI_Motel4K_Dumpster", mi(asset(f"{MOTEL}/M_MotelSurface"), "MI_Motel_Dumpster",
      {"NormalStrength": 0.0, "RoughnessMul": 0.6, "Wet": 0.7, "Grime": 1.0, "Streaks": 1.0, "FloorEveryCm": 1000},
-     {"Tint": (0.06, 0.12, 0.07)}))
+     {"Tint": (0.06, 0.12, 0.07)})))
 box("Dumpster_Lid", (2250, -1265, 133), (205, 175, 6), RUBBER, r=rot(roll=-6))
 # The sign: a pole and a lit face (Jack's sign art), standing at the lot's front corner.
 span("Sign_Pole", -1020, -1810, 0, -980, -1790, 640, RAIL)
