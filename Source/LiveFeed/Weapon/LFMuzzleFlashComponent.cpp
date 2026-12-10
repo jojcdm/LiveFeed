@@ -38,6 +38,9 @@ void ULFMuzzleFlashComponent::OnRegister()
 	Light->SetCastShadows(true);      // the flash throws the officer's own shadow, as in real footage
 	Light->SetSourceRadius(3.f);
 	Light->SetVolumetricScatteringIntensity(0.1f);   // a hard flash, not a glowing ball of lit fog round the muzzle
+	// Nor of lit smoke: translucency is lit from a coarse volume, so a 4000 cd light a few cm from the puffs lit the
+	// whole cell round the muzzle into a soft white orb (Saved/Batch_Flash2). The room and the hands still take it.
+	Light->bAffectTranslucentLighting = false;
 	Light->SetRelativeLocation(FVector(8.f, 0.f, 0.f));   // just past the muzzle so the barrel can't shadow it
 	Light->SetAttenuationRadius(2500.f);
 	Light->SetVisibility(false);

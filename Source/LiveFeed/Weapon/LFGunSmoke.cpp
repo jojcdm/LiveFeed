@@ -277,7 +277,11 @@ float FLFSmokeSim::SizeOf(const FPuff& P) const
 float FLFSmokeSim::AlphaOf(const FPuff& P) const
 {
 	const float FadeIn = FMath::Max(S().FadeInSeconds, 0.001f);
-	const float In = P.Kind == EKind::Haze ? FMath::SmoothStep(0.f, P.Life * 0.25f, P.Age) : FMath::Min(P.Age / FadeIn + 0.35f, 1.f);
+	// Plume smoke is unseen while the muzzle flash and its light are up (the gas is the flash then): a puff lit by a
+	// 4000 cd light a few cm away read as a soft white orb round the muzzle (Saved/Batch_Flash2).
+	const float Hidden = P.Kind == EKind::Plume ? S().PlumeHiddenSeconds : 0.f;
+	const float In = P.Kind == EKind::Haze ? FMath::SmoothStep(0.f, P.Life * 0.25f, P.Age)
+		: (P.Age < Hidden ? 0.f : FMath::Min((P.Age - Hidden) / FadeIn + 0.35f, 1.f));
 	const float Out = 1.f - FMath::SmoothStep(P.Life * 0.45f, P.Life, P.Age);
 	// The same smoke spread over a bigger card is thinner.
 	const float Dilute = P.Kind == EKind::Haze ? 1.f : FMath::Sqrt(P.Size0 / FMath::Max(SizeOf(P), P.Size0));

@@ -134,6 +134,10 @@ public:
 	UPROPERTY(EditAnywhere, Category="Lit Puff", meta=(Units="cm"))
 	float LitPuffMaxSizeCm = 35.f;
 
+	/** Plume smoke stays unseen this long after the shot, while the muzzle flash and its light are up. */
+	UPROPERTY(EditAnywhere, Category="Lit Puff", meta=(Units="s", ClampMin="0", ClampMax="0.2"))
+	float PlumeHiddenSeconds = 0.04f;
+
 	// --- Cloud ---
 	/** Rise speed of the warm cloud (0.1-0.3 m/s). */
 	UPROPERTY(EditAnywhere, Category="Cloud", meta=(Units="cm/s"))
