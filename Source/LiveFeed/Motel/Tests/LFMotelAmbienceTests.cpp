@@ -45,4 +45,20 @@ bool FLFMotelFailingTubeTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLFMotelPushDoorHingeTest, "LiveFeed.Motel.PushDoorHinge",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FLFMotelPushDoorHingeTest::RunTest(const FString& Parameters)
+{
+	// A door slab's centre 49 cm along +X from its hinge swings about the hinge: it keeps its distance and height,
+	// and -90 deg puts it along -Y.
+	const FVector Hinge(1606.f, -40.f, 404.f), Centre(1655.f, -40.f, 404.f);
+	const FVector Open = ALFMotelAmbience::RotateAboutHinge(Centre, Hinge, -90.f);
+	TestEqual(TEXT("distance kept"), float(FVector::Dist(Open, Hinge)), 49.f, 0.01f);
+	TestEqual(TEXT("height kept"), float(Open.Z), float(Centre.Z), 0.01f);
+	TestTrue(TEXT("-90 deg swings to -Y"), Open.Equals(FVector(1606.f, -89.f, 404.f), 0.01f));
+	TestTrue(TEXT("0 deg leaves it closed"), ALFMotelAmbience::RotateAboutHinge(Centre, Hinge, 0.f).Equals(Centre, 0.001f));
+	return true;
+}
+
 #endif

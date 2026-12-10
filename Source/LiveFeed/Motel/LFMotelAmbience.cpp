@@ -6,6 +6,7 @@
 #include "Engine/StaticMesh.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/Pawn.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
@@ -25,6 +26,7 @@ void ALFMotelAmbience::BeginPlay()
 		return;
 	}
 	Gather();
+	GatherDoors();
 
 	if (!bRain || RainStreaks <= 0)
 	{
@@ -237,6 +239,7 @@ void ALFMotelAmbience::Apply(FDriven& D) const
 void ALFMotelAmbience::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	TickDoors(DeltaSeconds);
 	for (FDriven& D : Driven)
 	{
 		const float Before = D.Level;
@@ -273,6 +276,83 @@ void ALFMotelAmbience::Tick(float DeltaSeconds)
 			if (!Snap.Equals(GetActorLocation(), 1.f))
 			{
 				SetActorLocation(Snap);
+			}
+		}
+	}
+}
+
+// ---------- Push doors (playtest round 4: the player went through room 205's door without it ever opening) ----------
+
+FVector ALFMotelAmbience::RotateAboutHinge(const FVector& Point, const FVector& Hinge, float Degrees)
+{
+	return Hinge + FRotator(0.f, Degrees, 0.f).RotateVector(Point - Hinge);
+}
+
+void ALFMotelAmbience::GatherDoors()
+{
+	Doors.Reset();
+	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+	{
+		if (!It->ActorHasTag(TEXT("PushDoor")))
+		{
+			continue;
+		}
+		FDoor D;
+		AActor* Slab = *It;
+		// The slab is a box DoorHalfWidthCm * 2 long along its own X, so the hinge is that far back from its centre.
+		D.Middle = Slab->GetActorLocation();
+		D.Hinge = D.Middle - Slab->GetActorForwardVector() * DoorHalfWidthCm;
+		D.Hinge.Z = D.Middle.Z;
+		D.Parts.Add(Slab);
+		// Its knob and number plate: PushDoorPart actors within a door's width of the slab.
+		for (TActorIterator<AActor> P(GetWorld()); P; ++P)
+		{
+			if (P->ActorHasTag(TEXT("PushDoorPart")) && FVector::Dist2D(P->GetActorLocation(), D.Middle) < 2.f * DoorHalfWidthCm)
+			{
+				D.Parts.Add(*P);
+			}
+		}
+		for (const TWeakObjectPtr<AActor>& A : D.Parts)
+		{
+			A->GetRootComponent()->SetMobility(EComponentMobility::Movable);
+			D.Closed.Add(A->GetActorTransform());
+		}
+		Doors.Add(MoveTemp(D));
+	}
+}
+
+void ALFMotelAmbience::TickDoors(float Dt)
+{
+	if (Doors.Num() == 0)
+	{
+		return;
+	}
+	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	const APawn* Pawn = PC ? PC->GetPawn() : nullptr;
+	for (FDoor& D : Doors)
+	{
+		if (!D.bOpening && Pawn)
+		{
+			// Pushed: the player is at the door and facing it (walking into it).
+			const FVector To = D.Middle - Pawn->GetActorLocation();
+			const bool bNear = FVector::Dist2D(Pawn->GetActorLocation(), D.Middle) < DoorPushDistanceCm;
+			const bool bFacing = FVector::DotProduct(To.GetSafeNormal2D(), Pawn->GetActorForwardVector().GetSafeNormal2D()) > 0.5f;
+			D.bOpening = bNear && bFacing;
+		}
+		if (!D.bOpening || D.Angle >= 1.f)
+		{
+			continue;
+		}
+		D.Angle = FMath::Min(D.Angle + Dt / FMath::Max(DoorSwingSeconds, 0.05f), 1.f);
+		// Eased: a shove, then the door coasts and slows.
+		const float Deg = DoorOpenDegrees * (1.f - FMath::Square(1.f - D.Angle));
+		for (int32 i = 0; i < D.Parts.Num(); ++i)
+		{
+			if (AActor* A = D.Parts[i].Get())
+			{
+				const FTransform& C = D.Closed[i];
+				A->SetActorLocationAndRotation(RotateAboutHinge(C.GetLocation(), D.Hinge, Deg),
+					FRotator(0.f, Deg, 0.f).Quaternion() * C.GetRotation(), false, nullptr, ETeleportType::None);
 			}
 		}
 	}

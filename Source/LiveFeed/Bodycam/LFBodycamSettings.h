@@ -524,6 +524,15 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="100", ClampMax="10000"))
 	float FlashlightRange = 4000.f;
 
+	/** The lens stays at least this far off walls (a sphere swept from the body's centre to the lens). 0 = off. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount", meta=(ClampMin="0", ClampMax="30"))
+	float CameraWallClearanceCm = 10.f;
+
+	/** The weapon light's bounce onto the hands and gun, candela for a surface 2 m ahead (rises as 1/d^2, capped 8x).
+	 *  About 5 cd: a 2 m wall in the 11000 cd hotspot puts ~30 lux back on the hands. 0 = off. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Flashlight", meta=(ClampMin="0", ClampMax="100"))
+	float FlashlightBounceCd = 5.f;
+
 	/** Outer half-angle of the reflector spill, in degrees. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="10", ClampMax="89"))
 	float FlashlightSpillCone = 64.f;   // 36 -> 48 (2026-12-09, Jack's list 2); before that 29 -> 36, edge 4 -> 24 deg, spill 0.55 -> 0.35 (2026-12-09, Jack's notes: no hard cut-out circle)
@@ -911,10 +920,10 @@ public:
 	 *  further right and canted more, so the gun forearm no longer crosses the frame centre and the magwell faces the
 	 *  lens while the new magazine goes in. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
-	FVector ReloadGrip = FVector(48.f, 8.f, -12.f);   // 42 -> 48 cm out, 2 cm up (2026-12-09): further from the lens, readable
+	FVector ReloadGrip = FVector(46.f, 8.f, -20.f);   // playtest round 4: 8 cm lower (it sat at lens height and read as "by the face")   // 42 -> 48 cm out, 2 cm up (2026-12-09): further from the lens, readable
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
-	FRotator ReloadRotation = FRotator(30.f, -20.f, -32.f);
+	FRotator ReloadRotation = FRotator(15.f, -16.f, -30.f);   // muzzle 30 -> 15 deg up: pointed downrange-ish, not at the ceiling
 
 	/** 0..1: how far the reload tucks the elbows down and in (the ChestAimElbowPole* values), so the forearms do
 	 *  not lie across the chest. */

@@ -255,7 +255,8 @@ world(SCANMASTER, A, "MI_Scan_Steel", "MetalPlate02", TileCm=200, Tile2Cm=240, M
 if EAL.does_asset_exist(f"{A}/MI_Scan_BenchMetal"):
     EAL.delete_asset(f"{A}/MI_Scan_BenchMetal")
 prop(A, "MI_Scan_BaffleSheet", "CorrugatedIron", tint=(0.24, 0.25, 0.28), TileU=1.8, TileV=1.8, RoughnessMul=1.25)
-prop(A, "MI_Scan_DividerFace", "AcousticBoothPanel", TileU=3.6, TileV=3.6, RoughnessMul=1.2)
+# Tinted to dark charcoal (playtest round 4): untinted the panel scan is beige, which every muzzle flash revealed.
+prop(A, "MI_Scan_DividerFace", "AcousticBoothPanel", tint=(0.2, 0.2, 0.22), TileU=3.6, TileV=3.6, RoughnessMul=1.35)
 prop(A, "MI_Scan_BoothMat", "RubberBenchMat", TileU=1.0, TileV=1.0)
 decal(A, "MI_Decal_MuzzleSoot", "Decal_MuzzleSoot", Opacity=0.6)
 decal(A, "MI_Decal_BulletSpall", "Decal_BulletSpall", Opacity=1.0)

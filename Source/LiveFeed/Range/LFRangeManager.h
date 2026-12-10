@@ -143,7 +143,7 @@ public:
 	bool bSpawnTestSuspect = true;
 
 	UPROPERTY(EditAnywhere, Category="Range|Suspect")
-	FVector SuspectLocation = FVector(600.f, 75.f, 0.f);
+	FVector SuspectLocation = FVector(640.f, 75.f, 0.f);   // 6 m -> 7 yd (playtest round 4): on lane 4's 7-yard line, like the paper targets
 
 	/** The mannequin faces its +Y: yaw 90 turns it to face -X (the firing line). */
 	UPROPERTY(EditAnywhere, Category="Range|Suspect")

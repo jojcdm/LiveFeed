@@ -67,7 +67,7 @@ ALFBodycamCharacter::ALFBodycamCharacter(const FObjectInitializer& Initializer)
 	Move->bCanWalkOffLedgesWhenCrouching = true;
 	Move->MaxWalkSpeed = 150.f;
 	Move->MaxWalkSpeedCrouched = 100.f;
-	Move->SetCrouchedHalfHeight(60.f);
+	Move->SetCrouchedHalfHeight(46.f);   // 60 -> 46 (playtest round 4): the eye dropped 26 cm, a real crouch ~45
 	Move->BrakingDecelerationWalking = 900.f;
 	Move->GroundFriction = 6.f;
 	Move->MaxAcceleration = 1100.f;
@@ -126,6 +126,17 @@ ALFBodycamCharacter::ALFBodycamCharacter(const FObjectInitializer& Initializer)
 	FlashlightSpill->bAffectTranslucentLighting = false;
 	FlashlightSpill->bUseTemperature = true;
 	FlashlightSpill->bUseInverseSquaredFalloff = true;
+
+	FlashlightBounce = CreateDefaultSubobject<UPointLightComponent>(TEXT("FlashlightBounce"));
+	FlashlightBounce->SetupAttachment(WeaponMount);
+	FlashlightBounce->SetRelativeLocation(FVector(-15.f, 0.f, 22.f));   // above and behind the gun: lights what the lens sees of it
+	FlashlightBounce->SetIntensityUnits(ELightUnits::Candelas);
+	FlashlightBounce->SetIntensity(0.f);
+	FlashlightBounce->SetAttenuationRadius(90.f);
+	FlashlightBounce->SetCastShadows(false);
+	FlashlightBounce->bAffectTranslucentLighting = false;
+	FlashlightBounce->SetVolumetricScatteringIntensity(0.f);
+	FlashlightBounce->SetLightColor(FLinearColor(1.f, 0.97f, 0.92f));
 
 	WeaponDynamics = CreateDefaultSubobject<ULFWeaponDynamicsComponent>(TEXT("WeaponDynamics"));
 
@@ -542,6 +553,7 @@ void ALFBodycamCharacter::SetFlashlightVisible(bool bOn)
 	// The light is on the gun: none while it is in the holster.
 	Flashlight->SetVisibility(bOn && bGunVisible);
 	FlashlightSpill->SetVisibility(bOn && bGunVisible);
+	FlashlightBounce->SetVisibility(bOn && bGunVisible);
 }
 
 void ALFBodycamCharacter::OnRep_FlashlightOn()
@@ -674,6 +686,10 @@ void ALFBodycamCharacter::TickFlashlightNearField()
 			Scale = D2 / (D2 + Near * Near);
 		}
 	}
+	// Bounce: a lit patch's intensity stays about constant with distance, so its light at the hands falls as 1/d^2.
+	// FlashlightBounceCd is the value for a surface 2 m away; beyond the trace (6 x near field) it is ignored.
+	const float BounceCd = FlashlightHitCm < 1.0e4f ? FMath::Min(S->FlashlightBounceCd * FMath::Square(200.f / FMath::Max(FlashlightHitCm, 25.f)), 8.f * S->FlashlightBounceCd) : 0.f;
+	FlashlightBounce->SetIntensity(BounceCd * FlashlightNearScale);
 	if (!FMath::IsNearlyEqual(Scale, FlashlightNearScale, 0.002f))
 	{
 		FlashlightNearScale = Scale;

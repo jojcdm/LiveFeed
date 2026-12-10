@@ -571,6 +571,22 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 		Loc = FMath::Lerp(Loc, EyeRel, SightA);
 		Rot = FQuat::Slerp(Rot.Quaternion(), EyeRot, SightA).Rotator();
 	}
+	// Keep the lens off walls (playtest round 4): the chest mount sits ahead of the capsule, so walking into a wall the
+	// lens went into it. A sphere swept from the body's centre (at lens height) out to the lens stops it short.
+	if (Char && GetAttachParent() && GetWorld() && S->CameraWallClearanceCm > 0.f)
+	{
+		const FTransform ParentW = GetAttachParent()->GetComponentTransform();
+		const FVector Want = ParentW.TransformPosition(Loc);
+		FVector From = Char->GetActorLocation();
+		From.Z = Want.Z;
+		FHitResult Hit;
+		FCollisionQueryParams Q(SCENE_QUERY_STAT(LFLensWall), false, Char);
+		if (GetWorld()->SweepSingleByChannel(Hit, From, Want, FQuat::Identity, ECC_Camera, FCollisionShape::MakeSphere(S->CameraWallClearanceCm), Q)
+			&& !Hit.bStartPenetrating)
+		{
+			Loc = ParentW.InverseTransformPosition(Hit.Location);
+		}
+	}
 	SetRelativeLocationAndRotation(Loc, Rot);
 
 	if (Camera)

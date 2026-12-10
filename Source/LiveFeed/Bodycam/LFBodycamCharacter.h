@@ -210,6 +210,11 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Weapon")
 	TObjectPtr<USpotLightComponent> FlashlightSpill;
 
+	/** The weapon light's bounce off whatever it hits, back onto the hands and gun (Jack's list #104; playtest round 4:
+	 *  in the dark motel room they were a pure black silhouette). Small, shadowless, scaled by the hit distance. */
+	UPROPERTY(VisibleAnywhere, Category="Weapon")
+	TObjectPtr<class UPointLightComponent> FlashlightBounce;
+
 	/** Optional laser module (K): the dot where the beam lands, and its faint glow on the surface. They live on a small
 	 *  local actor of their own (made in BeginPlay): a dot component on the character itself was never drawn. */
 	UPROPERTY(Transient)
