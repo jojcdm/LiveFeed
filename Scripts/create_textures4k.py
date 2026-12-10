@@ -297,7 +297,9 @@ world(MOTELMASTER, M, "MI_Motel4K_Carpet", "DirtyCarpet", TileCm=150, Tile2Cm=20
 world(MOTELMASTER, M, "MI_Motel4K_BathTiles", "BlueFloorTiles01", TileCm=150, Tile2Cm=150, Mix=0.0, Variation=0.08, Grime=0.3)
 world(MOTELMASTER, M, "MI_Motel4K_Asphalt", "Asphalt02", TileCm=300, Tile2Cm=380, Mix=0.6, Variation=0.15, Saturation=0.5,
       Wet=1.0, Puddle=0.38, PuddleScaleCm=420)
-world(MOTELMASTER, M, "MI_Motel4K_Walkway", "ConcretePavement02", tint=(0.55, 0.53, 0.5), TileCm=200, Tile2Cm=200, Mix=0.0, Variation=0.12,
+# 2026-12-09 look pass: the walkway read near white under the tubes; darker, grimier, mixed with brushed concrete.
+world(MOTELMASTER, M, "MI_Motel4K_Walkway", "ConcretePavement02", "BrushedConcrete2", tint=(0.33, 0.32, 0.29), TileCm=200, Tile2Cm=260, Mix=0.35,
+      Grime=1.0, Streaks=0.4, Variation=0.15,
       Saturation=0.5, Wet=0.55, Puddle=0.28, PuddleScaleCm=160)
 # Painted steel doors (turquoise, per the art pack), dry stair concrete, the walkway's stucco underside.
 world(MOTELMASTER, M, "MI_Motel4K_Door", "PeelingPaintedWall", tint=(0.42, 1.25, 1.15), TileCm=180, Tile2Cm=220, Mix=0.4,

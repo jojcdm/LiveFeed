@@ -1,4 +1,4 @@
-"""Build /Game/LiveFeed/Maps/Lvl_Motel_Slice: the Bluebird Motor Inn at 2 AM in the rain, a vertical slice.
+﻿"""Build /Game/LiveFeed/Maps/Lvl_Motel_Slice: the Bluebird Motor Inn at 2 AM in the rain, a vertical slice.
 
 From Jack's art pack (ArtRef/, Bluebird_Motor_Inn_Handoff_Pack.md): a run-down L-shaped two-storey roadside motor
 inn. Layout (cm; +X along the long wing, -Y towards the lot; ground Z = 0, upper floor Z = 300, roof Z = 600):
@@ -323,6 +323,10 @@ span("Corner_Block", 1600, -10, 0, 2400, 10, Z_ROOF - 20, WALL_INT)
 # Walkway ground slabs (curb 15 cm) and the upper walkways' slab already in the UpperSlab above.
 span("A_Sidewalk", -420, -WALK - 20, 0, 1420, 0, 15, WALKWAY)
 span("B_Sidewalk", 1420, -820, 0, 1600, 0, 15, WALKWAY)
+# Upper walkway deck (2026-12-09 look pass): a 1.5 cm concrete topping over the slab along the walkways, so the deck
+# you walk on is the grimy walkway concrete; it was the slab's pale stucco (OVERHANG) and read near white.
+span("A_WalkDeck", 0, -WALK, Z_UP, 1420, 0, Z_UP + 1.5, WALKWAY)
+span("B_WalkDeck", 1420, -800, Z_UP, 1600, 0, Z_UP + 1.5, WALKWAY)
 # Party walls of room 205 (the others are closed boxes behind their doors and glass).
 span("R205_WallN", 1600, -10, Z_UP, 2400, 10, Z_ROOF - 20, WALL_INT)
 span("R205_WallS", 1600, -410, Z_UP, 2400, -390, Z_ROOF - 20, WALL_INT)
@@ -468,11 +472,22 @@ sign_mi = mi(PANEL_MAT, "MI_MotelSign", {"Glow": 0.8, "Roughness": 0.5}, {"Cell"
 box("Sign_Face", (-800, -1800, 760), (520, 26, 290), sign_mi, r=rot(yaw=0))
 
 # ------------------------------------------------------------------------------------------------------------
+# Walkway grime (2026-12-09 look pass): boot scuffs, spills and water stains along both walkways and the sidewalk,
+# so the concrete reads as a used, dirty motel deck rather than a clean pale slab.
+import random as _rnd
+_g = _rnd.Random(205)
+for level, zf in (("Low", 15.0), ("Up", Z_UP)):
+    for k, x in enumerate(range(60, 1400, 170)):
+        cell = (BOOTS, SCUFFS, COFFEE, WATER_STAIN)[_g.randrange(4)]
+        w = _g.uniform(70, 140)
+        decal(f"Decal_Walk{level}_{k}", (x + _g.uniform(-40, 40), _g.uniform(-150, -30), zf + 2), rot(pitch=-90, yaw=_g.uniform(0, 360)),
+              (10, w, w * _g.uniform(0.5, 0.9)), cell, tint=(0.55, 0.55, 0.55), opacity=round(_g.uniform(0.5, 0.8), 1))
+
 # Lights. Practical sources only (the art pack): sodium lamps, failing fluorescents under the walkways, the neon
 # sign, the machines, the room's lamp, CRT and bathroom tube. Tags: Flicker / Fail / CRT drive ALFMotelAmbience.
 # ------------------------------------------------------------------------------------------------------------
 SODIUM = (1.0, 0.62, 0.28)
-FLUO = (0.86, 1.0, 0.78)
+FLUO = (0.70, 1.0, 0.58)   # 2026-12-09 look pass: old magnetic-ballast tubes read green on the bodycam (was 0.86, 1, 0.78)
 for i, (x, y) in enumerate(((-150, -1350), (1150, -1700), (2700, -600))):
     span(f"Lamp_Pole_{i}", x - 7, y - 7, 0, x + 7, y + 7, 820, RAIL)
     span(f"Lamp_Arm_{i}", x - 4, y, 810, x + 4, y + 120, 818, RAIL)
@@ -487,7 +502,7 @@ spots = [(1, x + 210, -95, 0) for x in range(0, 1600, 400)] + [(2, 1515, -(y + 2
 for wing, x, y, yaw in spots:
     for z, s in ((STOREY - 2, "Low"), (Z_ROOF - 22, "Up")):
         n += 1
-        tag = ["Flicker", f"G{n}"] if n in (3, 6, 9) else (["Dead"] if n == 11 else None)
+        tag = ["Flicker", f"G{n}"] if n in (2, 3, 6, 9, 10) else (["Dead"] if n == 11 else None)
         tube = mi(GLOW, "MI_MotelGlow_Tube", {"Emissive": 25.0}, {"Color": FLUO})
         box(f"Tube_{n}", (x, y, z - 3), (60, 8, 4), tube, r=rot(yaw=yaw), shadow=False, collide=False, tags=tag)
         span(f"TubeHousing_{n}_", x - 4, y - 4, z - 1, x + 4, y + 4, z, DARKMETAL, shadow=False, collide=False)
@@ -496,7 +511,7 @@ for wing, x, y, yaw in spots:
 # Stair: a caged bulb on the wall at the landing.
 box("StairBulb", (-30, -26, Z_UP + 210), (12, 12, 16), mi(GLOW, "MI_MotelGlow_Bulb", {"Emissive": 30.0}, {"Color": (1.0, 0.8, 0.55)}),
     shadow=False, collide=False)
-light(unreal.PointLight, "StairBulb_Light", (-30, -45, Z_UP + 205), lumens=600.0, kelvin=2900.0, radius=800.0, source_radius=4.0,
+light(unreal.PointLight, "StairBulb_Light", (-30, -45, Z_UP + 205), lumens=1400.0, kelvin=2900.0, radius=800.0, source_radius=4.0,
       tags=["Flicker"])
 # The sign's neon wash and the vacancy glow, the machines' light.
 light(unreal.RectLight, "Sign_Wash", (-800, -1760, 760), rot(yaw=90), lumens=2500.0, color=(0.45, 0.85, 1.0), radius=1600.0,
@@ -508,7 +523,7 @@ light(unreal.RectLight, "Soda_Glow", (1420, -215, 120), rot(yaw=180), lumens=500
 light(unreal.RectLight, "Ice_Glow", (1420, -115, 150), rot(yaw=180), lumens=150.0, color=(0.7, 0.85, 1.0), radius=400.0,
       source_width=50.0, source_height=40.0, shadows=False)
 # Room 205: the bedside lamp, the CRT, the bathroom's failing tube.
-light(unreal.PointLight, "R205_Lamp", (2020, -40, Z0 + 104), lumens=180.0, kelvin=2600.0, radius=700.0, source_radius=8.0)
+light(unreal.PointLight, "R205_Lamp", (2020, -40, Z0 + 104), lumens=800.0, kelvin=2600.0, radius=700.0, source_radius=8.0)
 light(unreal.RectLight, "R205_CRT", (1950, -330, Z0 + 107), rot(yaw=90), lumens=120.0, color=(0.75, 0.85, 1.0), radius=600.0,
       source_width=50.0, source_height=38.0, tags=["CRT"])
 box("Bath_Tube", (2240, -280, Z_ROOF - 25), (90, 10, 4), mi(GLOW, "MI_MotelGlow_Tube", {"Emissive": 25.0}, {"Color": FLUO}),
