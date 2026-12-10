@@ -60,7 +60,7 @@ namespace LFPlaytest
 			Flag(TEXT("aim_off"), EAct::Aim, false, 0.6f),
 			At(TEXT("wall"), FVector(300.f, 300.f, 100.f), FRotator(0.f, 90.f, 0.f)),
 			Flag(TEXT("wall_aim"), EAct::Aim, true, 0.3f),
-			Walk(TEXT("wall_tuck"), 1.3f),
+			Walk(TEXT("wall_tuck"), 0.8f),   // stops short of the wall, as a player would (1.3 s pushed into it and slid along)
 			Flag(TEXT("wall_aim_off"), EAct::Aim, false, 0.5f),
 			// The dark test from the booth, facing the open range (against a wall the auto exposure just gains it up).
 			At(TEXT("dark_booth"), FVector(-120.f, -75.f, 100.f), FRotator::ZeroRotator),

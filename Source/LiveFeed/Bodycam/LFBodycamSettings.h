@@ -531,7 +531,7 @@ public:
 	/** The weapon light's bounce onto the hands and gun, candela for a surface 2 m ahead (rises as 1/d^2, capped 8x).
 	 *  About 5 cd: a 2 m wall in the 11000 cd hotspot puts ~30 lux back on the hands. 0 = off. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Flashlight", meta=(ClampMin="0", ClampMax="100"))
-	float FlashlightBounceCd = 5.f;
+	float FlashlightBounceCd = 15.f;   // 5 -> 15 (playtest round 4 review: the hands stayed near black)
 
 	/** Outer half-angle of the reflector spill, in degrees. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="10", ClampMax="89"))

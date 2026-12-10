@@ -487,7 +487,7 @@ for i, (x, y, w, d, h, yaw) in enumerate(((1700, -120, 22, 16, 9, 30), (1735, -9
     box(f"Clutter_{i}", (x, y, Z0 + h / 2 + 1), (w, d, h), MATTRESS if i % 2 else FABRIC, r=rot(yaw=yaw))
 span("Curtain_L", 1622, -215, Z0 + 20, 1628, -195, Z0 + 230, FABRIC)
 span("Curtain_R", 1622, -335, Z0 + 20, 1628, -285, Z0 + 230, FABRIC)
-decal("Decal_CarpetStain", (1760, -150, Z0 + 2), rot(pitch=-90), (10, 60, 50), COFFEE, opacity=0.7)
+decal("Decal_CarpetStain", (1760, -150, Z0 + 2), rot(pitch=-90), (10, 60, 50), COFFEE, tint=(0.35, 0.27, 0.18), opacity=0.4)   # round 4 review: read as a white ring rug
 decal("Decal_WallStain", (1700, -11, Z0 + 200), rot(yaw=-90), (6, 90, 80), WATER_STAIN, opacity=0.75)
 decal("Decal_Burns", (2010, -38, Z0 + 59), rot(pitch=-90), (6, 14, 14), BURNS, opacity=0.8)
 

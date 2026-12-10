@@ -3,6 +3,7 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/LightComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/PrimitiveComponent.h"
 #include "Engine/StaticMesh.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
@@ -321,6 +322,17 @@ void ALFMotelAmbience::GatherDoors()
 	}
 }
 
+void ALFMotelAmbience::SetDoorBlocksPawn(FDoor& D, bool bBlock)
+{
+	for (const TWeakObjectPtr<AActor>& A : D.Parts)
+	{
+		if (UPrimitiveComponent* P = A.IsValid() ? Cast<UPrimitiveComponent>(A->GetRootComponent()) : nullptr)
+		{
+			P->SetCollisionResponseToChannel(ECC_Pawn, bBlock ? ECR_Block : ECR_Ignore);
+		}
+	}
+}
+
 void ALFMotelAmbience::TickDoors(float Dt)
 {
 	if (Doors.Num() == 0)
@@ -338,12 +350,21 @@ void ALFMotelAmbience::TickDoors(float Dt)
 			const bool bNear = FVector::Dist2D(Pawn->GetActorLocation(), D.Middle) < DoorPushDistanceCm;
 			const bool bFacing = FVector::DotProduct(To.GetSafeNormal2D(), Pawn->GetActorForwardVector().GetSafeNormal2D()) > 0.5f;
 			D.bOpening = bNear && bFacing;
+			if (D.bOpening)
+			{
+				// While it swings the door can't shove the player (a teleported slab depenetrates the capsule backwards).
+				SetDoorBlocksPawn(D, false);
+			}
 		}
 		if (!D.bOpening || D.Angle >= 1.f)
 		{
 			continue;
 		}
 		D.Angle = FMath::Min(D.Angle + Dt / FMath::Max(DoorSwingSeconds, 0.05f), 1.f);
+		if (D.Angle >= 1.f)
+		{
+			SetDoorBlocksPawn(D, true);   // open against the wall: solid again
+		}
 		// Eased: a shove, then the door coasts and slows.
 		const float Deg = DoorOpenDegrees * (1.f - FMath::Square(1.f - D.Angle));
 		for (int32 i = 0; i < D.Parts.Num(); ++i)
