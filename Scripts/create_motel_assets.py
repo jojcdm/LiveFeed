@@ -430,6 +430,50 @@ def build_glass():
     return mat
 
 
+CAR_WINDOW_HLSL = r"""
+// Tempered side and rear panes crumble out whole when shot (Realism #75). Up to four shattered panes per car part:
+// a pixel within Radius of a hole's centre whose surface faces the same way as the hit pane is cut away; the
+// normal test keeps the neighbouring panes (side vs rear) of the same mesh section intact.
+float3 C[4] = { C0.xyz, C1.xyz, C2.xyz, C3.xyz };
+float3 H[4] = { N0.xyz, N1.xyz, N2.xyz, N3.xyz };
+float cut = 0.0;
+for (int i = 0; i < 4; i++)
+{
+    if (dot(H[i], H[i]) > 0.5 && distance(WP, C[i]) < Radius && abs(dot(normalize(N), H[i])) > 0.8)
+    {
+        cut = 1.0;
+    }
+}
+clip(0.5 - cut);
+return Op;
+"""
+
+
+def build_car_window():
+    # Replaces City Sample's M_veh_window on the parked cars: dark tinted, glossy, see-through, with shot-out holes.
+    path = f"{MOTEL}/M_CarWindow"
+    mat = new_material(MOTEL, "M_CarWindow")
+    mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
+    tlm = unreal.TranslucencyLightingMode
+    mat.set_editor_property("translucency_lighting_mode", next(getattr(tlm, n) for n in ("TLM_SURFACE_FORWARD_SHADING", "TLM_SURFACE_PER_PIXEL_LIGHTING", "TLM_SURFACE") if hasattr(tlm, n)))
+    mat.set_editor_property("two_sided", True)
+    MEL.connect_material_property(vector(mat, "Base", (0.01, 0.012, 0.012, 1), -500, -200), "", unreal.MaterialProperty.MP_BASE_COLOR)
+    MEL.connect_material_property(scalar(mat, "Roughness", 0.04, -500, -100), "", unreal.MaterialProperty.MP_ROUGHNESS)
+    MEL.connect_material_property(scalar(mat, "Specular", 0.5, -500, -40), "", unreal.MaterialProperty.MP_SPECULAR)
+    names = ["WP", "N", "C0", "C1", "C2", "C3", "N0", "N1", "N2", "N3", "Radius", "Op"]
+    c = custom(mat, CAR_WINDOW_HLSL, names, -300, 200, "CarWindowHoles", unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+    MEL.connect_material_expressions(MEL.create_material_expression(mat, unreal.MaterialExpressionWorldPosition, -900, 0), "", c, "WP")
+    MEL.connect_material_expressions(MEL.create_material_expression(mat, unreal.MaterialExpressionVertexNormalWS, -900, 60), "", c, "N")
+    for i in range(4):
+        MEL.connect_material_expressions(vector(mat, f"HoleC{i}", (0, 0, 0, 0), -900, 120 + i * 60, "Holes"), "", c, f"C{i}")
+        MEL.connect_material_expressions(vector(mat, f"HoleN{i}", (0, 0, 0, 0), -700, 120 + i * 60, "Holes"), "", c, f"N{i}")
+    MEL.connect_material_expressions(scalar(mat, "HoleRadius", 60.0, -900, 400, "Holes"), "", c, "Radius")
+    MEL.connect_material_expressions(scalar(mat, "Opacity", 0.7, -900, 460), "", c, "Op")
+    MEL.connect_material_property(c, "", unreal.MaterialProperty.MP_OPACITY)
+    finish(mat, path)
+    return mat
+
+
 def build_crt():
     path = f"{MOTEL}/M_MotelCRT"
     mat = new_material(MOTEL, "M_MotelCRT")
@@ -575,6 +619,7 @@ def scan(name, a, b=None, **scalars):
 import_textures()
 SURFACE = build_surface()
 PANEL, DECAL, GLOW, GLASS, CRT = build_panel(), build_decal(), build_glow(), build_glass(), build_crt()
+build_car_window()
 RAIN = build_rain()
 
 # Art-pack surfaces (committed).

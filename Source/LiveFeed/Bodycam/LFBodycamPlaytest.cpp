@@ -94,7 +94,7 @@ namespace LFPlaytest
 			Flag(TEXT("lot_aim_off"), EAct::Aim, false, 0.5f),
 			// 2026-12-10: the parked cars (City Sample, nose-in at y -700): walk up behind the sedan and put rounds
 			// through its rear window and boot lid (glass vs sheet metal, decals, sounds).
-			At(TEXT("car_approach"), FVector(250.f, -1250.f, 100.f), FRotator(-8.f, 90.f, 0.f)),
+			At(TEXT("car_approach"), FVector(250.f, -1250.f, 100.f), FRotator(4.f, 90.f, 0.f)),   // aimed at the rear screen (the hatch below it is sheet metal)
 			Walk(TEXT("car_walk"), 1.2f),
 			Flag(TEXT("car_aim"), EAct::Aim, true, 0.8f),
 			Fire(TEXT("car_shoot"), 3),

@@ -21,6 +21,7 @@
 #include "Components/PoseableMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "StaticMeshResources.h"
 #include "Materials/MaterialInstance.h"
 #include "Engine/SkeletalMeshSocket.h"
 #include "Engine/World.h"
@@ -2548,8 +2549,7 @@ void ALFBodycamCharacter::ShatterTemperedPane(const FHitResult& Probe, const FVe
 {
 	// Realism #75: a car's side and rear windows are tempered glass. One round crazes the whole pane into ~1 cm cubes
 	// and it drops out of the frame at once; the windscreen is laminated and stays in (holed, spider-cracked).
-	// The parked cars carry their windows as material sections, so the pane that was hit is the section under the
-	// probe's face: it is hidden and a burst of glass cubes falls from where it was hit.
+	// The pane under the probe's face is cut out by its material and a burst of glass cubes falls from where it was hit.
 	const AActor* Car = Probe.GetActor();
 	UPrimitiveComponent* Comp = Probe.GetComponent();
 	if (!Car || !Comp || !Car->ActorHasTag(TEXT("ParkedCar")) || Probe.FaceIndex < 0)
@@ -2562,40 +2562,68 @@ void ALFBodycamCharacter::ShatterTemperedPane(const FHitResult& Probe, const FVe
 	{
 		return;
 	}
+	// Only the side and rear windows (M_CarWindow, set by create_motel_map.py) are tempered; the windscreen keeps City
+	// Sample's material and stays in.
+	bool bTempered = false;
 	for (const UMaterialInterface* It = M; It; )
 	{
-		// City Sample names both the windscreen and the rear screen "windshield". Only the front one is laminated
-		// (stays in, holed); the rear screen is tempered like the side windows. Front = ahead of the car's centre.
-		if (It->GetName().Contains(TEXT("windshield"))
-			&& FVector::DotProduct(Probe.ImpactPoint - Car->GetActorLocation(), Car->GetActorForwardVector()) > 0.f)
-		{
-			return;
-		}
+		bTempered |= It->GetName().Contains(TEXT("M_CarWindow"));
 		const UMaterialInstance* MI = Cast<UMaterialInstance>(It);
 		It = MI ? MI->Parent.Get() : nullptr;
 	}
-	static UMaterialInterface* Hidden = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/CitySampleVehicles/Material/M_Hide.M_Hide"),
-		nullptr, LOAD_NoWarn | LOAD_Quiet);
-	if (!Hidden)
+	if (!bTempered)
 	{
 		return;
 	}
-	// Find the material slot the section draws with (sections and slots differ on merged meshes).
-	int32 Slot = Section;
-	if (const UStaticMeshComponent* SMC = Cast<UStaticMeshComponent>(Comp))
+	// All of a car's side and rear panes share one material slot, so the pane is cut out by the material: a hole
+	// centred on the hit, as wide as a pane, on surfaces facing the same way (see CAR_WINDOW_HLSL).
+	int32 Slot = INDEX_NONE;
+	for (int32 i = 0; i < Comp->GetNumMaterials() && Slot == INDEX_NONE; ++i)
 	{
-		if (const UStaticMesh* SMesh = SMC->GetStaticMesh())
+		if (Comp->GetMaterial(i) == M)
 		{
-			const FMeshSectionInfo Info = SMesh->GetSectionInfoMap().Get(0, Section);
-			Slot = Info.MaterialIndex;
+			Slot = i;
 		}
 	}
-	if (Comp->GetMaterial(Slot) == Hidden)
+	if (Slot == INDEX_NONE)
 	{
 		return;
 	}
-	Comp->SetMaterial(Slot, Hidden);
-	UE_LOG(LogTemp, Log, TEXT("CAPTURE shatter %s slot %d (%s)"), *Car->GetName(), Slot, *M->GetName());
+	UMaterialInstanceDynamic* D = Cast<UMaterialInstanceDynamic>(Comp->GetMaterial(Slot));
+	if (!D)
+	{
+		D = Comp->CreateAndSetMaterialInstanceDynamic(Slot);
+	}
+	if (!D)
+	{
+		return;
+	}
+	const FVector N = Probe.ImpactNormal.GetSafeNormal();
+	float Radius = 60.f;
+	D->GetScalarParameterValue(FName(TEXT("HoleRadius")), Radius);
+	int32 Free = INDEX_NONE;
+	for (int32 i = 3; i >= 0; --i)
+	{
+		FLinearColor C, HN;
+		D->GetVectorParameterValue(FName(*FString::Printf(TEXT("HoleC%d"), i)), C);
+		D->GetVectorParameterValue(FName(*FString::Printf(TEXT("HoleN%d"), i)), HN);
+		const FVector HV(HN.R, HN.G, HN.B);
+		if (HV.SizeSquared() < 0.5f)
+		{
+			Free = i;
+		}
+		else if (FVector::Dist(FVector(C.R, C.G, C.B), Probe.ImpactPoint) < Radius && FMath::Abs(FVector::DotProduct(HV, N)) > 0.8f)
+		{
+			return;   // this pane is already out
+		}
+	}
+	if (Free == INDEX_NONE)
+	{
+		return;
+	}
+	D->SetVectorParameterValue(FName(*FString::Printf(TEXT("HoleC%d"), Free)), FLinearColor(Probe.ImpactPoint.X, Probe.ImpactPoint.Y, Probe.ImpactPoint.Z, 1.f));
+	D->SetVectorParameterValue(FName(*FString::Printf(TEXT("HoleN%d"), Free)), FLinearColor(N.X, N.Y, N.Z, 1.f));
+	UE_LOG(LogTemp, Log, TEXT("CAPTURE shatter %s pane %d at %s"), *Car->GetName(), Free, *Probe.ImpactPoint.ToString());
 	if (ULFImpactDebrisSubsystem* Debris = GetWorld()->GetSubsystem<ULFImpactDebrisSubsystem>())
 	{
 		// The cubes pour out of the frame: a few bursts spread across the pane, mostly falling, some inward.

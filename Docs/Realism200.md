@@ -93,7 +93,7 @@ Statuses come from reading the code and settings and from the captures in `Saved
 | 72 | Post-penetration deflection/tumble | PARTIAL | S | |
 | 73 | Concrete spall craters | DONE | – | `LFImpactDebris` |
 | 74 | Wood exit splinters | DONE | – | |
-| 75 | Tempered vs annealed glass | PARTIAL | M | One glass type |
+| 75 | Tempered vs annealed glass | DONE | M | Parked cars: side and rear panes (tempered) cut out whole where shot and pour cubes; windscreen (laminated) stays in. Motel windows stay annealed |
 | 76 | Sheet-metal dimples + paint-chip rings | TODO | S | |
 | 77 | Drywall gypsum plumes, both sides | DONE | – | |
 | 78 | Target staple flutter + stand rock | DONE | – | `LFRangeTarget` |

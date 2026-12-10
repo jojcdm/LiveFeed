@@ -649,6 +649,9 @@ CARS = (  # (blueprint, stall centre x, nose toward the building?, extra yaw jit
 )
 
 
+CAR_WINDOW = EAL.load_asset(f"{MOTEL}/M_CarWindow") if EAL.does_asset_exist(f"{MOTEL}/M_CarWindow") else None
+
+
 def park_car(bp_path, x, nose_in, jitter, n):
     cls = unreal.EditorAssetLibrary.load_blueprint_class(f"{CSV}/{bp_path}") if EAL.does_asset_exist(f"{CSV}/{bp_path}") else None
     if not cls:
@@ -684,9 +687,30 @@ def park_car(bp_path, x, nose_in, jitter, n):
         a.set_actor_scale3d(t.scale3d)
         a.set_actor_label(f"Car{n}_{c.get_name()}")
         smc = a.static_mesh_component
-        smc.set_static_mesh(c.get_editor_property("static_mesh"))
+        sm = c.get_editor_property("static_mesh")
+        # City Sample ships the cars with simple hulls only: a box around the whole glass mesh caught every round as
+        # "glass" and returned no face (so no per-window material). Complex-as-simple makes bullets meet the real
+        # body panels and panes (the local copy of Epic's mesh is changed; it is not in git).
+        try:
+            bs = sm.get_editor_property("body_setup")
+            if bs and bs.get_editor_property("collision_trace_flag") != unreal.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE:
+                bs.set_editor_property("collision_trace_flag", unreal.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE)
+                sm.modify()
+                EAL.save_loaded_asset(sm)
+                unreal.log(f"MOTELMAP: complex collision on {sm.get_name()}")
+        except Exception as e:
+            unreal.log_warning(f"MOTELMAP: could not set complex collision on {sm.get_name()}: {e}")
+        smc.set_static_mesh(sm)
         for i in range(c.get_num_materials()):
-            smc.set_material(i, c.get_material(i))
+            m = c.get_material(i)
+            # Side and rear windows (City Sample's M_veh_window) get M_CarWindow, which can show shot-out panes.
+            chain, p = [], m
+            while p and len(chain) < 8:
+                chain.append(p.get_name())
+                p = p.get_editor_property("parent") if isinstance(p, unreal.MaterialInstance) else None
+            if CAR_WINDOW and "M_veh_window" in chain:
+                m = CAR_WINDOW
+            smc.set_material(i, m)
         try:   # the paint colour and grime the traffic system packs into custom primitive data
             smc.set_editor_property("custom_primitive_data", c.get_editor_property("custom_primitive_data"))
         except Exception:
