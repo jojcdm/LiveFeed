@@ -119,6 +119,11 @@ ALFBodycamCharacter::ALFBodycamCharacter(const FObjectInitializer& Initializer)
 	FlashlightSpill->SetupAttachment(WeaponMount);
 	FlashlightSpill->SetIntensityUnits(ELightUnits::Candelas);
 	FlashlightSpill->SetCastShadows(true);
+	// Playtest round 3 (A/B with "show Translucency", Saved/Playtest/ab.jpg): gun smoke 5-30 cm in front of the light's
+	// head sat in both beams and saturated into a white ball ~1.5 m across for ~1 s, which then dragged the auto
+	// exposure down (lot mean 80 -> 26). Neither beam lights translucency now; smoke shows by the room and lot lights.
+	Flashlight->bAffectTranslucentLighting = false;
+	FlashlightSpill->bAffectTranslucentLighting = false;
 	FlashlightSpill->bUseTemperature = true;
 	FlashlightSpill->bUseInverseSquaredFalloff = true;
 

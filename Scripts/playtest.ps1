@@ -1,8 +1,8 @@
 # LIVE FEED - runs the scripted playtest (lf.Playtest) on one level and collects its frames, perf log and a video.
 #   powershell -ExecutionPolicy Bypass -File Scripts\playtest.ps1 -Level range -Out Saved\Playtest\round_1
-# -Level range | motel. Frames go to <Out>\<level>\NNNN_step.png, the log lines to playtest_log.txt, and (if ffmpeg is
+# -Level range | motel. -Extra ", show Translucency" appends console commands (for A/B tests). Frames go to <Out>\<level>\NNNN_step.png, the log lines to playtest_log.txt, and (if ffmpeg is
 # on PATH or installed by winget) <Out>\<level>.mp4 at 4 frames/s. Rendered offscreen, so it can run with no display.
-param([ValidateSet("range", "motel")][string]$Level = "range", [string]$Out = "Saved\Playtest\latest", [int]$TimeoutSec = 420)
+param([ValidateSet("range", "motel")][string]$Level = "range", [string]$Out = "Saved\Playtest\latest", [int]$TimeoutSec = 420, [string]$Extra = "")
 $root = Split-Path -Parent $PSScriptRoot
 $exe = "C:\Users\jjack\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor.exe"
 $map = @{ range = "/Game/LiveFeed/Maps/Lvl_Range"; motel = "/Game/LiveFeed/Maps/Lvl_Motel_Slice" }[$Level]
@@ -12,7 +12,7 @@ $log = Join-Path $root "Saved\Logs\LiveFeed.log"
 $dest = Join-Path (Join-Path $root $Out) $Level
 New-Item -ItemType Directory -Force $dest | Out-Null
 $start = Get-Date
-$argLine = "`"$root\LiveFeed.uproject`" $map -game -windowed -ResX=1280 -ResY=720 -nosplash -unattended -NoSound -RenderOffscreen -UseFixedTimeStep -FPS=30 -ExecCmds=`"t.MaxFPS 30, lf.Playtest $mode`""
+$argLine = "`"$root\LiveFeed.uproject`" $map -game -windowed -ResX=1280 -ResY=720 -nosplash -unattended -NoSound -RenderOffscreen -UseFixedTimeStep -FPS=30 -ExecCmds=`"t.MaxFPS 30, lf.Playtest $mode$Extra`""
 $p = Start-Process $exe -ArgumentList $argLine -PassThru
 $null = $p.WaitForExit($TimeoutSec * 1000)
 if (-not $p.HasExited) { $p.Kill(); "killed after $TimeoutSec s" }
