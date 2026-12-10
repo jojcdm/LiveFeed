@@ -390,6 +390,7 @@ void ALFBodycamCharacter::Tick(float DeltaSeconds)
 		WeaponDynamics->GetCameraKick(), WeaponDynamics->GetCameraKickBackCm());
 	TickGunState(DeltaSeconds);
 	TickGunSmokeWisp(DeltaSeconds);
+	TickPlaytest(DeltaSeconds);
 	TickFlashlightNearField();
 	UpdateLaser();
 	if (bHandgun)

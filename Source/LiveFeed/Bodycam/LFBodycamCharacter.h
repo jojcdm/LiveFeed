@@ -313,6 +313,20 @@ private:
 	void SpawnLaserDot();
 	void EmitGunSmoke();
 	void TickGunSmokeWisp(float DeltaSeconds);
+
+	/** Scripted playtest (lf.Playtest, LFBodycamPlaytest.cpp): drives this character through a level with screenshots. */
+	void TickPlaytest(float DeltaSeconds);
+	int32 PlaytestStep = 0;
+	int32 PlaytestShot = 0;
+	int32 PlaytestShots = 0;
+	int32 PlaytestFrames = 0;
+	bool bPlaytestStepStarted = false;
+	float PlaytestTime = 0.f;
+	float PlaytestStepTime = 0.f;
+	float PlaytestLastShot = -1.f;
+	float PlaytestSumDt = 0.f;
+	float PlaytestSumGpu = 0.f;
+	float PlaytestMaxDt = 0.f;
 public:
 	/** Weapon light intensity scale from the near-field limit (1 = far field), and the beam's traced distance. */
 	float GetFlashlightNearScale() const { return FlashlightNearScale; }
