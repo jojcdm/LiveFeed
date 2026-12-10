@@ -765,13 +765,13 @@ public:
 	float WallTuckRadiusCm = 8.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="20", ClampMax="200"))
-	float WallTuckLengthCm = 70.f;
+	float WallTuckLengthCm = 90.f;   // 70 -> 90, near 25 -> 35, back 18 -> 24 cm (playtest round 2): walking into a wall the muzzle reached it before the tuck finished
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="100"))
-	float WallTuckNearCm = 25.f;
+	float WallTuckNearCm = 35.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
-	FVector WallTuckOffsetCm = FVector(-18.f, 0.f, -8.f);
+	FVector WallTuckOffsetCm = FVector(-24.f, 0.f, -8.f);
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="60"))
 	float WallTuckPitchDeg = 25.f;
