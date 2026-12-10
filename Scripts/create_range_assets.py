@@ -135,9 +135,80 @@ SURFACES = {
     "MI_Range_Cardboard": ((0.48, 0.38, 0.26), 0.9, 0.0, 3.0, 0.12, 0.0),    # target backer
     "MI_Range_Bench":    ((0.20, 0.22, 0.24), 0.6, 0.0, 15.0, 0.1, 0.0),     # firing-line shelf
     "MI_Range_Paint":    ((0.75, 0.62, 0.10), 0.6, 0.0, 30.0, 0.05, 0.0),    # yellow floor lines
-    "MI_Range_BracketSteel": ((0.22, 0.22, 0.23), 0.42, 0.85, 2.5, 0.22, 0.0),   # shelf brackets: worn bare steel
     "MI_Range_BoltRust": ((0.10, 0.06, 0.035), 0.86, 0.3, 0.4, 0.45, 0.0),       # rusted bolt heads and washers
 }
+
+
+# Shelf brackets (2026-12-09, Jack: "ultra real"): black powder-coated steel, chipped through to bright steel along the
+# plate edges and the gusset's sloping edge, with a few knocks on the faces. The chips are worked out from the
+# bracket's own frame (lf_bevel.bracket_mesh: legs 6 cm wide, 25 cm out, 20 cm down, gusset 13 cm), so every bracket
+# wears at its edges whatever way it is turned; the chip pattern itself comes from world-space noise, so no two match.
+BRACKET_HLSL = r"""
+float3 p = LP;
+float dLeg = min(3.0 - abs(p.x), min(25.0 - p.y, p.z + 20.0));   // legs: the sides and the two ends
+float dGus = (13.3 - p.y + p.z) * 0.7071;                       // gusset: distance to its sloping edge
+float d = (abs(p.x) < 0.2 && p.y > 0.25 && p.z < -0.25) ? dGus : dLeg;
+float n = 0.0;
+float amp = 0.5;
+float3 q = WP * 1.7;
+for (int o = 0; o < 3; o++)
+{
+    float3 i0 = floor(q); float3 f = frac(q); f = f * f * (3.0 - 2.0 * f);
+    float3 k = float3(127.1, 311.7, 74.7);
+    float a = lerp(lerp(frac(sin(dot(i0, k)) * 43758.5), frac(sin(dot(i0 + float3(1,0,0), k)) * 43758.5), f.x),
+                   lerp(frac(sin(dot(i0 + float3(0,1,0), k)) * 43758.5), frac(sin(dot(i0 + float3(1,1,0), k)) * 43758.5), f.x), f.y);
+    float b = lerp(lerp(frac(sin(dot(i0 + float3(0,0,1), k)) * 43758.5), frac(sin(dot(i0 + float3(1,0,1), k)) * 43758.5), f.x),
+                   lerp(frac(sin(dot(i0 + float3(0,1,1), k)) * 43758.5), frac(sin(dot(i0 + float3(1,1,1), k)) * 43758.5), f.x), f.y);
+    n += amp * lerp(a, b, f.z); q *= 2.3; amp *= 0.5;
+}
+n /= 0.875;
+float edge = saturate(1.0 - d / Reach);
+// Hard-edged chips: wide along the edges, the odd knock on the faces.
+float chip = saturate((n - (1.0 - 0.75 * edge * edge) ) * 14.0);
+chip = max(chip, saturate((n - 0.86) * 14.0) * Knocks);
+return chip;
+"""
+
+
+def build_bracket_paint():
+    path = f"{RANGE}/M_BracketPaint"
+    mat = new_material(RANGE, "M_BracketPaint")
+    mat.set_editor_property("used_with_instanced_static_meshes", True)
+    c = custom(mat, BRACKET_HLSL, ["LP", "WP", "Reach", "Knocks"], unreal.CustomMaterialOutputType.CMOT_FLOAT1, desc="BracketChips")
+    wp = MEL.create_material_expression(mat, unreal.MaterialExpressionWorldPosition, -1100, -100)
+    MEL.connect_material_expressions(wp, "", c, "WP")
+    # The bracket's own frame: world position taken back into local space (LocalPosition read wrong here).
+    tp = MEL.create_material_expression(mat, unreal.MaterialExpressionTransformPosition, -900, -200)
+    tp.set_editor_property("transform_source_type", unreal.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_WORLD)
+    tp.set_editor_property("transform_type", unreal.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_LOCAL)
+    MEL.connect_material_expressions(wp, "", tp, "")
+    MEL.connect_material_expressions(tp, "", c, "LP")
+    MEL.connect_material_expressions(scalar(mat, "ChipReachCm", 0.9, -900, 0), "", c, "Reach")
+    MEL.connect_material_expressions(scalar(mat, "FaceKnocks", 1.0, -900, 80), "", c, "Knocks")
+
+    def lerp3(a, b, x, y):
+        l = MEL.create_material_expression(mat, unreal.MaterialExpressionLinearInterpolate, x, y)
+        MEL.connect_material_expressions(a, "", l, "A")
+        MEL.connect_material_expressions(b, "", l, "B")
+        MEL.connect_material_expressions(c, "", l, "Alpha")
+        return l
+    MEL.connect_material_property(lerp3(vector(mat, "PaintColor", (0.035, 0.037, 0.04), -500, -300),
+                                        vector(mat, "SteelColor", (0.56, 0.56, 0.58), -500, -200), -200, -250),
+                                  "", unreal.MaterialProperty.MP_BASE_COLOR)
+    MEL.connect_material_property(lerp3(scalar(mat, "PaintRoughness", 0.55, -500, -50),
+                                        scalar(mat, "SteelRoughness", 0.32, -500, 30), -200, 0),
+                                  "", unreal.MaterialProperty.MP_ROUGHNESS)
+    MEL.connect_material_property(lerp3(scalar(mat, "PaintMetallic", 0.0, -500, 120),
+                                        scalar(mat, "SteelMetallic", 1.0, -500, 200), -200, 150),
+                                  "", unreal.MaterialProperty.MP_METALLIC)
+    finish(mat, path)
+    mi_path = f"{RANGE}/MI_Range_BracketSteel"
+    mi = EAL.load_asset(mi_path) if EAL.does_asset_exist(mi_path) else tools.create_asset(
+        "MI_Range_BracketSteel", RANGE, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+    mi.set_editor_property("parent", mat)
+    MEL.update_material_instance(mi)
+    EAL.save_asset(mi_path, only_if_is_dirty=False)
+    unreal.log(f"RANGEASSETS: built {mi_path} on {mi.get_editor_property('parent').get_name()}")
 
 
 def build_surface_instances(master):
@@ -923,6 +994,7 @@ def build_impact_decal():
 
 master = build_surface_master()
 build_surface_instances(master)
+build_bracket_paint()
 build_fixture()
 build_target()
 build_hole()

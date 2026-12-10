@@ -1202,7 +1202,7 @@ public:
 
 	/** Rear sight distance from the eye in sight view (arms nearly straight). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="15 Sight View", meta=(ClampMin="35", ClampMax="80"))
-	float SightViewSightCm = 58.f;
+	float SightViewSightCm = 64.f;   // 58 -> 64 (2026-12-09): arms out further, so less of the frame is hands
 
 	/** The eye's offset from EyeOffsetFromHead, cm (X forward, Y right, Z up): right eye, dominant. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="15 Sight View")
@@ -1252,7 +1252,7 @@ public:
 	/** Where the gun sits in the gun hand, cm, in the gun's frame (X across, Y along the barrel, Z up): negative Z
 	 *  lowers the gun so the web of the hand is high under the beavertail and the fingers wrap the grip. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
-	FVector PistolInHandOffsetCm = FVector(0.f, 0.5f, -2.5f);
+	FVector PistolInHandOffsetCm = FVector(0.f, 0.5f, 2.f);   // Z -2.5 -> 2 (2026-12-09): the hands rose over the slide and hid the gun in sight view (Saved/Batch_Hands)
 
 	// ---------- Fingers on the pistol. Points in the gun's frame, cm (X = left, Y = along the barrel, Z = up; origin
 	// at the grip, real size). The trigger finger's pad goes on the trigger face when aimed and rests along the frame
