@@ -343,17 +343,20 @@ int32 ALFRangeManager::DressRange()
 		++Placed;
 		return Dc;
 	};
-	// Grime and old water marks along the foot of both side walls.
-	if (Oil && Deflector)
+	// Muzzle-blast soot on the booth dividers at firing-line height (replaces the old dark Oil decals at the wall base
+	// that projected black blobs onto the floor seam).
+	if (UMaterialInterface* DividerSoot = ScannedOverride(TEXT("MI_Decal_MuzzleSoot")))
 	{
-		const float HalfW = HalfSize(Deflector).Y;
-		const float Far = Deflector->GetComponentLocation().X - 200.f;
-		for (int32 k = 0; k < 18; ++k)
+		for (const UStaticMeshComponent* D : Dividers)
 		{
-			const float Side = (k & 1) ? 1.f : -1.f;
-			const float W = R.FRandRange(60.f, 140.f);
-			AddDecal(Oil, FVector(R.FRandRange(-300.f, Far), Side * HalfW, R.FRandRange(10.f, 22.f)),
-				FRotator(0.f, Side * 90.f, 0.f), FVector(20.f, W, R.FRandRange(14.f, 30.f)));
+			const FVector L = D->GetComponentLocation();
+			const FVector E = HalfSize(D);
+			for (const float Side : { -1.f, 1.f })
+			{
+				const float Sz = R.FRandRange(28.f, 44.f);
+				AddDecal(DividerSoot, FVector(L.X + E.X - R.FRandRange(18.f, 36.f), L.Y + Side * (E.Y + 1.f), R.FRandRange(126.f, 142.f)),
+					FRotator(0.f, Side > 0.f ? -90.f : 90.f, 0.f), FVector(4.f, Sz, Sz * 0.75f));
+			}
 		}
 	}
 	// Scuffs and powder marks on the shelves where the guns and magazines go down: muzzle soot where the texture set

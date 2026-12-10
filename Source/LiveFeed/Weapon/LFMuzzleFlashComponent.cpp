@@ -37,6 +37,7 @@ void ULFMuzzleFlashComponent::OnRegister()
 	Light->SetUseTemperature(true);
 	Light->SetCastShadows(true);      // the flash throws the officer's own shadow, as in real footage
 	Light->SetSourceRadius(3.f);
+	Light->SetVolumetricScatteringIntensity(0.1f);   // a hard flash, not a glowing ball of lit fog round the muzzle
 	Light->SetRelativeLocation(FVector(8.f, 0.f, 0.f));   // just past the muzzle so the barrel can't shadow it
 	Light->SetAttenuationRadius(2500.f);
 	Light->SetVisibility(false);
@@ -114,7 +115,7 @@ void ULFMuzzleFlashComponent::Flash(const FLFShotInfo& Shot)
 	{
 		// The engine plane is 100 cm square facing +Z: turn it to face along the bore (local X), and the side plane to
 		// lie along it.
-		const float Sc = FMath::Max(SizeCm, 4.f) / 100.f;
+		const float Sc = FMath::Max(SizeCm, 4.f) * StarScale / 100.f;
 		Flame->SetRelativeRotation(FQuat(FVector::ForwardVector, FMath::DegreesToRadians(RollDeg)) * FRotator(90.f, 0.f, 0.f).Quaternion());
 		Flame->SetRelativeScale3D(FVector(Sc, Sc, 1.f));
 		Flame->SetRelativeLocation(FVector(1.f, 0.f, 0.f));
@@ -129,6 +130,7 @@ void ULFMuzzleFlashComponent::Flash(const FLFShotInfo& Shot)
 			if (M)
 			{
 				M->SetScalarParameterValue(TEXT("Seed"), Seed);
+				M->SetScalarParameterValue(TEXT("Brightness"), StarBrightness);
 			}
 		}
 	}
@@ -201,7 +203,7 @@ void ULFMuzzleFlashComponent::ShowFrame(int32 Index)
 	const bool bFlame = bValid && RowCaught(Frames[Index], Row);
 	if (bStar)
 	{
-		const bool bShow = bFlame && Level > 0.f && Age <= FlameSeconds;
+		const bool bShow = bFlame && Level > 0.f && Age <= FlameSeconds && StarBrightness > 0.f;
 		for (UStaticMeshComponent* F : { Flame.Get(), FlameSide.Get() })
 		{
 			if (F)

@@ -254,8 +254,8 @@ world(SCANMASTER, A, "MI_Scan_Steel", "MetalPlate02", TileCm=200, Tile2Cm=240, M
 # (MetalPlate02 on the counter read as stone in the A/B: the counter keeps its current painted metal.)
 if EAL.does_asset_exist(f"{A}/MI_Scan_BenchMetal"):
     EAL.delete_asset(f"{A}/MI_Scan_BenchMetal")
-prop(A, "MI_Scan_BaffleSheet", "CorrugatedIron", TileU=1.0, TileV=1.0)
-prop(A, "MI_Scan_DividerFace", "AcousticBoothPanel", TileU=1.0, TileV=1.0)
+prop(A, "MI_Scan_BaffleSheet", "CorrugatedIron", tint=(0.24, 0.25, 0.28), TileU=1.8, TileV=1.8, RoughnessMul=1.25)
+prop(A, "MI_Scan_DividerFace", "AcousticBoothPanel", TileU=3.6, TileV=3.6, RoughnessMul=1.2)
 prop(A, "MI_Scan_BoothMat", "RubberBenchMat", TileU=1.0, TileV=1.0)
 decal(A, "MI_Decal_MuzzleSoot", "Decal_MuzzleSoot", Opacity=0.6)
 decal(A, "MI_Decal_BulletSpall", "Decal_BulletSpall", Opacity=1.0)
@@ -311,7 +311,7 @@ unreal.log("TEX4K: done")
 # ---- Kept after the side-by-sides (Saved/TextureAB, 2026-12-09): copied into the range's usual scanned folder, so the
 # range uses them without -RangeSet. The rest of the 4K candidates (walls, floor, counter, baffles) lost to the
 # current surfaces. ----
-KEEP = [(A, "MI_Scan_DividerFace"), (A, "MI_Decal_MuzzleSoot"), (A, "MI_Decal_BulletSpall"), (A, "MI_Decal_FiringLineTape"),
+KEEP = [(A, "MI_Scan_DividerFace"), (A, "MI_Scan_BaffleSheet"), (A, "MI_Decal_MuzzleSoot"), (A, "MI_Decal_BulletSpall"), (A, "MI_Decal_FiringLineTape"),
         # Set C (2026-12-09): the ribbed rubber bench mat on the shelf tops won over the plain painted top. The pitted
         # floor showed its repeat at 280 cm, the dark worn wood read worse on the stands than the pale lumber, and the
         # plaster ceiling made no visible difference behind the baffles: those keep the current surfaces.

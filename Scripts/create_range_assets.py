@@ -502,9 +502,9 @@ def fabric(mat, p_node, x, y, group="Uniform"):
     """The FABRIC_HLSL node, fed by p_node (an interpolated pre-skinned position). Returns (normal, colour multiplier)."""
     c = custom(mat, FABRIC_HLSL, ["P", "Wrinkle", "Weave", "Heather"], unreal.CustomMaterialOutputType.CMOT_FLOAT4, x, y, "Fabric")
     MEL.connect_material_expressions(p_node, "", c, "P")
-    MEL.connect_material_expressions(scalar(mat, "Wrinkle", 2.6, x - 300, y + 60, group), "", c, "Wrinkle")
-    MEL.connect_material_expressions(scalar(mat, "Weave", 0.08, x - 300, y + 120, group), "", c, "Weave")
-    MEL.connect_material_expressions(scalar(mat, "Heather", 0.24, x - 300, y + 180, group), "", c, "Heather")
+    MEL.connect_material_expressions(scalar(mat, "Wrinkle", 0.95, x - 300, y + 60, group), "", c, "Wrinkle")
+    MEL.connect_material_expressions(scalar(mat, "Weave", 0.22, x - 300, y + 120, group), "", c, "Weave")
+    MEL.connect_material_expressions(scalar(mat, "Heather", 0.09, x - 300, y + 180, group), "", c, "Heather")
     nrm = MEL.create_material_expression(mat, unreal.MaterialExpressionComponentMask, x + 250, y)
     for k, v in (("r", True), ("g", True), ("b", True), ("a", False)):
         nrm.set_editor_property(k, v)
