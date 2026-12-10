@@ -294,6 +294,11 @@ world(MOTELMASTER, M, "MI_Motel4K_WallInt_Peeling", "PeelingPaintedWall", tint=(
 world(MOTELMASTER, M, "MI_Motel4K_WallInt_Wallpaper", "DecrepitWallpaper", TileCm=200, Tile2Cm=260, Mix=0.5, Variation=0.1,
       Saturation=0.8, Grime=0.6, Streaks=0.6)
 world(MOTELMASTER, M, "MI_Motel4K_WoodPanels", "WoodenPanels", TileCm=150, Tile2Cm=150, Mix=0.0, Variation=0.08, Grime=0.4)
+# 2026-12-10 asset pack: Poly Haven fabric_pattern_07 (CC0) for the room 205 bedspread. 60 cm repeat (the pattern's
+# motif reads about the size of a real quilted spread's), a little desaturated and dulled to sit in the night grade.
+if "Bedspread" in T:
+    world(MOTELMASTER, M, "MI_Motel4K_Bedspread", "Bedspread", tint=(0.62, 0.58, 0.55), TileCm=60, Tile2Cm=60, Mix=0.0,
+          Variation=0.06, Saturation=0.6, Grime=0.35, RoughnessMul=1.0)
 world(MOTELMASTER, M, "MI_Motel4K_Carpet", "DirtyCarpet", TileCm=150, Tile2Cm=200, Mix=0.5, Variation=0.12, Grime=0.5)
 world(MOTELMASTER, M, "MI_Motel4K_BathTiles", "BlueFloorTiles01", TileCm=150, Tile2Cm=150, Mix=0.0, Variation=0.08, Grime=0.3)
 world(MOTELMASTER, M, "MI_Motel4K_Asphalt", "Asphalt02", TileCm=300, Tile2Cm=380, Mix=0.6, Variation=0.15, Saturation=0.5,

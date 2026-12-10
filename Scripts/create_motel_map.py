@@ -97,12 +97,13 @@ RUBBER = mat(None, "MI_Motel_Rubber")
 DARKMETAL = mat(None, "MI_Motel_DarkMetal")
 FABRIC = mat(None, "MI_Motel_Fabric")
 MATTRESS = mat(None, "MI_Motel_Mattress")
+BEDSPREAD = pick4k("MI_Motel4K_Bedspread", FABRIC)   # 2026-12-10 pack: Poly Haven fabric_pattern_07 (local, Textures4K)
 
 # Soft edges (2026-12-09, Jack's soft-edges batch): chamfer by what the box is made of. Block, stucco and drywall
 # corners 1-2 cm, concrete walkway and stair edges 1 cm, wood 5 mm, metal 2-3 mm, soft goods rounder. Flat floor
 # finishes (carpet, linoleum, asphalt, paint) stay as they are.
 BEVELS = {}
-for _m, _b in ((FABRIC, 1.5), (MATTRESS, 3.0), (PORCELAIN, 1.0), (CEILING, 1.0), (PANEL, 0.5), (WAINSCOT, 0.5),
+for _m, _b in ((FABRIC, 1.5), (BEDSPREAD, 1.5), (MATTRESS, 3.0), (PORCELAIN, 1.0), (CEILING, 1.0), (PANEL, 0.5), (WAINSCOT, 0.5),
                (DARKMETAL, 0.2), (METAL, 0.3), (RAIL, 0.2), (DOOR, 0.4), (STAIRS, 1.0), (WALKWAY, 1.0), (OVERHANG, 1.0),
                (BLOCK, 1.5), (WALL_INT, 1.5), (WALL_EXT, 1.5), (CARPET, 0.0), (LINO, 0.0), (BATH_FLOOR, 0.0), (ASPHALT, 0.0),
                (RUBBER, 0.5)):
@@ -448,7 +449,7 @@ span("Toilet_Tank", 2300, -390, Z0 + 40, 2350, -372, Z0 + 78, PORCELAIN)
 span("Toilet_Seat", 2298, -384, Z0 + 40, 2352, -330, Z0 + 43, PORCELAIN)
 span("Sink", 2150, -390, Z0 + 78, 2210, -345, Z0 + 92, PORCELAIN)
 span("Sink_Pedestal", 2170, -380, Z0, 2190, -365, Z0 + 78, PORCELAIN)
-span("Mirror", 2150, -389, Z0 + 120, 2210, -387, Z0 + 185, GLASS, shadow=False)
+span("Mirror", 2150, -389, Z0 + 120, 2210, -387, Z0 + 185, GLASS, shadow=False, tags=["Mirror"])   # its own break sound
 span("Tub_Base", 2230, -280, Z0, 2380, -180, Z0 + 52, PORCELAIN)
 span("Tub_Rail", 2230, -282, Z0 + 195, 2380, -278, Z0 + 198, DARKMETAL, shadow=False)
 span("Tub_Curtain", 2232, -281, Z0 + 60, 2300, -279, Z0 + 195, mi(asset(f"{MOTEL}/M_MotelSurface"), "MI_Motel_Curtain",
@@ -460,15 +461,15 @@ decal("Decal_BathCrack", (2380 - 1, -260, Z0 + 170), rot(yaw=180), (6, 70, 60), 
 span("Bed_Frame", 1830, -215, Z0, 1990, -12, Z0 + 32, PANEL)
 span("Bed_Headboard", 1825, -16, Z0, 1995, -10, Z0 + 105, WAINSCOT)
 span("Bed_Mattress", 1835, -212, Z0 + 32, 1985, -16, Z0 + 56, MATTRESS)
-box("Bed_Blanket", (1895, -150, Z0 + 59), (125, 140, 7), FABRIC, r=rot(yaw=12, roll=4))
+box("Bed_Blanket", (1895, -150, Z0 + 59), (125, 140, 7), BEDSPREAD, r=rot(yaw=12, roll=4))
 box("Bed_Pillow", (1880, -45, Z0 + 62), (55, 32, 12), MATTRESS, r=rot(yaw=-8))
 # Made up (playtest round 4: it read as a stone slab): a top sheet turned down over the spread, the spread draped
 # over both sides and the foot, a second pillow.
 span("Bed_Sheet", 1838, -95, Z0 + 56, 1982, -20, Z0 + 57.5, MATTRESS)
-span("Bed_Spread", 1832, -214, Z0 + 56.5, 1988, -90, Z0 + 59, FABRIC)
-span("Bed_Spread_L", 1829, -214, Z0 + 22, 1833, -60, Z0 + 59, FABRIC)
-span("Bed_Spread_R", 1987, -214, Z0 + 22, 1991, -60, Z0 + 59, FABRIC)
-span("Bed_Spread_Foot", 1829, -218, Z0 + 22, 1991, -214, Z0 + 59, FABRIC)
+span("Bed_Spread", 1832, -214, Z0 + 56.5, 1988, -90, Z0 + 59, BEDSPREAD)
+span("Bed_Spread_L", 1829, -214, Z0 + 22, 1833, -60, Z0 + 59, BEDSPREAD)
+span("Bed_Spread_R", 1987, -214, Z0 + 22, 1991, -60, Z0 + 59, BEDSPREAD)
+span("Bed_Spread_Foot", 1829, -218, Z0 + 22, 1991, -214, Z0 + 59, BEDSPREAD)
 box("Bed_Pillow2", (1945, -42, Z0 + 62), (55, 32, 13), MATTRESS, r=rot(yaw=5, roll=-6))
 span("Nightstand", 2000, -60, Z0, 2050, -14, Z0 + 58, PANEL)
 span("Lamp_Base", 2015, -45, Z0 + 58, 2025, -35, Z0 + 98, DARKMETAL)
@@ -528,6 +529,16 @@ for level, zf in (("Low", 15.0), ("Up", Z_UP)):
 # sign, the machines, the room's lamp, CRT and bathroom tube. Tags: Flicker / Fail / CRT drive ALFMotelAmbience.
 # ------------------------------------------------------------------------------------------------------------
 SODIUM = (1.0, 0.62, 0.28)
+# Measured fixture profiles from Jack's asset pack (2026-12-10, Scripts/import_asset_pack.py). The profile only shapes
+# the light: lumens, colour (sodium stays sodium, tubes stay green) and the flicker tags are unchanged.
+def ies(name):
+    p = f"/Game/LiveFeed/Lighting/IES/{name}"
+    return EAL.load_asset(p) if EAL.does_asset_exist(p) else None
+IES_COBRA, IES_T8_WET, IES_T8_ENCL = ies("IES_Lot_CobraHead_TypeII"), ies("IES_Motel_T8_WetLocation"), ies("IES_Motel_T8_Enclosed")
+def with_ies(p, profile):
+    if profile:
+        p["ies_texture"] = profile
+    return p
 FLUO = (0.70, 1.0, 0.58)   # 2026-12-09 look pass: old magnetic-ballast tubes read green on the bodycam (was 0.86, 1, 0.78)
 for i, (x, y) in enumerate(((-150, -1350), (1150, -1700), (2700, -600))):
     span(f"Lamp_Pole_{i}", x - 7, y - 7, 0, x + 7, y + 7, 820, RAIL)
@@ -535,8 +546,8 @@ for i, (x, y) in enumerate(((-150, -1350), (1150, -1700), (2700, -600))):
     box(f"Lamp_Head_{i}", (x, y + 125, 806), (45, 28, 10), mi(GLOW, "MI_MotelGlow_Sodium", {"Emissive": 40.0}, {"Color": SODIUM}),
         shadow=False, collide=False)
     light(unreal.SpotLight, f"Sodium_{i}", (x, y + 125, 798), rot(pitch=-90), lumens=40000.0, color=SODIUM, radius=3200.0,
-          outer_cone_angle=78.0, inner_cone_angle=30.0, source_radius=10.0, volumetric_scattering_intensity=1.5,
-          tags=["Flicker"] if i == 1 else None)
+          tags=["Flicker"] if i == 1 else None, **with_ies(dict(outer_cone_angle=78.0, inner_cone_angle=30.0, source_radius=10.0,
+          volumetric_scattering_intensity=1.5), IES_COBRA))
 # Walkway fixtures under each overhang (both storeys), one per room; some flicker, one dead.
 n = 0
 spots = [(1, x + 210, -95, 0) for x in range(0, 1600, 400)] + [(2, 1515, -(y + 210), 90) for y in range(0, 800, 400)]
@@ -548,7 +559,7 @@ for wing, x, y, yaw in spots:
         box(f"Tube_{n}", (x, y, z - 3), (60, 8, 4), tube, r=rot(yaw=yaw), shadow=False, collide=False, tags=tag)
         span(f"TubeHousing_{n}_", x - 4, y - 4, z - 1, x + 4, y + 4, z, DARKMETAL, shadow=False, collide=False)
         light(unreal.RectLight, f"Fluo_{n}", (x, y, z - 6), rot(pitch=-90, yaw=yaw), lumens=500.0, kelvin=3800.0, color=FLUO,
-              radius=900.0, source_width=60.0, source_height=8.0, barn_door_angle=80.0, tags=tag)
+              radius=900.0, tags=tag, **with_ies(dict(source_width=60.0, source_height=8.0, barn_door_angle=80.0), IES_T8_WET))
 # Stair: a caged bulb on the wall at the landing.
 box("StairBulb", (-30, -26, Z_UP + 210), (12, 12, 16), mi(GLOW, "MI_MotelGlow_Bulb", {"Emissive": 30.0}, {"Color": (1.0, 0.8, 0.55)}),
     shadow=False, collide=False)
@@ -570,7 +581,7 @@ light(unreal.RectLight, "R205_CRT", (1950, -330, Z0 + 107), rot(yaw=90), lumens=
 box("Bath_Tube", (2240, -280, Z_ROOF - 25), (90, 10, 4), mi(GLOW, "MI_MotelGlow_Tube", {"Emissive": 25.0}, {"Color": FLUO}),
     shadow=False, collide=False, tags=["Fail", "G900"])
 light(unreal.RectLight, "Bath_Fluo", (2240, -280, Z_ROOF - 30), rot(pitch=-90), lumens=1500.0, kelvin=3800.0, color=FLUO,
-      radius=700.0, source_width=90.0, source_height=10.0, barn_door_angle=85.0, tags=["Fail", "G900"])
+      radius=700.0, tags=["Fail", "G900"], **with_ies(dict(source_width=90.0, source_height=10.0, barn_door_angle=85.0), IES_T8_ENCL))
 
 # Night sky: a faint moon behind cloud, a dark atmosphere, a little sky fill, wet haze for the lamps' cones.
 moon = actors.spawn_actor_from_class(unreal.DirectionalLight, unreal.Vector(0, 0, 2000), rot(pitch=-40, yaw=130))

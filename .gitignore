@@ -42,3 +42,7 @@ Content/LiveFeed/GASP/
 
 # MetaHuman assets (MH_Officer etc., ~424 MB): local only. The code falls back to the mannequin without them.
 Content/MetaHumans/
+Incoming/
+
+# City Sample Vehicles (Epic sample content from Fab, ~7.5 GB): local only, like the Fab downloads.
+Content/CitySampleVehicles/

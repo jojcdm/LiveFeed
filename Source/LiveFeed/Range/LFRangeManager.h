@@ -41,11 +41,12 @@ public:
 	UPROPERTY(EditAnywhere, Category="Range")
 	float FixtureEmissive = 150.f;
 
-	/** Light profile for every range light (Scripts/create_range_ies.py: lensed LED strip, soft batwing). Empty = the
-	 *  lights' own (plain cosine). */
+	/** Light profile for every range light. 2026-12-10: a measured 4 ft LED strip (BJ Take BLWD-4FT, 4000 K, LTI
+	 *  Optics test, from Jack's asset pack; Scripts/import_asset_pack.py) in place of the synthetic batwing of
+	 *  Scripts/create_range_ies.py (/Game/LiveFeed/Range/IES_LEDStrip, kept). Empty = the lights' own (plain cosine). */
 	UPROPERTY(EditAnywhere, Category="Range|Lights")
 	TSoftObjectPtr<UTextureLightProfile> FixtureProfile = TSoftObjectPtr<UTextureLightProfile>(
-		FSoftObjectPath(TEXT("/Game/LiveFeed/Range/IES_LEDStrip.IES_LEDStrip")));
+		FSoftObjectPath(TEXT("/Game/LiveFeed/Lighting/IES/IES_Range_LEDStrip_BLWD.IES_Range_LEDStrip_BLWD")));
 
 	/** Reach of each range light, cm (0 = the map's own, 1400). A fixture adds only a few lux past 9 m against
 	 *  ~400 at the firing line, but every shadowed light pays its soft-shadow cost on every pixel it reaches:

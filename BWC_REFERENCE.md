@@ -148,3 +148,32 @@ Night frames, real (median of 14–56 frames per clip) vs game:
 
 - **Applied:** `ExposureBias` 1.5 (DA_Bodycam had −0.4). Noise, sharpness and saturation were already inside the real range; the game was about two stops too dark in lit scenes, with no real whites.
 - **Still off:** blacks are a little lifted in lit scenes (29 vs 10–20), and there is no H.264 blocking (the real clips show mild blocking, 1.03–1.26). Both are small next to the exposure gap. A filmic toe or a contrast tweak would fix the first; a block-quantisation pass in the footage material would fix the second.
+
+### 6. Night reference photos from Jack's asset pack (2026-12-10)
+
+Five stills in `Incoming/Reference/Night` (Unsplash / Wikimedia, reference only, never shipped). They are phone and
+DSLR photos, not bodycam frames, so only ratios are compared, by `Scripts/compare_night_refs.py` (linear light,
+overlay rows cropped). `motel_staircase_exterior.jpg` is a daytime photo: layout reference only.
+
+| | light r/g | light b/g | key/fill (p95/p25) | dark share | shadow r/g | shadow b/g |
+|---|---|---|---|---|---|---|
+| REF room, bedside lamp | 1.58 | 0.25 | 305 | 59% | 2.71 | 0.11 |
+| REF room, dim lamp + TV | 1.21 | 0.69 | 11 | 14% | 1.43 | 0.37 |
+| REF walkway (iPhone 14) | 0.95 | 0.70 | 71 | 22% | 0.91 | 1.65 |
+| REF lot, rain (LED poles) | 1.14 | 0.54 | 22 | 6% | 1.02 | 0.78 |
+| GAME room, round 5 (before) | 1.08 | 0.88 | 68 | 10% | 1.72 | 1.03 |
+| GAME room, round 6 (pack IES) | 1.08 | 0.90 | 69 | 10% | 1.75 | 1.04 |
+| GAME walkway, round 5 | 0.91 | 0.85 | 88 | 16% | 1.14 | 1.10 |
+| GAME walkway, round 6 | 0.91 | 0.90 | 85 | 17% | 1.17 | 1.16 |
+| GAME lot, round 5 | 0.94 | 0.83 | 67 | 14% | 1.31 | 1.18 |
+| GAME lot, round 6 | 0.95 | 0.83 | 57 | 12% | 1.37 | 1.19 |
+
+Read-out:
+- **Lot:** the measured cobra-head (Type II) profile softened the pools: key/fill 67 -> 57. The rainy LED lot photo is 22,
+  so the lot is still contrastier than the reference. The reference is lit by many LED poles, ours by three sodium heads.
+- **Walkway:** contrast matches the photo already (85 vs 71); the T8 profiles changed little. The tubes stay green on
+  purpose (art pack and the CPD clips).
+- **Room:** the brightest 2% of game frames is the weapon light and the doorway, not the lamp, so "light colour" there is
+  near neutral. The room's shadows read blue (b/g 1.04 vs 0.11-0.37 in the photos). The blue shadow tint of the grade was
+  matched to the CPD bodycam clips (section 5b), which outrank phone stills, so the grade stays.
+- Not changed from these numbers yet: the next lighting batch takes them up together with the fixtures' real candela.

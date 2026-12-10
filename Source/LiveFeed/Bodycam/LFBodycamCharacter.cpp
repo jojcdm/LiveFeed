@@ -45,6 +45,7 @@
 #include "Engine/DirectionalLight.h"
 #include "Components/LightComponent.h"
 #include "Weapon/LFFreeAim.h"
+#include "Weapon/LFSoundSubsystem.h"
 
 namespace LFSightView
 {
@@ -1018,6 +1019,21 @@ void ALFBodycamCharacter::MulticastImpactFX_Implementation(FVector_NetQuantize P
 		}
 		// Debris blows out of the face the bullet came through: back towards the shooter on entry, onward on exit.
 		Smoke->EmitImpact(FVector(Point), FVector(Normal), Surface);
+		if (ULFSoundSubsystem* Sound = GetWorld()->GetSubsystem<ULFSoundSubsystem>())
+		{
+			const AActor* HitActor = nullptr;
+			if (Surface == ELFImpactSurface::Glass)
+			{
+				// Which pane: a mirror and a window break differently.
+				FHitResult Probe;
+				FCollisionQueryParams Q(SCENE_QUERY_STAT(LFGlassProbe), false);
+				if (GetWorld()->LineTraceSingleByChannel(Probe, FVector(Point) - FVector(Dir) * 5.f, FVector(Point) + FVector(Dir) * 2.f, ECC_Visibility, Q))
+				{
+					HitActor = Probe.GetActor();
+				}
+			}
+			Sound->PlayImpact(FVector(Point), Surface, EventKind, Energy10J * 10.f, HitActor);
+		}
 		if (ULFImpactDebrisSubsystem* Debris = GetWorld()->GetSubsystem<ULFImpactDebrisSubsystem>())
 		{
 			float EnergyJ = Energy10J * 10.f;
@@ -2500,6 +2516,33 @@ void ALFBodycamCharacter::UpdatePistolBones()
 	}
 }
 
+void ALFBodycamCharacter::OnBrassHit(UPrimitiveComponent* HitComp, AActor* OtherActor, UPrimitiveComponent* OtherComp,
+	FVector NormalImpulse, const FHitResult& Hit)
+{
+	static const FName Landed(TEXT("LFLanded"));
+	if (!HitComp || HitComp->ComponentHasTag(Landed) || Hit.ImpactNormal.Z < 0.5f)
+	{
+		return;   // already landed, or glancing off a wall on the way down
+	}
+	HitComp->ComponentTags.Add(Landed);
+	bool bSoft = false;
+	if (const UMaterialInterface* M = OtherComp ? OtherComp->GetMaterial(0) : nullptr)
+	{
+		bSoft = M->GetName().Contains(TEXT("Carpet")) || M->GetName().Contains(TEXT("Rubber"));
+	}
+	if (bSoft)
+	{
+		// Realism #66: carpet and rubber matting swallow the bounce (brass on concrete skips and rolls; on carpet it
+		// drops dead within a few cm).
+		HitComp->SetPhysicsLinearVelocity(HitComp->GetPhysicsLinearVelocity() * 0.2f);
+		HitComp->SetPhysicsAngularVelocityInDegrees(HitComp->GetPhysicsAngularVelocityInDegrees() * 0.3f);
+	}
+	if (ULFSoundSubsystem* Sound = GetWorld()->GetSubsystem<ULFSoundSubsystem>())
+	{
+		Sound->PlayBrassLanding(Hit.ImpactPoint, float(HitComp->GetPhysicsLinearVelocity().Size()) + 200.f, bSoft);
+	}
+}
+
 void ALFBodycamCharacter::SpawnBrass()
 {
 	if (!bHandgun || GetNetMode() == NM_DedicatedServer || !GetWorld())
@@ -2564,6 +2607,8 @@ void ALFBodycamCharacter::SpawnBrass()
 	Case->SetCollisionResponseToChannel(ECC_Visibility, ECR_Ignore);
 	Case->SetCastShadow(true);
 	Case->BodyInstance.bUseCCD = true;
+	Case->SetNotifyRigidBodyCollision(true);
+	Case->OnComponentHit.AddDynamic(this, &ALFBodycamCharacter::OnBrassHit);
 	Brass->SetRootComponent(Case);
 	Case->RegisterComponent();
 	Case->SetSimulatePhysics(true);

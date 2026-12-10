@@ -80,14 +80,14 @@ Statuses come from reading the code and settings and from the captures in `Saved
 | 60 | Rifle sling physics | TODO | L | No rifle in the slice yet |
 | **Ballistics** |||||
 | 61 | Gravity + quadratic drag | DONE | – | `LFBallistics` |
-| 62 | Multi-pulse recoil | PARTIAL | M | Single impulse + spring |
-| 63 | Right-upward torque bias | PARTIAL | S | Random yaw only |
+| 62 | Multi-pulse recoil | DONE | – | Three pulses: barrel, slide bottoming (16 ms), return to battery (`LFWeaponProfile`) |
+| 63 | Right-upward torque bias | DONE | – | `YawBiasDeg` 0.8 to the strong side, `RollBiasDeg` |
 | 64 | Barrel heat shimmer | TODO | M | |
 | 65 | Randomized brass ejection | DONE | – | |
-| 66 | Brass bounces off surfaces | PARTIAL | S | Physics bounce; no per-surface restitution |
+| 66 | Brass bounces off surfaces | DONE | – | Physics bounce on hard floors; carpet and rubber mats kill it (2026-12-10) |
 | 67 | Persistent brass | DONE | – | Cases stay, capped |
 | 68 | Steam off brass in cold puddles | TODO | S | |
-| 69 | Dropped-mag physics | TODO | S | |
+| 69 | Dropped-mag physics | DONE | – | Empty magazine drops as its own physics body (`DroppedMag`) |
 | 70 | Poncelet penetration | DONE | – | `LFBallistics` |
 | 71 | Grazing ricochet | DONE | – | |
 | 72 | Post-penetration deflection/tumble | PARTIAL | S | |

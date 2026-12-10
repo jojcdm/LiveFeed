@@ -311,6 +311,10 @@ private:
 	void UpdateHandgunPose(float DeltaSeconds);
 	void UpdatePistolBones();
 	void SpawnBrass();
+	/** A spent case touching something: its first landing plays the brass-drop sound (the clip holds the bounces). */
+	UFUNCTION()
+	void OnBrassHit(UPrimitiveComponent* HitComp, AActor* OtherActor, UPrimitiveComponent* OtherComp, FVector NormalImpulse,
+		const FHitResult& Hit);
 	void ServerAmmoReload(bool bTactical);
 	void SetAimHeld(bool bAim);
 	void SetCompressed(bool bCompressed);
