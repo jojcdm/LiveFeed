@@ -114,10 +114,10 @@ public:
 	int32 LitPuffs = 1;
 
 	UPROPERTY(EditAnywhere, Category="Lit Puff", meta=(ClampMin="0", ClampMax="1"))
-	float LitPuffOpacityMin = 0.15f;
+	float LitPuffOpacityMin = 0.06f;   // 0.15-0.25 -> 0.06-0.10 (playtest round 1): in the weapon light's hotspot the puff became a white cloud ~1 m across for 0.75 s
 
 	UPROPERTY(EditAnywhere, Category="Lit Puff", meta=(ClampMin="0", ClampMax="1"))
-	float LitPuffOpacityMax = 0.25f;
+	float LitPuffOpacityMax = 0.10f;
 
 	UPROPERTY(EditAnywhere, Category="Lit Puff", meta=(Units="s"))
 	float LitPuffLifeMin = 1.0f;

@@ -67,8 +67,8 @@ namespace LFPlaytest
 			Flag(TEXT("light_on"), EAct::Light, true, 1.2f),
 			Turn(TEXT("dark_sweep"), 1.5f, FRotator(0.f, -120.f, 0.f)),
 			Flag(TEXT("room_lights_on"), EAct::RoomLights, true, 1.5f),
-			At(TEXT("downrange"), FVector(0.f, 0.f, 100.f), FRotator::ZeroRotator),
-			Walk(TEXT("sprint"), 4.f, FVector2D(0.f, 1.f), true),
+			At(TEXT("downrange"), FVector(150.f, 200.f, 100.f), FRotator::ZeroRotator),   // past the shelf (x 0 is inside it)
+			Walk(TEXT("sprint"), 3.f, FVector2D(0.f, 1.f), true),
 			Walk(TEXT("stop"), 1.0f, FVector2D::ZeroVector),
 			Flag(TEXT("crouch"), EAct::Crouch, true, 1.5f),
 			Walk(TEXT("crouch_walk"), 1.5f),
@@ -202,7 +202,8 @@ void ALFBodycamCharacter::TickPlaytest(float DeltaSeconds)
 		if (bStart) { SetAimHeld(S.bFlag); }
 		break;
 	case EAct::Sight:
-		if (bStart) { SetSightView(S.bFlag); }
+		// Not SetSightView: that saves the player's preference to GameUserSettings.ini. Restored at the end.
+		if (bStart) { if (!bPlaytestSightSaved) { bPlaytestSightSaved = true; bPlaytestSightWas = bSightView; } bSightView = S.bFlag; }
 		break;
 	case EAct::Reload:
 		if (bStart) { TryStartReload(); }
@@ -219,6 +220,7 @@ void ALFBodycamCharacter::TickPlaytest(float DeltaSeconds)
 	case EAct::Quit:
 		if (PlaytestStepTime >= S.Seconds)
 		{
+			if (bPlaytestSightSaved) { bSightView = bPlaytestSightWas; }
 			GLog->Flush();
 			PC->ConsoleCommand(TEXT("quit"));
 		}

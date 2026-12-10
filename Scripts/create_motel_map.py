@@ -371,6 +371,8 @@ RISE, RUN = Z_UP / N_STEPS, 400.0 / N_STEPS
 for i in range(N_STEPS):
     x0 = -400 + i * RUN
     span(f"Step_{i:02d}", x0, -160, 0, 0 if i == N_STEPS - 1 else x0 + RUN + 2, -20, RISE * (i + 1), STAIRS)
+    # Nosing (playtest round 1): a worn dark steel edge on each tread, so from the top the flight reads as steps, not a ramp.
+    span(f"Step_{i:02d}_Nosing", x0 - 0.5, -158, RISE * (i + 1) - 2.5, x0 + 4, -22, RISE * (i + 1) + 0.4, RAIL)
 span("Stair_Head", 0, -160, STOREY, 40, -20, Z_UP, STAIRS)
 span("Stair_Wall", -420, -20, 0, 0, 0, Z_UP + 110, BLOCK)
 span("Stair_Wall_Cap", -425, -24, Z_UP + 110, 0, 4, Z_UP + 118, WALKWAY)
