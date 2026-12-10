@@ -49,13 +49,13 @@ public:
 	/** Push doors: how close (cm, from the player to the hinge line's middle) and how far the door swings, degrees
 	 *  (negative = inward for the level's doors), and how long the swing takes. */
 	UPROPERTY(EditAnywhere, Category="Motel|Doors")
-	float DoorPushDistanceCm = 110.f;
+	float DoorPushDistanceCm = 150.f;
 
 	UPROPERTY(EditAnywhere, Category="Motel|Doors")
 	float DoorOpenDegrees = -80.f;
 
 	UPROPERTY(EditAnywhere, Category="Motel|Doors")
-	float DoorSwingSeconds = 0.7f;
+	float DoorSwingSeconds = 0.5f;
 
 	UPROPERTY(EditAnywhere, Category="Motel|Doors")
 	float DoorHalfWidthCm = 49.f;
@@ -98,6 +98,7 @@ private:
 	TArray<FDoor> Doors;
 	void GatherDoors();
 	void TickDoors(float Dt);
+	static void SetDoorBlocksPawn(FDoor& D, bool bBlock);
 
 	void Gather();
 	void Apply(FDriven& D) const;
