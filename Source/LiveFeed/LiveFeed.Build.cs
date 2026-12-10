@@ -13,6 +13,7 @@ public class LiveFeed : ModuleRules
 			"CoreUObject",
 			"Engine",
 			"InputCore",
+			"RHI",   // GPU frame time for the scripted playtest (lf.Playtest)
 			"EnhancedInput",
 			"AIModule",
 			"StateTreeModule",
