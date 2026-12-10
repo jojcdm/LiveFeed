@@ -815,13 +815,29 @@ void ALFBodycamCharacter::TickFlashlightNearField()
 		if (GetWorld()->LineTraceSingleByChannel(Hit, From, From + Flashlight->GetForwardVector() * MaxCm, ECC_Visibility, Params))
 		{
 			FlashlightHitCm = Hit.Distance;
+			// Typical diffuse reflectance (the bounce scales with it): black car paint and glass return almost
+			// nothing, painted drywall and paper most of it.
+			switch (ULFBallisticsSubsystem::Classify(Hit))
+			{
+			case ELFBallisticMaterial::Drywall:    FlashlightHitAlbedo = 0.7f; break;
+			case ELFBallisticMaterial::Paper:      FlashlightHitAlbedo = 0.8f; break;
+			case ELFBallisticMaterial::Wood:       FlashlightHitAlbedo = 0.3f; break;
+			case ELFBallisticMaterial::SheetMetal: FlashlightHitAlbedo = 0.15f; break;
+			case ELFBallisticMaterial::Steel:      FlashlightHitAlbedo = 0.2f; break;
+			case ELFBallisticMaterial::Glass:      FlashlightHitAlbedo = 0.08f; break;
+			case ELFBallisticMaterial::Rubber:     FlashlightHitAlbedo = 0.05f; break;
+			case ELFBallisticMaterial::Flesh:      FlashlightHitAlbedo = 0.35f; break;
+			default:                               FlashlightHitAlbedo = 0.4f; break;   // concrete, block, plaster
+			}
 			const float D2 = FMath::Square(FMath::Max(Hit.Distance, 1.f));
 			Scale = D2 / (D2 + Near * Near);
 		}
 	}
 	// Bounce: a lit patch's intensity stays about constant with distance, so its light at the hands falls as 1/d^2.
 	// FlashlightBounceCd is the value for a surface 2 m away; beyond the trace (6 x near field) it is ignored.
-	const float BounceCd = FlashlightHitCm < 1.0e4f ? FMath::Min(S->FlashlightBounceCd * FMath::Square(200.f / FMath::Max(FlashlightHitCm, 25.f)), 8.f * S->FlashlightBounceCd) : 0.f;
+	// FlashlightBounceCd is for a mid-grey (50%) surface; the hit's reflectance scales it.
+	const float BounceCd = FlashlightHitCm < 1.0e4f ? FMath::Min(S->FlashlightBounceCd * FMath::Square(200.f / FMath::Max(FlashlightHitCm, 25.f)), 8.f * S->FlashlightBounceCd)
+		* (FlashlightHitAlbedo / 0.5f) : 0.f;
 	FlashlightBounce->SetIntensity(BounceCd * FlashlightNearScale);
 	if (!FMath::IsNearlyEqual(Scale, FlashlightNearScale, 0.002f))
 	{
@@ -1019,6 +1035,12 @@ void ALFBodycamCharacter::MulticastImpactFX_Implementation(FVector_NetQuantize P
 		}
 		// Debris blows out of the face the bullet came through: back towards the shooter on entry, onward on exit.
 		Smoke->EmitImpact(FVector(Point), FVector(Normal), Surface);
+		static IConsoleVariable* PlaytestVar = IConsoleManager::Get().FindConsoleVariable(TEXT("lf.Playtest"));
+		if (PlaytestVar && PlaytestVar->GetInt() > 0)
+		{
+			UE_LOG(LogTemp, Log, TEXT("CAPTURE impact %s %s at %s %d J"), *UEnum::GetValueAsString(Mat), *FString(EventKind == ELFBulletEventKind::Enter ? TEXT("enter") : EventKind == ELFBulletEventKind::Exit ? TEXT("exit") : EventKind == ELFBulletEventKind::Ricochet ? TEXT("ricochet") : TEXT("stop")),
+				*FVector(Point).ToCompactString(), int32(Energy10J) * 10);
+		}
 		if (ULFSoundSubsystem* Sound = GetWorld()->GetSubsystem<ULFSoundSubsystem>())
 		{
 			const AActor* HitActor = nullptr;

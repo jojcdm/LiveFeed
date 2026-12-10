@@ -620,6 +620,75 @@ if hasattr(unreal, "LFTestSuspect"):
     actors.spawn_actor_from_class(unreal.LFTestSuspect, unreal.Vector(2040, -300, Z0), rot(yaw=90)).set_actor_label("Suspect_205")
     actors.spawn_actor_from_class(unreal.LFTestSuspect, unreal.Vector(2420, -1420, 0), rot(yaw=135)).set_actor_label("Suspect_Lot")
 
+# Parked cars (2026-12-10): Epic's City Sample Vehicles from Fab (unbranded; Content/CitySampleVehicles is local only,
+# like the other Fab downloads: on a clone without it the lot is simply empty). Each car's Blueprint is a driveable
+# Chaos vehicle pawn, which the ballistics would read as a body (flesh). So the Blueprint is spawned only to let it
+# assemble itself (body, glass and wheels on its rig's bones, paint colour in custom primitive data), then every
+# visible static mesh part is copied out as a plain static mesh actor at the same transform and the Blueprint goes.
+# The copies keep their own materials, so bullets classify by name: glass/window/windshield -> Glass, the rest of a
+# vehicle -> SheetMetal, tyres -> Rubber (LFBallistics::FromName), and complex collision gives per-face materials.
+CSV = "/Game/CitySampleVehicles"
+CARS = (  # (blueprint, stall centre x, nose toward the building?, extra yaw jitter)
+    ("vehicle02_Car/BP_vehicle02_Car", 250.0, True, 3.0),
+    ("vehicle04_Truck/BP_vehicle04_Truck", 850.0, True, -2.0),
+    ("vehicle06_Car/BP_vehicle06_Car", 1150.0, False, 4.0),
+    ("vehicle01_Van/BP_vehicle01_Van", 1750.0, True, -5.0),
+)
+
+
+def park_car(bp_path, x, nose_in, jitter, n):
+    cls = unreal.EditorAssetLibrary.load_blueprint_class(f"{CSV}/{bp_path}") if EAL.does_asset_exist(f"{CSV}/{bp_path}") else None
+    if not cls:
+        unreal.log_warning(f"MOTELMAP: no {bp_path} (City Sample Vehicles not in the project): stall left empty")
+        return 0
+    tmp = actors.spawn_actor_from_class(cls, unreal.Vector(0, 0, 0), rot())
+    parts = [c for c in tmp.get_components_by_class(unreal.StaticMeshComponent) if c.get_editor_property("static_mesh")
+             and c.is_visible()]
+    if not parts:
+        actors.destroy_actor(tmp)
+        return 0
+    # The car's footprint in its own frame: which way is long, and where the tyres touch.
+    lo = [1e9, 1e9, 1e9]
+    hi = [-1e9, -1e9, -1e9]
+    for c in parts:
+        o, e, _ = unreal.SystemLibrary.get_component_bounds(c)
+        for k, v in enumerate((o.x, o.y, o.z)):
+            ev = (e.x, e.y, e.z)[k]
+            lo[k] = min(lo[k], v - ev)
+            hi[k] = max(hi[k], v + ev)
+    long_x = (hi[0] - lo[0]) >= (hi[1] - lo[1])
+    centre = unreal.Vector((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2])
+    # Nose-in parking runs the car along Y. City Sample cars face +X, so +90 points the nose at the building.
+    yaw = (90.0 if nose_in else -90.0) if long_x else (0.0 if nose_in else 180.0)
+    yaw += jitter
+    place = unreal.Transform(unreal.Vector(x, -700.0, 0.0), rot(yaw=yaw), unreal.Vector(1, 1, 1))
+    made = 0
+    for c in parts:
+        wt = c.get_world_transform()
+        local = unreal.Transform(wt.translation - centre, wt.rotation.rotator(), wt.scale3d)
+        t = unreal.MathLibrary.compose_transforms(local, place)
+        a = actors.spawn_actor_from_class(unreal.StaticMeshActor, t.translation, t.rotation.rotator())
+        a.set_actor_scale3d(t.scale3d)
+        a.set_actor_label(f"Car{n}_{c.get_name()}")
+        smc = a.static_mesh_component
+        smc.set_static_mesh(c.get_editor_property("static_mesh"))
+        for i in range(c.get_num_materials()):
+            smc.set_material(i, c.get_material(i))
+        try:   # the paint colour and grime the traffic system packs into custom primitive data
+            smc.set_editor_property("custom_primitive_data", c.get_editor_property("custom_primitive_data"))
+        except Exception:
+            pass
+        a.tags = [unreal.Name("ParkedCar")]
+        made += 1
+        N_ACTORS[0] += 1
+    actors.destroy_actor(tmp)
+    unreal.log(f"MOTELMAP: parked {bp_path} at x={x:.0f} yaw={yaw:.0f} ({made} parts, {hi[0]-lo[0]:.0f}x{hi[1]-lo[1]:.0f}x{hi[2]-lo[2]:.0f} cm)")
+    return made
+
+
+for _n, (_bp, _x, _in, _j) in enumerate(CARS):
+    park_car(_bp, _x, _in, _j, _n)
+
 actors.spawn_actor_from_class(unreal.PlayerStart, unreal.Vector(-560, -90, 100), rot(yaw=0)).set_actor_label("PlayerStart")
 
 levels.save_current_level()

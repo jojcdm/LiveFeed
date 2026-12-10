@@ -92,6 +92,14 @@ namespace LFPlaytest
 			Flag(TEXT("lot_aim"), EAct::Aim, true, 0.8f),
 			Fire(TEXT("lot_shoot_asphalt_wall"), 3),
 			Flag(TEXT("lot_aim_off"), EAct::Aim, false, 0.5f),
+			// 2026-12-10: the parked cars (City Sample, nose-in at y -700): walk up behind the sedan and put rounds
+			// through its rear window and boot lid (glass vs sheet metal, decals, sounds).
+			At(TEXT("car_approach"), FVector(250.f, -1250.f, 100.f), FRotator(-8.f, 90.f, 0.f)),
+			Walk(TEXT("car_walk"), 1.2f),
+			Flag(TEXT("car_aim"), EAct::Aim, true, 0.8f),
+			Fire(TEXT("car_shoot"), 3),
+			Wait(TEXT("car_holes"), 1.0f),
+			Flag(TEXT("car_aim_off"), EAct::Aim, false, 0.5f),
 			At(TEXT("stair_base"), FVector(-560.f, -90.f, 100.f), FRotator(0.f, 0.f, 0.f)),
 			Walk(TEXT("stairs_up"), 5.f),
 			At(TEXT("walkway"), FVector(150.f, -95.f, 400.f), FRotator(0.f, 0.f, 0.f)),

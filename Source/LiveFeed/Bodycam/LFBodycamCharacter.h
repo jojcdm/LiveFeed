@@ -355,6 +355,8 @@ public:
 	float GetFlashlightHitDistanceCm() const { return FlashlightHitCm; }
 private:
 	float FlashlightHitCm = 1.0e5f;
+	/** Rough diffuse reflectance of what the weapon light is on (by ballistic material): the bounce onto the hands. */
+	float FlashlightHitAlbedo = 0.5f;
 	void BuildInput();
 	void UpdateMovementSpeed();
 	/** Full-body locomotion: feed our walk/sprint/crouch state to the sample Blueprint's CharacterInputState, keep its own

@@ -1,6 +1,7 @@
 #include "Weapon/LFBallistics.h"
 
 #include "Components/DecalComponent.h"
+#include "Materials/MaterialInstance.h"
 #include "Components/PrimitiveComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
@@ -459,6 +460,7 @@ namespace LFBallistics
 			{ TEXT("Baffle"), ELFBallisticMaterial::Rubber },     { TEXT("Berm"), ELFBallisticMaterial::Rubber },
 			{ TEXT("Rubber"), ELFBallisticMaterial::Rubber },     { TEXT("Tire"), ELFBallisticMaterial::Rubber },
 			{ TEXT("Glass"), ELFBallisticMaterial::Glass },       { TEXT("Window"), ELFBallisticMaterial::Glass },
+			{ TEXT("Windshield"), ELFBallisticMaterial::Glass },
 			{ TEXT("Drywall"), ELFBallisticMaterial::Drywall },   { TEXT("Plaster"), ELFBallisticMaterial::Drywall },
 			{ TEXT("Gypsum"), ELFBallisticMaterial::Drywall },    { TEXT("Ceiling"), ELFBallisticMaterial::Drywall },
 			{ TEXT("Steel"), ELFBallisticMaterial::Steel },       { TEXT("Iron"), ELFBallisticMaterial::Steel },
@@ -544,9 +546,22 @@ ELFBallisticMaterial ULFBallisticsSubsystem::Classify(const FHitResult& Hit)
 			return M;
 		}
 	}
-	if (LFBallistics::FromName(MatName, M))
+	// An instance's own name may say nothing (City Sample cars: MI_vehCar_vehicle02_6) while its parent says what it
+	// is (M_veh_glass, M_Veh_CarPaint, M_veh_tire). Look from the base material down to the instance; the first name
+	// that classifies wins.
+	TArray<const UMaterialInterface*, TInlineAllocator<6>> Chain;
+	for (const UMaterialInterface* It = Mat; It && Chain.Num() < 6; )
 	{
-		return M;
+		Chain.Insert(It, 0);
+		const UMaterialInstance* MI = Cast<UMaterialInstance>(It);
+		It = MI ? MI->Parent.Get() : nullptr;
+	}
+	for (const UMaterialInterface* It : Chain)
+	{
+		if (LFBallistics::FromName(It->GetName(), M))
+		{
+			return M;
+		}
 	}
 	return ELFBallisticMaterial::Concrete;
 }
