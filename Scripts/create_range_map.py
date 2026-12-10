@@ -96,9 +96,9 @@ box("Wall_Back", (LENGTH_BACK + 10, 0, (HEIGHT - SINK) / 2), (20, 2 * HALF_W, HE
 # A 10 cm dark rubber cove base along the foot of every wall (covers the seam, as on a real range).
 cove = mat("MI_Range_Berm")
 COVE_H, COVE_T = 10.0, 1.5
-box("Cove_L", (MID_X, -HALF_W + COVE_T / 2, COVE_H / 2), (LEN, COVE_T, COVE_H), cove, shadow=False, collide=False)
-box("Cove_R", (MID_X, HALF_W - COVE_T / 2, COVE_H / 2), (LEN, COVE_T, COVE_H), cove, shadow=False, collide=False)
-box("Cove_Rear", (LENGTH_FRONT + COVE_T / 2, 0, COVE_H / 2), (COVE_T, 2 * HALF_W, COVE_H), cove, shadow=False, collide=False)
+box("Cove_L", (MID_X, -HALF_W + COVE_T / 2, COVE_H / 2), (LEN, COVE_T, COVE_H), cove, shadow=False, collide=False, bevel=0.0)
+box("Cove_R", (MID_X, HALF_W - COVE_T / 2, COVE_H / 2), (LEN, COVE_T, COVE_H), cove, shadow=False, collide=False, bevel=0.0)
+box("Cove_Rear", (LENGTH_FRONT + COVE_T / 2, 0, COVE_H / 2), (COVE_T, 2 * HALF_W, COVE_H), cove, shadow=False, collide=False, bevel=0.0)
 
 # Floor paint: firing line, and thin distance marks at 3, 7, 15 and 25 m.
 box("Line_Firing", (0, 0, 0.3), (10, 2 * HALF_W, 0.6), paint, shadow=False, collide=False)
@@ -172,7 +172,7 @@ for lane, dist in targets:
 
 # Overhead strip lights: 11 rows x 3, 5000 K LED. Each a 4500 lm rect light under a glowing diffuser.
 n = 0
-for x in range(-450, 2700, 300):
+for x in range(-450, 2100, 300):
     for y in (-300, 0, 300):
         n += 1
         box(f"Fixture_{n}", (x, y, HEIGHT - 3), (130, 18, 5), fixture_mat, tags=["RangeFixture"], shadow=False, collide=False)

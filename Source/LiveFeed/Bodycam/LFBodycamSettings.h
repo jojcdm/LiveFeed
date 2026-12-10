@@ -435,7 +435,7 @@ public:
 	 *  afterwards, so the muzzle flash and smoke don't darken the room and leave it slowly brightening again (Jack's
 	 *  notes, 2026-12-09). 0 EV: the flash frame simply blows out, as on the real cameras. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="-3", ClampMax="0"))
-	float ShotExposureDipEV = 0.f;
+	float ShotExposureDipEV = -0.35f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="0", ClampMax="2"))
 	float ShotExposureHoldSeconds = 0.4f;
@@ -598,17 +598,17 @@ public:
 	float FlashlightTemperature = 6000.f;   // 4900 -> 6000 K (2026-12-09, Jack's list 2)
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="1", ClampMax="60"))
-	float FlashlightInnerCone = 6.f;   // hotspot 3/10 -> 6/14 deg (2026-12-09, Jack's list 2)
+	float FlashlightInnerCone = 2.f;   // soft WML hotspot core (no hard laser disc on walls)
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="1", ClampMax="80"))
-	float FlashlightOuterCone = 14.f;
+	float FlashlightOuterCone = 24.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="100", ClampMax="10000"))
 	float FlashlightRange = 4000.f;
 
 	/** Outer half-angle of the reflector spill, in degrees. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="10", ClampMax="89"))
-	float FlashlightSpillCone = 48.f;   // 36 -> 48 (2026-12-09, Jack's list 2); before that 29 -> 36, edge 4 -> 24 deg, spill 0.55 -> 0.35 (2026-12-09, Jack's notes: no hard cut-out circle)
+	float FlashlightSpillCone = 64.f;   // 36 -> 48 (2026-12-09, Jack's list 2); before that 29 -> 36, edge 4 -> 24 deg, spill 0.55 -> 0.35 (2026-12-09, Jack's notes: no hard cut-out circle)
 
 	/** Angular width of the spill's feathered outer rim. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0.5", ClampMax="30"))
@@ -621,13 +621,13 @@ public:
 	/** Candela mode (2026-12-09, Jack's list 2): the hotspot and the spill set directly in candela (0 = share FlashlightLumens by
 	 *  FlashlightSpillFraction instead). The spill's inner cone is FlashlightSpillInnerCone; it casts no shadows. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="200000"))
-	float FlashlightHotspotCandela = 15000.f;
+	float FlashlightHotspotCandela = 11000.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="50000"))
-	float FlashlightSpillCandela = 2200.f;
+	float FlashlightSpillCandela = 2600.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="80"))
-	float FlashlightSpillInnerCone = 18.f;
+	float FlashlightSpillInnerCone = 8.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon")
 	bool bFlashlightSpillShadows = false;
@@ -652,7 +652,7 @@ public:
 
 	/** Visible beam shaft in the air. Keep 0 in clear air; raise for rain, fog or smoke. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="4"))
-	float FlashlightVolumetric = 0.f;
+	float FlashlightVolumetric = 1.4f;
 
 	/** Light position relative to the rifle's Muzzle socket, along the beam: X ahead of the muzzle, Z below the barrel.
 	 *  Keep X > 0 so no rifle geometry sits in front of the light (that caused jagged self-shadowing). */
@@ -813,7 +813,7 @@ public:
 	/** Aim, chest-camera view: the gun's natural inward cant (roll), degrees; the top of the slide leans towards the
 	 *  body's centre, as a relaxed two-handed hold does (2026-12-09). 0 = upright. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="-20", ClampMax="20"))
-	float AimCantDeg = 7.f;
+	float AimCantDeg = 13.5f;
 
 	/** Free aim: while aiming, the mouse first moves the gun inside this window (degrees from the view's centre, yaw
 	 *  and pitch); past it the view turns. The view then follows the gun back to centre at FreeAimFollowRate (1/s), so
@@ -835,10 +835,10 @@ public:
 
 	/** The window in sight view (ADS), yaw and pitch, degrees: small but never zero, so the gun still leads. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0.5", ClampMax="10"))
-	float FreeAimSightYawDeg = 3.f;
+	float FreeAimSightYawDeg = 4.2f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0.5", ClampMax="10"))
-	float FreeAimSightPitchDeg = 2.f;
+	float FreeAimSightPitchDeg = 2.8f;
 
 	/** The gun's turn onto its aim as a spring: stiffness (1/s^2) and damping (1/s). ~190 / 21 settles in ~0.3 s with
 	 *  a slight overshoot. Stiffness 0 = the older critically damped AimConvergeOmega. */
@@ -1101,6 +1101,15 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0.005", ClampMax="0.2"))
 	float MuzzleFlameSeconds = 0.03f;
 
+	/** The jagged flame's emissive scale (M_MuzzleStar Brightness), 0 hides it. Kept low so the petals stay sharp
+	 *  instead of clipping and blooming into one soft orb. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0.0", ClampMax="50.0"))
+	float MuzzleStarBrightness = 1.5f;
+
+	/** The jagged flame's size as a fraction of the round's flash size. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0.1", ClampMax="3.0"))
+	float MuzzleStarScale = 1.0f;
+
 	/** Fired cases stay on the floor; past this many the oldest goes. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="500"))
 	int32 BrassMaxOnFloor = 80;
@@ -1286,7 +1295,7 @@ public:
 	// ---------- Sight view (B toggles; remembered between sessions). While aiming, the view goes to the dominant eye
 	// and looks straight down the pistol's sights. Low ready and walking stay on the chest camera. ----------
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="15 Sight View", meta=(ClampMin="40", ClampMax="110"))
-	float SightViewFOV = 78.f;
+	float SightViewFOV = 98.f;
 
 	/** Eye-to-chest blend time when raising or lowering the gun in sight view. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="15 Sight View", meta=(ClampMin="0.05", ClampMax="1"))

@@ -90,6 +90,12 @@ public:
 	float LightSeconds = 0.035f;
 	/** With the jagged flash (M_MuzzleStar): how long the flame shows, s (about two frames). */
 	float FlameSeconds = 0.03f;
+
+	/** M_MuzzleStar's Brightness (0 hides the flame) and size scale. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Muzzle Flash")
+	float StarBrightness = 1.5f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Muzzle Flash")
+	float StarScale = 1.f;
 private:
 
 	UPROPERTY(Transient)

@@ -9,7 +9,7 @@ public class LiveFeed : ModuleRules
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 
 		PublicDependencyModuleNames.AddRange(new string[] {
-			"Core",
+			"Core", "RHI",
 			"CoreUObject",
 			"Engine",
 			"InputCore",

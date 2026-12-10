@@ -12,20 +12,42 @@ EAL = unreal.EditorAssetLibrary
 tools = unreal.AssetToolsHelpers.get_asset_tools()
 
 STAR = r"""
-// UV: the plane's 0-1 square. Along: 1 = the plane lying along the bore (spikes stretched forward), 0 = face-on.
+// Second pass (2026-12-09): hard-edged petals instead of a lobed glow. 5-9 thin diamond petals at uneven angles, each
+// with its own seeded length and width and a ragged (notched) edge, round a small hot core. Edges are cut at one pixel
+// (fwidth), and the brightness stays low enough that the petals don't all clip and bloom into one soft orb.
+// UV: the plane's 0-1 square. Along: 1 = the plane lying along the bore (petals stretched forward), 0 = face-on.
 float2 p = UV * 2.0 - 1.0;
 float r = length(p);
 float a = atan2(p.y, p.x);
-// Uneven spikes: a few sharp lobes with seeded lengths, plus fine jitter so the edge is ragged, not a smooth flower.
-float n = 6.0 + floor(frac(Seed * 0.731) * 4.0);
-float lobe = pow(abs(cos(a * n * 0.5 + Seed * 3.1)), 6.0);
-float len = 0.25 + 0.6 * lobe * (0.55 + 0.45 * frac(sin(floor((a + 3.1416) / 6.2832 * n) * 12.9898 + Seed * 78.233) * 43758.5453));
-float jag = 0.06 * frac(sin(a * 57.0 + Seed * 11.0) * 9341.7);
-// Lying along the bore: stretch forward (+x), pinch behind.
-len *= lerp(1.0, (p.x > 0.0 ? 1.6 : 0.35), Along);
-float edge = saturate((len + jag - r) * 9.0);
-float core = saturate(1.0 - r / 0.22);
-return float2(edge, core);
+float n = 5.0 + floor(frac(Seed * 0.731) * 5.0);
+float m = 0.0;
+for (int i = 0; i < 9; i++)
+{
+    if (i < n)
+    {
+        float fi = i + 1.0;
+        float h1 = frac(sin(fi * 12.9898 + Seed * 78.233) * 43758.5453);
+        float h2 = frac(sin(fi * 39.346 + Seed * 11.135) * 24634.6345);
+        float h3 = frac(sin(fi * 73.156 + Seed * 5.37) * 15731.743);
+        float ang = (i + 0.8 * (h1 - 0.5)) * 6.2832 / n;
+        float2 dir = float2(cos(ang), sin(ang));
+        float al = dot(p, dir);
+        float perp = abs(p.x * dir.y - p.y * dir.x);
+        float len = (0.4 + 0.55 * h2) * lerp(1.0, (dir.x > 0.0 ? 1.5 : 0.3), Along);
+        float t = saturate(al / len);
+        // Diamond petal: widest a quarter of the way out, a sharp point at the tip.
+        float w = (0.035 + 0.045 * h3) * (t < 0.25 ? 0.5 + 2.0 * t : (1.0 - t) / 0.75);
+        // Ragged edge: the width steps in and out along the petal.
+        w *= 0.7 + 0.3 * frac(sin(floor(al * 16.0 + h1 * 7.0) * 91.7 + Seed) * 4375.85);
+        float d = w - perp;
+        float s = (al > 0.0 && al < len) ? saturate(d / max(fwidth(d), 1e-4)) : 0.0;
+        m = max(m, s * (1.0 - 0.55 * t));   // hotter at the root, dimmer towards the tip
+    }
+}
+float cd = 0.12 + 0.025 * sin(a * 7.0 + Seed) - r;
+float core = saturate(cd / max(fwidth(cd), 1e-4));
+m = max(m, core);
+return float2(m, core);
 """
 
 
@@ -45,6 +67,11 @@ else:
 mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_ADDITIVE)
 mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
 mat.set_editor_property("two_sided", True)
+# A flash that exists for one or two frames: keep TSR from smearing it into the frames around it.
+try:
+    mat.set_editor_property("enable_responsive_aa", True)
+except Exception as e:
+    unreal.log_warning(f"MUZZLESTAR: no responsive AA flag ({e})")
 mat.set_editor_property("used_with_static_lighting", False)
 
 c = MEL.create_material_expression(mat, unreal.MaterialExpressionCustom, -500, 0)
@@ -89,7 +116,7 @@ MEL.connect_material_expressions(m1, "", m2, "A")
 MEL.connect_material_expressions(scalar(mat, "FlashIntensity", 1.0, 100, 150), "", m2, "B")
 m3 = MEL.create_material_expression(mat, unreal.MaterialExpressionMultiply, 400, 0)
 MEL.connect_material_expressions(m2, "", m3, "A")
-MEL.connect_material_expressions(scalar(mat, "Brightness", 12.0, 250, 150), "", m3, "B")
+MEL.connect_material_expressions(scalar(mat, "Brightness", 5.0, 250, 150), "", m3, "B")
 MEL.connect_material_property(m3, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
 MEL.recompile_material(mat)
 EAL.save_loaded_asset(mat)
