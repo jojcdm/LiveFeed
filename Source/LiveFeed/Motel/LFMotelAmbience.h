@@ -5,6 +5,8 @@
 //   Fail     a tube that won't strike: blinks on and off, holds for a moment, dies again (the room's bathroom).
 //   Dead     off for good.
 //   CRT      a television's glow, jittering with the static.
+//   PushDoor a room door the player pushes open by walking into it (the door slab; its knob and plate carry
+//            PushDoorPart). It swings inward about its hinge, which the slab's centre is DoorHalfWidthCm from.
 // Glowing meshes are tagged like their lights; their M_MotelGlow "Emissive" follows the light's level.
 // Rain: thin streaks (M_MotelRain) in a box that follows the camera. They fall in the vertex shader, so there is no
 // per-frame work but moving the box; the material hides them under the roofs (actors tagged RainShelter, up to four).
@@ -44,6 +46,23 @@ public:
 	UPROPERTY(EditAnywhere, Category="Motel|Lights")
 	FVector2D FlickerQuietSeconds = FVector2D(2.f, 9.f);
 
+	/** Push doors: how close (cm, from the player to the hinge line's middle) and how far the door swings, degrees
+	 *  (negative = inward for the level's doors), and how long the swing takes. */
+	UPROPERTY(EditAnywhere, Category="Motel|Doors")
+	float DoorPushDistanceCm = 110.f;
+
+	UPROPERTY(EditAnywhere, Category="Motel|Doors")
+	float DoorOpenDegrees = -80.f;
+
+	UPROPERTY(EditAnywhere, Category="Motel|Doors")
+	float DoorSwingSeconds = 0.7f;
+
+	UPROPERTY(EditAnywhere, Category="Motel|Doors")
+	float DoorHalfWidthCm = 49.f;
+
+	/** A point rotated about a hinge by Degrees of yaw: exposed for tests. */
+	static FVector RotateAboutHinge(const FVector& Point, const FVector& Hinge, float Degrees);
+
 	/** Brightness of one step of the failing tube's light, 0-1, as a function of time: exposed for tests. */
 	static float FailingTubeLevel(FRandomStream& Random, float& Timer, int32& Phase, float Dt);
 
@@ -66,6 +85,19 @@ private:
 		enum class EKind : uint8 { Flicker, Fail, CRT } Kind = EKind::Flicker;
 	};
 	TArray<FDriven> Driven;
+
+	struct FDoor
+	{
+		TArray<TWeakObjectPtr<AActor>> Parts;   // the slab first
+		TArray<FTransform> Closed;
+		FVector Hinge = FVector::ZeroVector;
+		FVector Middle = FVector::ZeroVector;    // the closed slab's centre
+		float Angle = 0.f;                       // 0..1 of DoorOpenDegrees
+		bool bOpening = false;
+	};
+	TArray<FDoor> Doors;
+	void GatherDoors();
+	void TickDoors(float Dt);
 
 	void Gather();
 	void Apply(FDriven& D) const;

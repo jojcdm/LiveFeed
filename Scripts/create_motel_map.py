@@ -268,25 +268,53 @@ def facade(label, origin, along, n_rooms, numbers, open_room=None, lit=()):
             glow = 0.6 if num in lit else 0.0
             g = mi(GLASS, f"MI_MotelGlass_{int(glow * 10)}", {"CurtainGlow": glow})
             box(f"{label}_{num}_Glass", (gx, gy, z0 + 155), (abs(dx) * 160 + abs(nx) * 2, abs(dy) * 160 + abs(ny) * 2, 120), g)
+            # Aluminium window frame and a centre mullion, proud of the glass (playtest round 4: the windows read as
+            # flat black voids).
+            for tag, du, dz, w, h in (("FrameTop", 0, 215 - 2.5, 164, 5), ("FrameBot", 0, 95 + 2.5, 164, 5),
+                                      ("FrameL", -80, 155, 4, 120), ("FrameR", 80, 155, 4, 120), ("Mullion", 0, 155, 3, 116)):
+                fx, fy = ox + dx * (u0 + 280 + du) - nx * 6, oy + dy * (u0 + 280 + du) - ny * 6
+                box(f"{label}_{num}_Win{tag}", (fx, fy, z0 + dz), (abs(dx) * w + abs(nx) * 4, abs(dy) * w + abs(ny) * 4, h),
+                    METAL, shadow=False, collide=False)
             # Through-wall AC unit under the window.
             ax, ay = ox + dx * (u0 + 280) + nx * 14, oy + dy * (u0 + 280) + ny * 14
             box(f"{label}_{num}_AC", (ax, ay, z0 + 62), (abs(dx) * 66 + abs(nx) * 48, abs(dy) * 66 + abs(ny) * 48, 40), METAL)
             box(f"{label}_{num}_ACGrille", (ax + nx * 24.5, ay + ny * 24.5, z0 + 62),
                 (abs(dx) * 58 + abs(nx) * 1, abs(dy) * 58 + abs(ny) * 1, 32), DARKMETAL, shadow=False, collide=False)
+            # PTAC detail (playtest round 4): angled discharge louvres over the grille, a wall sleeve flange, a control
+            # panel door on one side.
+            for k in range(6):
+                box(f"{label}_{num}_ACLouvre{k}", (ax + nx * 25.5, ay + ny * 25.5, z0 + 49 + k * 5.2),
+                    (abs(dx) * 56 + abs(nx) * 2.5, abs(dy) * 56 + abs(ny) * 2.5, 0.8), METAL,
+                    r=rot(roll=-25 * abs(dx), pitch=25 * abs(dy)), shadow=False, collide=False)
+            sx, sy = ox + dx * (u0 + 280) + nx * 1, oy + dy * (u0 + 280) + ny * 1
+            box(f"{label}_{num}_ACSleeve", (sx, sy, z0 + 62), (abs(dx) * 74 + abs(nx) * 2, abs(dy) * 74 + abs(ny) * 2, 48),
+                DARKMETAL, shadow=False, collide=False)
+            cpx, cpy = ox + dx * (u0 + 280 + 26) + nx * 24.8, oy + dy * (u0 + 280 + 26) + ny * 24.8
+            box(f"{label}_{num}_ACPanel", (cpx, cpy, z0 + 74), (abs(dx) * 10 + abs(nx) * 1, abs(dy) * 10 + abs(ny) * 1, 12),
+                METAL, shadow=False, collide=False)
             # The door: hinge at u0 + 40, closed unless this is the open room.
             hx, hy = ox + dx * (u0 + 40) - nx * 6, oy + dy * (u0 + 40) - ny * 6
             yaw = math.degrees(math.atan2(dy, dx))
-            swing = -72.0 if num == open_room else 0.0   # inward
+            swing = 0.0   # all closed; the open room's door is pushed open in play (ALFMotelAmbience, PushDoor)
+            push = num == open_room
             a = math.radians(yaw + swing)
             cx, cy = hx + math.cos(a) * 49, hy + math.sin(a) * 49
-            door = box(f"{label}_{num}_Door", (cx, cy, z0 + 104), (98, 4.5, 207), DOOR, r=rot(yaw=yaw + swing))
+            door = box(f"{label}_{num}_Door", (cx, cy, z0 + 104), (98, 4.5, 207), DOOR, r=rot(yaw=yaw + swing),
+                       tags=["PushDoor"] if push else None)
+            if push:
+                door.root_component.set_mobility(unreal.ComponentMobility.MOVABLE)
             # Knob and number plate on the outside face.
             kx, ky = hx + math.cos(a) * 88 + math.cos(a - math.pi / 2) * 4, hy + math.sin(a) * 88 + math.sin(a - math.pi / 2) * 4
-            box(f"{label}_{num}_Knob", (kx, ky, z0 + 95), (5, 6, 5), DARKMETAL, r=rot(yaw=yaw + swing), shadow=False)
+            knob = box(f"{label}_{num}_Knob", (kx, ky, z0 + 95), (5, 6, 5), DARKMETAL, r=rot(yaw=yaw + swing), shadow=False,
+                       collide=not push, tags=["PushDoorPart"] if push else None)
             px, py = hx + math.cos(a) * 49 + math.cos(a - math.pi / 2) * 3, hy + math.sin(a) * 49 + math.sin(a - math.pi / 2) * 3
             plate_cell = PLATE_CELLS[num]
             pm = mi(PANEL_MAT, f"MI_MotelPlate_{num}", {"CutBlack": 1.0, "Roughness": 0.45}, {"Cell": plate_cell}, {"Atlas": PLATES})
-            box(f"{label}_{num}_Plate", (px, py, z0 + 160), (16, 1, 11), pm, r=rot(yaw=yaw + swing), shadow=False, collide=False)
+            box(f"{label}_{num}_Plate", (px, py, z0 + 160), (16, 1, 11), pm, r=rot(yaw=yaw + swing), shadow=False, collide=False,
+                tags=["PushDoorPart"] if push else None)
+            if push:
+                for part in (knob,):
+                    part.root_component.set_mobility(unreal.ComponentMobility.MOVABLE)
             # Frame trim round the door.
             for tag, ua, ub, za, zb in (("JambL", 34, 40, 0, 216), ("JambR", 140, 146, 0, 216), ("FrameTop", 34, 146, 210, 216)):
                 tx, ty = ox + dx * (u0 + (ua + ub) / 2) + nx * 1.5, oy + dy * (u0 + (ua + ub) / 2) + ny * 1.5
@@ -411,7 +439,10 @@ span("Bath_Wall_Y", 2095, -175, Z0, 2380, -165, Z_ROOF - 20, WALL_INT)
 span("Bath_Floor", 2105, -390, Z0, 2380, -175, Z0 + 1, BATH_FLOOR)
 span("Bath_Tile_Wainscot", 2105, -389, Z0, 2380, -388, Z0 + 130, PORCELAIN, shadow=False)
 # Bathroom door, half open inwards; toilet, sink, tub.
-box("Bath_Door", (2140, -232, Z0 + 101), (4, 80, 200), WALL_INT, r=rot(yaw=-60))
+# Hinged on the doorway's Y = -220 jamb, swung 60 deg into the bathroom (it stood free in the middle of the opening).
+box("Bath_Door", (2136.6, -240, Z0 + 101), (4, 80, 200), WALL_INT, r=rot(yaw=60))
+span("Bath_Jamb_Hinge", 2095, -222, Z0, 2106, -219, Z0 + 205, PANEL, shadow=False)
+span("Bath_Jamb_Latch", 2095, -301, Z0, 2106, -298, Z0 + 205, PANEL, shadow=False)
 span("Toilet_Bowl", 2300, -385, Z0, 2350, -335, Z0 + 40, PORCELAIN)
 span("Toilet_Tank", 2300, -390, Z0 + 40, 2350, -372, Z0 + 78, PORCELAIN)
 span("Toilet_Seat", 2298, -384, Z0 + 40, 2352, -330, Z0 + 43, PORCELAIN)
@@ -431,6 +462,14 @@ span("Bed_Headboard", 1825, -16, Z0, 1995, -10, Z0 + 105, WAINSCOT)
 span("Bed_Mattress", 1835, -212, Z0 + 32, 1985, -16, Z0 + 56, MATTRESS)
 box("Bed_Blanket", (1895, -150, Z0 + 59), (125, 140, 7), FABRIC, r=rot(yaw=12, roll=4))
 box("Bed_Pillow", (1880, -45, Z0 + 62), (55, 32, 12), MATTRESS, r=rot(yaw=-8))
+# Made up (playtest round 4: it read as a stone slab): a top sheet turned down over the spread, the spread draped
+# over both sides and the foot, a second pillow.
+span("Bed_Sheet", 1838, -95, Z0 + 56, 1982, -20, Z0 + 57.5, MATTRESS)
+span("Bed_Spread", 1832, -214, Z0 + 56.5, 1988, -90, Z0 + 59, FABRIC)
+span("Bed_Spread_L", 1829, -214, Z0 + 22, 1833, -60, Z0 + 59, FABRIC)
+span("Bed_Spread_R", 1987, -214, Z0 + 22, 1991, -60, Z0 + 59, FABRIC)
+span("Bed_Spread_Foot", 1829, -218, Z0 + 22, 1991, -214, Z0 + 59, FABRIC)
+box("Bed_Pillow2", (1945, -42, Z0 + 62), (55, 32, 13), MATTRESS, r=rot(yaw=5, roll=-6))
 span("Nightstand", 2000, -60, Z0, 2050, -14, Z0 + 58, PANEL)
 span("Lamp_Base", 2015, -45, Z0 + 58, 2025, -35, Z0 + 98, DARKMETAL)
 box("Lamp_Shade", (2020, -40, Z0 + 106), (28, 28, 22), mi(GLOW, "MI_MotelGlow_Shade", {"Emissive": 3.0}, {"Color": (1.0, 0.62, 0.3)}),
