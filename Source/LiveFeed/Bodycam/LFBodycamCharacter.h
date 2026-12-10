@@ -320,6 +320,8 @@ private:
 	int32 PlaytestShot = 0;
 	int32 PlaytestShots = 0;
 	int32 PlaytestFrames = 0;
+	bool bPlaytestSightSaved = false;
+	bool bPlaytestSightWas = false;
 	bool bPlaytestStepStarted = false;
 	float PlaytestTime = 0.f;
 	float PlaytestStepTime = 0.f;

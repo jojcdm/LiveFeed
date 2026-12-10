@@ -347,7 +347,7 @@ public:
 	float ExposureBias = 1.5f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="-6", ClampMax="10"))
-	float MinEV100 = -1.5f;   // -2.5 -> -1.5 (2026-12-09): the sensor can't brighten unlit corners as far: they stay near black
+	float MinEV100 = 0.f;   // -1.5 -> 0 (playtest round 1): with the room lights and weapon light off a near wall still read mid grey   // -2.5 -> -1.5 (2026-12-09): the sensor can't brighten unlit corners as far: they stay near black
 
 	/** Each shot: how much the exposure drops (EV, recovering in ~0.3 s), and how long the auto exposure holds still
 	 *  afterwards, so the muzzle flash and smoke don't darken the room and leave it slowly brightening again (Jack's
@@ -985,7 +985,7 @@ public:
 	/** The shot's light as a fixed point light instead (2026-12-09, Jack's list 2): candela, radius (cm), colour and
 	 *  how long it stays, s. 0 candela = the lumens above with the bodycam-frame model. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="200000"))
-	float MuzzleLightCandela = 4000.f;   // spec 12000 whited out the whole booth for two frames (Saved/Batch_JackList2/sheet_flash2.png)
+	float MuzzleLightCandela = 1500.f;   // 4000 -> 1500 (playtest round 1): at arm's length 4000 turned the black booth dividers bright beige for the flash frame   // spec 12000 whited out the whole booth for two frames (Saved/Batch_JackList2/sheet_flash2.png)
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="50", ClampMax="5000"))
 	float MuzzleLightRadiusCm = 500.f;
