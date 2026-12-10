@@ -60,9 +60,11 @@ namespace LFPlaytest
 			Flag(TEXT("aim_off"), EAct::Aim, false, 0.6f),
 			At(TEXT("wall"), FVector(300.f, 300.f, 100.f), FRotator(0.f, 90.f, 0.f)),
 			Flag(TEXT("wall_aim"), EAct::Aim, true, 0.3f),
-			Walk(TEXT("wall_tuck"), 1.6f),
+			Walk(TEXT("wall_tuck"), 1.3f),
 			Flag(TEXT("wall_aim_off"), EAct::Aim, false, 0.5f),
-			Flag(TEXT("room_lights_off"), EAct::RoomLights, false, 1.5f),
+			// The dark test from the booth, facing the open range (against a wall the auto exposure just gains it up).
+			At(TEXT("dark_booth"), FVector(-120.f, -75.f, 100.f), FRotator::ZeroRotator),
+			Flag(TEXT("room_lights_off"), EAct::RoomLights, false, 2.0f),
 			Flag(TEXT("light_off"), EAct::Light, false, 1.2f),
 			Flag(TEXT("light_on"), EAct::Light, true, 1.2f),
 			Turn(TEXT("dark_sweep"), 1.5f, FRotator(0.f, -120.f, 0.f)),
@@ -107,7 +109,7 @@ namespace LFPlaytest
 			Fire(TEXT("bath_shoot_glass"), 3),
 			Flag(TEXT("room_aim_off"), EAct::Aim, false, 0.5f),
 			Flag(TEXT("room_light_off"), EAct::Light, false, 1.2f),
-			At(TEXT("stairs_top"), FVector(-20.f, -90.f, 400.f), FRotator(-15.f, 180.f, 0.f)),
+			At(TEXT("stairs_top"), FVector(-20.f, -90.f, 400.f), FRotator(-40.f, 180.f, 0.f)),   // looking down the flight
 			Walk(TEXT("stairs_down"), 5.f),
 			Look(TEXT("look_down"), 1.2f, -70.f),
 			FStep{ TEXT("end"), EAct::Quit, 0.5f },
