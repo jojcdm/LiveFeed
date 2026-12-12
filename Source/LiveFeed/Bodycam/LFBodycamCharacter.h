@@ -341,6 +341,8 @@ private:
 	int32 PlaytestStep = 0;
 	int32 PlaytestShot = 0;
 	int32 PlaytestShots = 0;
+	int32 PlaytestStepShot = 0;
+	bool bPlaytestAudioSaved = false;
 	int32 PlaytestFrames = 0;
 	bool bPlaytestSightSaved = false;
 	bool bPlaytestSightWas = false;

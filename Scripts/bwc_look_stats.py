@@ -60,20 +60,21 @@ def show(name, d):
     print(f"{name:40s} " + " ".join(f"{d[k]:6.2f}" for k in KEYS))
 
 
-print(f"{'source':40s} " + " ".join(f"{k:>6s}" for k in KEYS))
-for clip in sorted(glob.glob(os.path.join(sys.argv[1], "*.mp4"))):
-    cap = cv2.VideoCapture(clip)
-    n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-    lit, dark = [], []
-    for f in np.linspace(n * 0.03, n * 0.97, 90).astype(int):
-        cap.set(cv2.CAP_PROP_POS_FRAMES, f)
-        ok, img = cap.read()
-        if not ok:
-            continue
-        s = stats(img)
-        (lit if s["median"] >= 60 else dark).append(s)
-    for tag, acc in (("lit", lit), ("dark", dark)):
-        if len(acc) >= 5:
-            show(f"{os.path.basename(clip)[:24]} {tag} ({len(acc)})", {k: np.nanmedian([a[k] for a in acc]) for k in KEYS})
-for shot in sys.argv[2:]:
-    show("GAME " + os.path.basename(os.path.dirname(shot))[-12:] + "/" + os.path.basename(shot)[:18], stats(cv2.imread(shot)))
+if __name__ == "__main__":
+    print(f"{'source':40s} " + " ".join(f"{k:>6s}" for k in KEYS))
+    for clip in sorted(glob.glob(os.path.join(sys.argv[1], "*.mp4"))):
+        cap = cv2.VideoCapture(clip)
+        n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        lit, dark = [], []
+        for f in np.linspace(n * 0.03, n * 0.97, 90).astype(int):
+            cap.set(cv2.CAP_PROP_POS_FRAMES, f)
+            ok, img = cap.read()
+            if not ok:
+                continue
+            s = stats(img)
+            (lit if s["median"] >= 60 else dark).append(s)
+        for tag, acc in (("lit", lit), ("dark", dark)):
+            if len(acc) >= 5:
+                show(f"{os.path.basename(clip)[:24]} {tag} ({len(acc)})", {k: np.nanmedian([a[k] for a in acc]) for k in KEYS})
+    for shot in sys.argv[2:]:
+        show("GAME " + os.path.basename(os.path.dirname(shot))[-12:] + "/" + os.path.basename(shot)[:18], stats(cv2.imread(shot)))

@@ -1,0 +1,51 @@
+# LIVE FEED - one capture round of the realism loop: both levels, stills + motion clips, audio and a real-time perf pass.
+#   powershell -ExecutionPolicy Bypass -File Scripts\realism_round.ps1 -Round 0 [-Level range|motel|both] [-Skip perf,audio]
+# Output: Saved\Playtest\Realism_R<N>\<level>\ : frames\<step>_<name>_<k>.png (same name = same moment every round),
+# clips\<step>.mp4 (30 fps), sheet_N.jpg (all non-clip frames), log.txt, audio.wav, perf.txt.
+param([string]$Round = "0", [ValidateSet("range", "motel", "both")][string]$Level = "both", [string]$Skip = "", [int]$TimeoutSec = 900)
+$root = Split-Path -Parent $PSScriptRoot
+$exe = "C:\Users\jjack\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor.exe"
+$ff = (Get-Command ffmpeg -ErrorAction SilentlyContinue).Source
+$shots = Join-Path $root "Saved\Screenshots"
+function Invoke-Game([string]$Map, [string]$LogName, [string]$Switches, [string]$Cmds) {
+  $argLine = "`"$root\LiveFeed.uproject`" $Map -game -windowed -ResX=1280 -ResY=720 -nosplash -unattended -RenderOffscreen -FixedSeed -log=$LogName $Switches -ExecCmds=`"$Cmds`""
+  $p = Start-Process $exe -ArgumentList $argLine -PassThru
+  if (-not $p.WaitForExit($TimeoutSec * 1000)) { $p.Kill(); Write-Output "killed after $TimeoutSec s" }
+  return
+}
+$levels = if ($Level -eq "both") { @("range", "motel") } else { @($Level) }
+foreach ($lv in $levels) {
+  $map = @{ range = "/Game/LiveFeed/Maps/Lvl_Range"; motel = "/Game/LiveFeed/Maps/Lvl_Motel_Slice" }[$lv]
+  $mode = @{ range = 1; motel = 2 }[$lv]
+  $dest = Join-Path $root "Saved\Playtest\Realism_R$Round\$lv"
+  if (Test-Path $dest) { Move-Item $dest ($dest + "_old_" + (Get-Date -Format yyyyMMdd_HHmmss)) }
+  $frames = Join-Path $dest "frames"; $clips = Join-Path $dest "clips"
+  New-Item -ItemType Directory -Force $frames, $clips | Out-Null
+  # 1. Stills and clips, fixed 30 fps, no sound.
+  $start = Get-Date
+  $log = Join-Path $root "Saved\Logs\rr_$lv.log"
+  Invoke-Game $map "rr_$lv.log" "-NoSound -UseFixedTimeStep -FPS=30" "t.MaxFPS 30, lf.Playtest $mode"
+  $lines = Select-String -Path $log -Pattern "CAPTURE |Error:|Ensure|Fatal" | ForEach-Object { $_.Line }
+  $lines | Set-Content (Join-Path $dest "log.txt")
+  $names = @($lines | ForEach-Object { if ($_ -match 'CAPTURE shot \d+ = (\S+)') { $Matches[1] } })
+  $files = @(Get-ChildItem $shots -Recurse -Filter *.png | Where-Object { $_.LastWriteTime -gt $start } | Sort-Object Name)
+  Write-Output "$lv : shots logged $($names.Count), files $($files.Count)"
+  for ($i = 0; $i -lt [Math]::Min($names.Count, $files.Count); $i++) { Move-Item $files[$i].FullName (Join-Path $frames ($names[$i] + '.png')) -Force }
+  foreach ($g in (Get-ChildItem $frames -Filter *.png | Group-Object { $_.BaseName -replace '_\d{3}$', '' } | Where-Object { $_.Count -gt 20 })) {
+    & $ff -y -loglevel error -framerate 30 -i (Join-Path $frames "$($g.Name)_%03d.png") -c:v libx264 -crf 18 -pix_fmt yuv420p (Join-Path $clips "$($g.Name).mp4")
+  }
+  # 2. Audio, in real time (the recorder runs on the wall clock), through the engine's non-realtime output so nothing plays out of the
+  # speakers. An offscreen window counts as unfocused, which mutes the game, hence the volume multiplier.
+  if ($Skip -notmatch "audio") {
+    $wav = Join-Path $root "Saved\BouncedWavFiles\lf_playtest.wav"
+    $startA = Get-Date
+    Invoke-Game $map "rr_${lv}_audio.log" "-ini:Engine:[Audio]:AudioMixerModuleName=NonRealtimeAudioRenderer,[Audio]:UnfocusedVolumeMultiplier=1.0" "t.MaxFPS 60, lf.PlaytestShots 0, lf.PlaytestAudio 1, lf.Playtest $mode"
+    if ((Test-Path $wav) -and (Get-Item $wav).LastWriteTime -gt $startA) { Move-Item $wav (Join-Path $dest "audio.wav") -Force } else { Write-Output "$lv : no audio file" }
+    Select-String -Path (Join-Path $root "Saved\Logs\rr_${lv}_audio.log") -Pattern "CAPTURE (step|impact)" | ForEach-Object { $_.Line } | Set-Content (Join-Path $dest "audio_log.txt")
+  }
+  # 3. Real time, uncapped, no screenshots: frame rate and hitches.
+  if ($Skip -notmatch "perf") {
+    Invoke-Game $map "rr_${lv}_perf.log" "-NoSound" "t.MaxFPS 0, r.VSync 0, lf.PlaytestShots 0, lf.Playtest $mode"
+    Select-String -Path (Join-Path $root "Saved\Logs\rr_${lv}_perf.log") -Pattern "playtest perf" | ForEach-Object { $_.Line -replace '^.*CAPTURE ', '' } | Set-Content (Join-Path $dest "perf.txt")
+  }
+}

@@ -5,6 +5,9 @@
 // lf.PlaytestFrameSeconds (logged "CAPTURE shot N = name" so Scripts/tools can rename them) and a perf line per
 // second. Off (0) by default; nothing runs in normal play.
 #include "Bodycam/LFBodycamCharacter.h"
+#include "AudioMixerBlueprintLibrary.h"
+#include "Range/LFTestSuspect.h"
+#include "EngineUtils.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
@@ -15,9 +18,14 @@ static TAutoConsoleVariable<int32> CVarLFPlaytest(TEXT("lf.Playtest"), 0,
 static TAutoConsoleVariable<float> CVarLFPlaytestFrame(TEXT("lf.PlaytestFrameSeconds"), 0.25f,
 	TEXT("Seconds between playtest screenshots."));
 
+static TAutoConsoleVariable<int32> CVarLFPlaytestAudio(TEXT("lf.PlaytestAudio"), 0,
+	TEXT("1 = record the main mix of the whole playtest to Saved/BouncedWavFiles/lf_playtest.wav."));
+static TAutoConsoleVariable<int32> CVarLFPlaytestShots(TEXT("lf.PlaytestShots"), 1,
+	TEXT("0 = play the route without screenshots (the real-time performance pass)."));
+
 namespace LFPlaytest
 {
-	enum class EAct : uint8 { Wait, Teleport, Move, Turn, Fire, Aim, Sight, Reload, Light, RoomLights, Crouch, Look, Quit };
+	enum class EAct : uint8 { Wait, Teleport, Move, Turn, Fire, Aim, Sight, Reload, Light, RoomLights, Crouch, Look, Lean, AimAtSuspect, Quit };
 
 	struct FStep
 	{
@@ -37,6 +45,16 @@ namespace LFPlaytest
 	FStep Fire(const TCHAR* N, int32 Shots, float Rate = 4.f) { FStep S{ N, EAct::Fire, Shots / Rate + 1.2f }; S.Count = Shots; return S; }
 	FStep Flag(const TCHAR* N, EAct A, bool bOn, float Sec = 1.f) { FStep S{ N, A, Sec }; S.bFlag = bOn; return S; }
 	FStep Look(const TCHAR* N, float Sec, float Pitch) { FStep S{ N, EAct::Look, Sec }; S.Rot = FRotator(Pitch, 0.f, 0.f); return S; }
+	FStep Lean(const TCHAR* N, float Sec, float Axis) { FStep S{ N, EAct::Lean, Sec }; S.Move = FVector2D(Axis, 0.f); return S; }
+	/** Turns onto the nearest living test suspect, at a height above its feet (cm). */
+	FStep OnSuspect(const TCHAR* N, float Sec, float Height) { FStep S{ N, EAct::AimAtSuspect, Sec }; S.Loc.Z = Height; return S; }
+	/** Steps filmed at every frame, for the motion clips. */
+	bool IsClip(const TCHAR* Name)
+	{
+		static const TSet<FString> Clips = { TEXT("walkin"), TEXT("hip_string"), TEXT("reload_empty"), TEXT("fast_turn"), TEXT("sprint"), TEXT("stop"),
+			TEXT("lean_left"), TEXT("suspect_shoot"), TEXT("suspect_down"), TEXT("walkway_walk"), TEXT("room_suspect_shoot"), TEXT("room_suspect_down") };
+		return Clips.Contains(Name);
+	}
 	FStep Wait(const TCHAR* N, float Sec) { return FStep{ N, EAct::Wait, Sec }; }
 
 	const TArray<FStep>& Range()
@@ -69,6 +87,19 @@ namespace LFPlaytest
 			Flag(TEXT("light_on"), EAct::Light, true, 1.2f),
 			Turn(TEXT("dark_sweep"), 1.5f, FRotator(0.f, -120.f, 0.f)),
 			Flag(TEXT("room_lights_on"), EAct::RoomLights, true, 1.5f),
+			Lean(TEXT("lean_left"), 1.2f, -1.f),
+			Lean(TEXT("lean_right"), 1.2f, 1.f),
+			Lean(TEXT("lean_end"), 0.6f, 0.f),
+			// 2026-12-11 (realism loop): shoot the test suspect from 4 m, watch the fall, walk up to the body.
+			At(TEXT("suspect"), FVector(230.f, 75.f, 100.f), FRotator::ZeroRotator),
+			OnSuspect(TEXT("suspect_face"), 0.8f, 150.f),
+			Flag(TEXT("suspect_aim"), EAct::Aim, true, 1.0f),
+			OnSuspect(TEXT("suspect_onchest"), 0.6f, 125.f),
+			Fire(TEXT("suspect_shoot"), 6, 3.f),
+			Wait(TEXT("suspect_down"), 2.5f),
+			Flag(TEXT("suspect_aim_off"), EAct::Aim, false, 0.5f),
+			Walk(TEXT("suspect_approach"), 1.6f),
+			Look(TEXT("suspect_body"), 1.5f, -45.f),
 			At(TEXT("downrange"), FVector(150.f, 200.f, 100.f), FRotator::ZeroRotator),   // past the shelf (x 0 is inside it)
 			Walk(TEXT("sprint"), 3.f, FVector2D(0.f, 1.f), true),
 			Walk(TEXT("stop"), 1.0f, FVector2D::ZeroVector),
@@ -115,6 +146,9 @@ namespace LFPlaytest
 			Turn(TEXT("room_scan"), 2.f, FRotator(0.f, 120.f, 0.f)),
 			Flag(TEXT("room_aim"), EAct::Aim, true, 0.6f),
 			Fire(TEXT("room_shoot_wall"), 3),
+			OnSuspect(TEXT("room_suspect_aim"), 1.0f, 125.f),
+			Fire(TEXT("room_suspect_shoot"), 5, 3.f),
+			Wait(TEXT("room_suspect_down"), 2.5f),
 			Turn(TEXT("to_bathroom"), 1.0f, FRotator(0.f, -100.f, 0.f)),
 			Fire(TEXT("bath_shoot_glass"), 3),
 			Flag(TEXT("room_aim_off"), EAct::Aim, false, 0.5f),
@@ -149,6 +183,10 @@ void ALFBodycamCharacter::TickPlaytest(float DeltaSeconds)
 		return;
 	}
 	const TArray<FStep>& Steps = Mode == 2 ? Motel() : Range();
+	if (PlaytestTime == 0.f && CVarLFPlaytestAudio.GetValueOnGameThread() > 0)
+	{
+		UAudioMixerBlueprintLibrary::StartRecordingOutput(this, 0.f);
+	}
 	PlaytestTime += DeltaSeconds;
 	PlaytestStepTime += DeltaSeconds;
 
@@ -236,9 +274,36 @@ void ALFBodycamCharacter::TickPlaytest(float DeltaSeconds)
 	case EAct::Crouch:
 		if (bStart && bIsCrouched != S.bFlag) { Input_Crouch(); }
 		break;
+	case EAct::Lean:
+		if (bStart) { LeanRightHeld = S.Move.X > 0.f ? 1.f : 0.f; LeanLeftHeld = S.Move.X < 0.f ? 1.f : 0.f; }
+		break;
+	case EAct::AimAtSuspect:
+	{
+		const ALFTestSuspect* Best = nullptr;
+		double BestD = TNumericLimits<double>::Max();
+		for (TActorIterator<ALFTestSuspect> It(GetWorld()); It; ++It)
+		{
+			const double D = FVector::DistSquared(It->GetActorLocation(), GetActorLocation());
+			if (!It->IsDead() && D < BestD) { Best = *It; BestD = D; }
+		}
+		if (Best)
+		{
+			// From the eye, as a player would put the view on the chest.
+			const FVector Aim = Best->GetActorLocation() + FVector(0.f, 0.f, S.Loc.Z);
+			const FRotator Want = (Aim - (GetActorLocation() + FVector(0.f, 0.f, 60.f))).Rotation();
+			PC->SetControlRotation(FMath::RInterpTo(PC->GetControlRotation(), Want, DeltaSeconds, 9.f));
+		}
+		break;
+	}
 	case EAct::Quit:
 		if (PlaytestStepTime >= S.Seconds)
 		{
+			if (CVarLFPlaytestAudio.GetValueOnGameThread() > 0 && !bPlaytestAudioSaved)
+			{
+				bPlaytestAudioSaved = true;   // the writer is asynchronous: give it a few seconds before quitting
+				UAudioMixerBlueprintLibrary::StopRecordingOutput(this, EAudioRecordingExportType::WavFile, TEXT("lf_playtest"), TEXT(""));
+			}
+			if (CVarLFPlaytestAudio.GetValueOnGameThread() > 0 && PlaytestStepTime < S.Seconds + 6.f) { break; }
 			if (bPlaytestSightSaved) { bSightView = bPlaytestSightWas; }
 			GLog->Flush();
 			PC->ConsoleCommand(TEXT("quit"));
@@ -248,11 +313,18 @@ void ALFBodycamCharacter::TickPlaytest(float DeltaSeconds)
 		break;
 	}
 
-	// A frame every lf.PlaytestFrameSeconds once the level has settled.
-	if (PlaytestStep > 0 && PlaytestTime - PlaytestLastShot >= CVarLFPlaytestFrame.GetValueOnGameThread())
+	if (bStart)
+	{
+		PlaytestStepShot = 0;
+		UE_LOG(LogTemp, Display, TEXT("CAPTURE step %d = %s t=%.2f"), PlaytestStep, S.Name, PlaytestTime);
+	}
+	// A frame every lf.PlaytestFrameSeconds once the level has settled; every frame in the motion clips. Names carry the
+	// step and the count inside it, so the same name is the same moment in every round.
+	const float Every = IsClip(S.Name) ? 0.f : CVarLFPlaytestFrame.GetValueOnGameThread();
+	if (CVarLFPlaytestShots.GetValueOnGameThread() > 0 && PlaytestStep > 0 && S.Act != EAct::Quit && PlaytestTime - PlaytestLastShot >= Every - 0.001f)
 	{
 		PlaytestLastShot = PlaytestTime;
-		const FString Name = FString::Printf(TEXT("pt%d_%04d_%s"), Mode, PlaytestShot, S.Name);
+		const FString Name = FString::Printf(TEXT("%02d_%s_%03d"), PlaytestStep, S.Name, PlaytestStepShot++);
 		UE_LOG(LogTemp, Display, TEXT("CAPTURE shot %d = %s (t=%.2f loc=%s rot=%s)"), PlaytestShot, *Name, PlaytestTime,
 			*GetActorLocation().ToCompactString(), *PC->GetControlRotation().ToCompactString());
 		++PlaytestShot;
