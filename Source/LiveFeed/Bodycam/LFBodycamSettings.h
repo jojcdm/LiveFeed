@@ -55,7 +55,7 @@ public:
 		FSoftObjectPath(TEXT("/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Loop.M_Neutral_Stand_Idle_Loop")));
 
 	/** Full-body locomotion: strength of LiveFeed's own walk layers on the chest camera (recorded chest twist, stride rock,
-	 *  sprint swing, standing sway). The animation already moves the chest, so these stay a light layer. */
+	 *  sprint swing; not the standing sway). The animation already moves the chest, so these stay a light layer. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="1 Mount|Full-body locomotion", meta=(ClampMin="0", ClampMax="1"))
 	float ExternalLayerScale = 0.2f;
 
@@ -230,7 +230,24 @@ public:
 
 	/** Chest-bone mode: standing sway RMS in pitch and roll (breathing ~0.25 Hz + slow weight shift). Real: 0.2-0.6. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="2 Sway", meta=(ClampMin="0", ClampMax="3"))
-	float IdleSwayDegrees = 0.4f;
+	float IdleSwayDegrees = 0.5f;   // 0.4 -> 0.5 (realism round 1), with the turns and tremor below
+
+	/** Standing: small turns of the torso (degrees, either way) to a new resting angle every few seconds. The quietest
+	 *  3 s windows of the CPD clips still move 0.4-2 px per frame at 1280 wide and drift 10-60 px; the game did 0.1. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="2 Sway", meta=(ClampMin="0", ClampMax="10"))
+	float IdleTurnDegrees = 1.8f;
+
+	/** Standing: the fine unsteadiness of a chest that is never quite still (degrees, roughly 1-3 Hz). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="2 Sway", meta=(ClampMin="0", ClampMax="2"))
+	float IdleTremorDegrees = 0.2f;
+
+	/** How much harder the wearer breathes and sways right after a long sprint (1 = no change); it fades over
+	 *  ExertionRecoverSeconds. A string of shots adds a smaller, shorter version. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="2 Sway", meta=(ClampMin="1", ClampMax="5"))
+	float ExertionSwayScale = 2.4f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="2 Sway", meta=(ClampMin="1", ClampMax="60"))
+	float ExertionRecoverSeconds = 14.f;
 
 	/** Roll towards the planted foot. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="3 Footsteps", meta=(ClampMin="0", ClampMax="5"))
@@ -379,7 +396,7 @@ public:
 
 	/** Smudges on the lens window that light up around bright lights (T_LensDirt) and how strongly. 0 = clean. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="10"))
-	float LensDirtIntensity = 3.f;
+	float LensDirtIntensity = 1.2f;   // 3 -> 1.2 (realism round 1): the lamps now feed it ~25x more light
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens")
 	TSoftObjectPtr<UTexture> LensDirtMask = TSoftObjectPtr<UTexture>(FSoftObjectPath(TEXT("/Game/LiveFeed/Bodycam/T_LensDirt.T_LensDirt")));
@@ -399,7 +416,25 @@ public:
 
 	/** How much light leaks into the streaks/glare (convolution Scatter Dispersion). Higher = smearier image. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="1"))
-	float StreakScatter = 0.06f;
+	float StreakScatter = 0.035f;
+
+	/** Bare lamps are the brightest thing in a night frame by a factor of thousands, but a lamp mesh here is only a few
+	 *  tens of times white. Anything this many times over white (StreakLampMin) is taken for a lamp and boosted by
+	 *  StreakLampBoost, up to StreakLampMax, before it makes its glow and diagonal streak: every street lamp in the CPD
+	 *  night clips has both. Facing a near surface (the meter's near range) BloomPreFilterMax is the cap instead, so the
+	 *  weapon light's own hotspot never becomes a white blob. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="1", ClampMax="100"))
+	float StreakLampMin = 6.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="8", ClampMax="2000"))
+	float StreakLampMax = 600.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="1", ClampMax="100"))
+	float StreakLampBoost = 40.f;
+
+	/** Applies the three values above, just before the bloom (UE 5.8 no longer reads the bloom pre-filter settings). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens")
+	TSoftObjectPtr<UMaterialInterface> LampBoostMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/LiveFeed/Bodycam/M_BodycamLampBoost.M_BodycamLampBoost")));
 
 	/** Near-field softness of a fixed-focus bodycam lens: things closer than ~30-40 cm (hands, gun, flashlight) are
 	 *  slightly soft, everything past ~1 m sharp. Blur diameter in pixels (at 1280 wide) at NearBlurAtCm; 0 = off.
@@ -416,7 +451,7 @@ public:
 
 	// ---------- Exposure ----------
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="0.1", ClampMax="20"))
-	float AdaptDarkSpeed = 2.5f;   // 0.9 -> 2.5 (2026-12-09): small-sensor cameras re-expose quickly
+	float AdaptDarkSpeed = 1.f;   // stops per second. 2.5 -> 1 (realism round 1): the room doubled in brightness in 10 frames when a lit person dropped
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="0.1", ClampMax="20"))
 	float AdaptBrightSpeed = 8.f;   // real Axon: a weapon light on a near wall blows white ~3 frames, then recovers
@@ -426,7 +461,7 @@ public:
 	 *  at -0.4 (DA_Bodycam's old value) was 16 and 90, at 1.5 it is 75 and 203. At night the weapon-lit target's top end
 	 *  goes from 100 to 169 (real night frames: 180-250); the unlit room stays dark. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="-4", ClampMax="4"))
-	float ExposureBias = 1.5f;
+	float ExposureBias = 1.2f;   // 1.5 -> 1.2 (realism round 1): with the lifted shadows the lit range read a median of 88-125 (real 67-85), the lot 54 (real 38-43)
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="-6", ClampMax="10"))
 	float MinEV100 = 0.f;   // -1.5 -> 0 (playtest round 1): with the room lights and weapon light off a near wall still read mid grey   // -2.5 -> -1.5 (2026-12-09): the sensor can't brighten unlit corners as far: they stay near black
@@ -469,16 +504,20 @@ public:
 	/** The metering window when the camera faces a near surface (closer than MeterNearCm, blended out by MeterFarCm):
 	 *  the lit wall fills much of the frame, so the meter averages more of it and the hotspot doesn't run to white. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="50", ClampMax="100"))
-	float MeterNearLowPercent = 90.f;
+	float MeterNearLowPercent = 96.f;   // 90 -> 96 (realism round 1): a person in the beam at 2 m is ~8% of the frame and burnt out
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="50", ClampMax="100"))
-	float MeterNearHighPercent = 98.f;
+	float MeterNearHighPercent = 99.5f;   // 98 -> 99.5 (realism round 1), same reason
 
 	/** Local highlight compression (engine local exposure; 1 = off, 0.8 = the project default). Tried for the
 	 *  weapon-light washout (2026-12-08): 0.5 stopped the hotspot clipping but turned a lit near wall nearly black
 	 *  (frame median 153 -> 16) and did nothing for the target's contrast; the centre-weighted meter below did. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="0.1", ClampMax="1"))
-	float WdrHighlightContrast = 0.8f;
+	float WdrHighlightContrast = 0.75f;
+
+	/** The same for the shadows: below 1 lifts dark areas locally (black itself stays black). 0.8 = the project default. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="0.1", ClampMax="1"))
+	float WdrShadowContrast = 0.72f;
 
 	/** Local detail kept inside the compressed highlights (1 = as rendered). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="0", ClampMax="4"))
@@ -490,7 +529,7 @@ public:
 	 *  Like an evaluative meter it follows the scene: looking at a surface nearer than MeterNearCm (a wall the light
 	 *  fills the frame with) it meters the whole frame; from MeterFarCm on, the centre gets the full weight. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="1", ClampMax="50"))
-	float MeterCentreWeight = 20.f;
+	float MeterCentreWeight = 12.f;   // 20 -> 12 (realism round 1), with the wider centre: one white shirt pulled the whole frame a stop
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="0", ClampMax="2000"))
 	float MeterNearCm = 150.f;
@@ -500,7 +539,7 @@ public:
 
 	/** Radius of the weighted centre, as a fraction of the frame height (Gaussian sigma). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="0.03", ClampMax="1"))
-	float MeterCentreRadius = 0.12f;
+	float MeterCentreRadius = 0.18f;   // 0.12 -> 0.18 (realism round 1)
 
 	/** Height of the weighted centre in the frame (0 top, 1 bottom): just above the middle, above the hands. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="0", ClampMax="1"))
@@ -521,7 +560,7 @@ public:
 
 	/** Lens-pass highlight push to white; kept low, as the footage pass compresses highlights (~0.2% clip). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="1"))
-	float HighlightClip = 0.25f;
+	float HighlightClip = 0.1f;   // 0.25 -> 0.1 (realism round 1): it pushed the weapon light's hotspot to a hard-edged white disc
 
 	/** 2026-12-09 (Jack's reference video: harder, greyer picture): 0.88 -> 0.8 and contrast 1.06 -> 1.12, checked
 	 *  against the real Axon mid-tones (median 67-85 of 255 on lit frames). Then (his side-by-side notes: cooler,
@@ -630,10 +669,10 @@ public:
 	/** Candela mode (2026-12-09, Jack's list 2): the hotspot and the spill set directly in candela (0 = share FlashlightLumens by
 	 *  FlashlightSpillFraction instead). The spill's inner cone is FlashlightSpillInnerCone; it casts no shadows. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="200000"))
-	float FlashlightHotspotCandela = 11000.f;
+	float FlashlightHotspotCandela = 7500.f;   // 11000 -> 7500 (realism round 1): with the lower spill, keeps the hotspot about 5x the spill
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="50000"))
-	float FlashlightSpillCandela = 2600.f;
+	float FlashlightSpillCandela = 1700.f;   // 2600 -> 1700 (realism round 1): the spill burnt the floor at the feet white
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="80"))
 	float FlashlightSpillInnerCone = 8.f;
@@ -657,7 +696,7 @@ public:
 	 *  limited to that at this distance: I / (d^2 + Near^2), from a trace along the beam each tick. 0 = off.
 	 *  2026-12-08 (player feedback "up close it is super bright, way too bright, it should not be so solid"). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Flashlight", meta=(ClampMin="0", ClampMax="300"))
-	float FlashlightNearFieldCm = 60.f;
+	float FlashlightNearFieldCm = 110.f;   // 60 -> 110 (realism round 1): near things were flat white cut-outs (3.9% of the frame clipped; real 0.1-1%)
 
 	/** Visible beam shaft in the air. Keep 0 in clear air; raise for rain, fog or smoke. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="4"))
@@ -701,6 +740,11 @@ public:
 	/** Margin from the screen edges as a fraction of screen height (spec: 3.5%). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="9 Overlay", meta=(ClampMin="0", ClampMax="0.2"))
 	float OverlayMargin = 0.035f;
+
+	/** Put the text into the recorded picture (M_FootageLook draws it: slightly soft, with the video's compression noise)
+	 *  instead of on top of it. Needs the footage look; without it the text is drawn on the screen as before. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="9 Overlay")
+	bool bOverlayInVideo = true;
 
 	// ---------- Assets (filled in by Scripts/create_bodycam_assets.py) ----------
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="10 Assets")
@@ -1241,7 +1285,7 @@ public:
 
 	/** Luma noise std in the shadows (luma under ~30/255), in 8-bit code values, re-randomised every frame. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="0", ClampMax="10"))
-	float NoiseShadowCodes = 4.5f;   // 2.5 -> 4.5 (2026-12-09): visible fine grain in the shadows
+	float NoiseShadowCodes = 1.6f;   // 4.5 -> 1.6 (realism round 1): dark flat areas measured 4-8 codes of fine noise, the CPD clips 0.1-0.3 (the encoder eats it)
 
 	/** Luma noise std in the mid-tones, code values. Highlights get none. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="0", ClampMax="10"))
@@ -1249,7 +1293,7 @@ public:
 
 	/** Chroma noise vs luma noise; it is blotchy (3 px cells). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="0", ClampMax="2"))
-	float ChromaNoise = 0.5f;
+	float ChromaNoise = 0.35f;   // 0.5 -> 0.35 (realism round 1), now in soft 10-30 px blotches
 
 	/** How much the noise grows with the auto-exposure gain (darker scene = more gain = more noise). 0 = fixed. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="0", ClampMax="2"))
@@ -1258,11 +1302,11 @@ public:
 	/** Extra noise in really dark scenes only (grows with the square of the exposure gain), on top of NoiseGainScale:
 	 *  night chest-cam footage is noticeably grainier in the dark areas. 0.35 = +35% at full gain; day unchanged. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="0", ClampMax="2"))
-	float NightNoiseBoost = 0.6f;
+	float NightNoiseBoost = 0.35f;   // 0.6 -> 0.35 (realism round 1), same measurement
 
 	/** Encoder smear: fine detail low-passed in 8x8 blocks, most in dark and flat areas. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="0", ClampMax="1"))
-	float CompressionSmear = 0.55f;
+	float CompressionSmear = 0.65f;
 
 	/** Pull toward the 8x8 block average in dark gradients: block edges at ~1.04-1.18x the interior contrast. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="0", ClampMax="1"))
@@ -1283,6 +1327,11 @@ public:
 	/** Black floor, code values out of 255 (the darkest 0.5% of real pixels sit at 5-17). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="0", ClampMax="40"))
 	float BlackFloorCodes = 10.f;
+
+	/** Lifts the shadows just above black (1 = doubles the slope there) and leaves black and the mid tones where they
+	 *  are. Night frames had 38-44% of their pixels under code 16; the CPD clips have 6-17%. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="0", ClampMax="3"))
+	float ShadowLift = 0.6f;
 
 	/** Highlights roll off above this luma, so only ~0.2% of pixels clip. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="14 Footage Look", meta=(ClampMin="0.5", ClampMax="1"))

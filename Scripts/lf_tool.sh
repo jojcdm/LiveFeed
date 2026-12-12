@@ -24,7 +24,7 @@ case "$cmd" in
   py)
     s="$1"; shift; for v in "$@"; do export "$v"; done
     "$UE/Binaries/Win64/UnrealEditor-Cmd.exe" "C:\\Dev\\LiveFeed\\LiveFeed.uproject" -run=pythonscript "-script=C:/Dev/LiveFeed/$s" -unattended -nosplash -nullrhi -NoSound -log=lf_py.log > "$ROOT/Saved/lf_py_out.txt" 2>&1
-    echo "exit $?"; grep -E "LogPython: Error|LogPython: Warning|LIVE FEED|Fatal|LogMaterial: Error|Failed to compile|error X" "$ROOT/Saved/lf_py_out.txt" | sed 's/^\[[^]]*\]\[[^]]*\]//' | tail -40 ;;
+    echo "exit $?"; grep -E "LogPython: Error|LogPython: Warning|LIVE FEED|Fatal|LogMaterial: Error|Failed to compile|error X" <(tail -n +1 "$ROOT/Saved/Logs/lf_py.log") | sed 's/^\[[^]]*\]\[[^]]*\]//' | tail -40 ;;
   capture)
     powershell -ExecutionPolicy Bypass -File Scripts/realism_round.ps1 -Round "$1" -Level "$2" -Skip "${3:-perf,audio}" ;;
   *) echo "unknown: $cmd"; exit 2 ;;

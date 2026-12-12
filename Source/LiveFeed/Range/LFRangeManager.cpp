@@ -3,6 +3,7 @@
 #include "Range/LFRangeTarget.h"
 #include "Range/LFTestSuspect.h"
 #include "Weapon/LFGunSmoke.h"
+#include "Weapon/LFImpactDebris.h"
 #include "Components/LightComponent.h"
 #include "Components/LocalLightComponent.h"
 #include "Engine/TextureLightProfile.h"
@@ -134,7 +135,6 @@ int32 ALFRangeManager::DressRange()
 	UStaticMesh* Plywood = LoadIfPresent<UStaticMesh>(*FString::Printf(TEXT("%sIndustrial_New_Wood_Sheet_Plywood_S_xmijbhd/High/SM_xmijbhd_tier_1/StaticMeshes/SM_xmijbhd_tier_1.SM_xmijbhd_tier_1"), MS));
 	UStaticMesh* Corrugated = LoadIfPresent<UStaticMesh>(*FString::Printf(TEXT("%sCorrugated_Metal_Sheet_vb1kfhv/High/vb1kfhv_tier_1/StaticMeshes/vb1kfhv_tier_1.vb1kfhv_tier_1"), MS));
 	UStaticMesh* Chip = LoadIfPresent<UStaticMesh>(*FString::Printf(TEXT("%sConcrete_Debris_vlsscck/High/vlsscck_tier_1/StaticMeshes/vlsscck_tier_1.vlsscck_tier_1"), MS));
-	UMaterialInterface* Oil = LoadIfPresent<UMaterialInterface>(TEXT("/Game/Fab/Megascans/Decals/Oil_Stain_sdjliyi/High/sdjliyi_tier_1/Materials/MI_sdjliyi.MI_sdjliyi"));
 
 	// The range's own layout: shelves (one per booth), dividers behind the firing line, angled overhead baffles, the
 	// steel deflector.
@@ -305,30 +305,8 @@ int32 ALFRangeManager::DressRange()
 			++Placed;
 		}
 	}
-	// A few old oil stains: two booths, the walkway, the floor in front of the trap.
-	if (Oil && Shelves.Num() >= 5 && Deflector)
-	{
-		const FVector Spots[] = {
-			FVector(Shelves[1]->GetComponentLocation().X - 70.f, Shelves[1]->GetComponentLocation().Y + 35.f, 0.f),
-			FVector(Shelves[4]->GetComponentLocation().X - 120.f, Shelves[4]->GetComponentLocation().Y - 25.f, 0.f),
-			FVector(Shelves[2]->GetComponentLocation().X - 330.f, 40.f, 0.f),
-			FVector(Deflector->GetComponentLocation().X - 330.f, -120.f, 0.f),
-			FVector(Deflector->GetComponentLocation().X - 450.f, 210.f, 0.f),
-		};
-		for (const FVector& S : Spots)
-		{
-			UDecalComponent* Dc = NewObject<UDecalComponent>(this);
-			Dc->SetDecalMaterial(Oil);
-			const float Size = R.FRandRange(22.f, 45.f);
-			Dc->DecalSize = FVector(10.f, Size, Size * R.FRandRange(0.7f, 1.f));
-			Dc->SetUsingAbsoluteLocation(true);
-			Dc->SetUsingAbsoluteRotation(true);
-			Dc->SetWorldLocationAndRotation(S, FRotator(-90.f, R.FRandRange(0.f, 360.f), 0.f));
-			Dc->RegisterComponent();
-			AddInstanceComponent(Dc);
-			++Placed;
-		}
-	}
+	// (The oil-stain decals are gone, 2026-12-11, R0-35: they drew hard black blobs that looked like holes. M_RangeFloor has
+	// soft brown stains of its own.)
 	// Wear from use (2026-12-09, Jack's notes: the range looked clean and new). Fixed seed, so the same every run.
 	auto AddDecal = [this, &Placed](UMaterialInterface* M, const FVector& At, const FRotator& Facing, const FVector& Size) -> UDecalComponent*
 	{
@@ -359,8 +337,7 @@ int32 ALFRangeManager::DressRange()
 			}
 		}
 	}
-	// Scuffs and powder marks on the shelves where the guns and magazines go down: muzzle soot where the texture set
-	// has it, else small oil smudges.
+	// Powder marks on the shelves where the guns and magazines go down.
 	if (UMaterialInterface* Soot = ScannedOverride(TEXT("MI_Decal_MuzzleSoot")))
 	{
 		for (const UStaticMeshComponent* S : Shelves)
@@ -371,52 +348,37 @@ int32 ALFRangeManager::DressRange()
 				FRotator(-90.f, R.FRandRange(0.f, 360.f), 0.f), FVector(1.5f, Sz, Sz * R.FRandRange(0.6f, 1.f)));   // 1.5 cm deep: not through the 4 cm shelf onto its underside
 		}
 	}
-	else if (Oil)
-	{
-		for (const UStaticMeshComponent* S : Shelves)
-		{
-			const FVector Top = S->GetComponentLocation() + FVector(0.f, 0.f, HalfSize(S).Z);
-			for (int32 k = 0; k < 2; ++k)
-			{
-				const float Sz = R.FRandRange(3.5f, 7.f);
-				AddDecal(Oil, Top + FVector(R.FRandRange(-10.f, 10.f), R.FRandRange(-50.f, 50.f), 0.f),
-					FRotator(-90.f, R.FRandRange(0.f, 360.f), 0.f), FVector(1.5f, Sz, Sz * R.FRandRange(0.5f, 1.f)));
-			}
-		}
-	}
-	// Old hits on the steel deflector: spall clusters where the texture set has them, else small pockmarks.
-	UMaterialInterface* Spall = ScannedOverride(TEXT("MI_Decal_BulletSpall"));
-	if (Spall && Deflector)
-	{
-		FVector N = Deflector->GetUpVector();
-		N = N.X > 0.f ? -N : N;
-		const FVector Ext = HalfSize(Deflector);
-		const FVector Ax = Deflector->GetForwardVector(), Ay = Deflector->GetRightVector();
-		for (int32 k = 0; k < 14; ++k)
-		{
-			const FVector At = Deflector->GetComponentLocation() + N * Ext.Z + Ax * R.FRandRange(-Ext.X, Ext.X) * 0.8f
-				+ Ay * R.FRandRange(-Ext.Y, Ext.Y) * 0.85f;
-			const float Sz = R.FRandRange(18.f, 34.f);
-			AddDecal(Spall, At, (FRotationMatrix::MakeFromX(-N).Rotator() + FRotator(0.f, 0.f, R.FRandRange(0.f, 360.f))), FVector(6.f, Sz, Sz));
-		}
-	}
-	else if (UMaterialInterface* Pock = LoadIfPresent<UMaterialInterface>(TEXT("/Game/LiveFeed/Weapon/M_ImpactDecal.M_ImpactDecal")); Pock && Deflector)
+	// Old hits (2026-12-11, R0-36: the spall decal drew neat clusters of pale rings): lead splashes on the deflector, strays in
+	// the block walls and the overhead sheets. Same pictures as fresh hits (ULFImpactDebrisSubsystem).
+	if (ULFImpactDebrisSubsystem* Marks = World->GetSubsystem<ULFImpactDebrisSubsystem>(); Marks && Deflector)
 	{
 		FVector N = Deflector->GetUpVector();
 		N = N.X > 0.f ? -N : N;   // the face towards the shooters
-		const FVector Ext = HalfSize(Deflector);
+		const FVector Ext = HalfSize(Deflector), C = Deflector->GetComponentLocation();
 		const FVector Ax = Deflector->GetForwardVector(), Ay = Deflector->GetRightVector();
-		for (int32 k = 0; k < 40; ++k)
+		for (int32 k = 0; k < 70; ++k)
 		{
-			const FVector At = Deflector->GetComponentLocation() + N * Ext.Z + Ax * R.FRandRange(-Ext.X, Ext.X) * 0.9f
-				+ Ay * R.FRandRange(-Ext.Y, Ext.Y) * 0.9f;
-			const float Sz = R.FRandRange(1.5f, 3.5f);
-			UDecalComponent* Dc = AddDecal(Pock, At, FRotationMatrix::MakeFromX(-N).Rotator(), FVector(4.f, Sz, Sz));
-			UMaterialInstanceDynamic* MID = Dc->CreateDynamicMaterialInstance();
-			if (MID)
+			// Thickest behind each lane's target, thinning out around it.
+			const float Lane = -375.f + 150.f * R.RandRange(0, 5);
+			const FVector At = C + N * Ext.Z + Ay * FMath::Clamp(Lane + 45.f * (R.FRand() + R.FRand() + R.FRand() - 1.5f) - C.Y, -Ext.Y, Ext.Y)
+				+ Ax * FMath::Clamp(0.5f * Ext.X * (R.FRand() + R.FRand() - 1.f), -Ext.X, Ext.X);
+			Placed += Marks->AddMark(ELFImpactMark::Steel, At, N, R.FRandRange(5.f, 12.f), R, this) ? 1 : 0;
+		}
+		for (int32 k = 0; k < 14; ++k)
+		{
+			const float Side = k & 1 ? 1.f : -1.f;
+			Placed += Marks->AddMark(ELFImpactMark::Concrete, FVector(R.FRandRange(500.f, 2500.f), Side * (Ext.Y + 2.f), R.FRandRange(60.f, 240.f)),
+				FVector(0.f, -Side, 0.f), R.FRandRange(6.f, 11.f), R, this) ? 1 : 0;
+		}
+		for (const UStaticMeshComponent* O : Overheads)
+		{
+			FVector Down = O->GetUpVector();
+			Down = Down.Z > 0.f ? -Down : Down;
+			const FVector E = HalfSize(O);
+			for (int32 k = 0; k < 2; ++k)
 			{
-				MID->SetScalarParameterValue(TEXT("Seed"), R.FRandRange(0.f, 100.f));
-				MID->SetScalarParameterValue(TEXT("Metal"), 1.f);
+				Placed += Marks->AddMark(ELFImpactMark::SheetMetal, O->GetComponentLocation() + Down * (E.Z + 1.5f) + O->GetRightVector() * R.FRandRange(-E.Y, E.Y) * 0.9f
+					+ O->GetForwardVector() * R.FRandRange(-E.X, E.X) * 0.7f, Down, R.FRandRange(4.f, 6.f), R, this) ? 1 : 0;
 			}
 		}
 	}
@@ -430,32 +392,65 @@ int32 ALFRangeManager::DressRange()
 			MID->SetScalarParameterValue(TEXT("TileU"), 2.f * HalfW / 10.f);
 		}
 	}
-	// Old brass the sweepers missed: behind the shelves and under the booths.
-	if (UStaticMesh* Cyl = LoadIfPresent<UStaticMesh>(TEXT("/Engine/BasicShapes/Cylinder.Cylinder")); Cyl && Shelves.Num() > 0)
+	// Old brass the sweepers missed (2026-12-11, R0-43: more of it, where it really ends up): forward of the shelves, along the
+	// dividers' feet, thinning out behind the booths.
+	UStaticMesh* Cyl = LoadIfPresent<UStaticMesh>(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	UStaticMesh* Cube = LoadIfPresent<UStaticMesh>(TEXT("/Engine/BasicShapes/Cube.Cube"));
+	if (Cyl && Shelves.Num() > 0)
 	{
-		UMaterialInterface* Brass = LoadIfPresent<UMaterialInterface>(TEXT("/Game/LiveFeed/Weapon/M_Brass.M_Brass"));
-		for (int32 k = 0; k < 45; ++k)
+		UInstancedStaticMeshComponent* I = MakeISM(Cyl, NAME_None, false);
+		OverrideAll(I, LoadIfPresent<UMaterialInterface>(TEXT("/Game/LiveFeed/Weapon/M_Brass.M_Brass")));
+		for (int32 k = 0; k < 170; ++k)
 		{
-			const UStaticMeshComponent* S = Shelves[R.RandRange(0, Shelves.Num() - 1)];
-			UStaticMeshComponent* Case = NewObject<UStaticMeshComponent>(this);
-			Case->SetStaticMesh(Cyl);
-			if (Brass)
+			const FVector Sl = Shelves[R.RandRange(0, Shelves.Num() - 1)]->GetComponentLocation();
+			FVector At(0.f, 0.f, 0.5f);
+			const float Where = R.FRand();
+			if (Where < 0.55f)        // thrown forward and to the right, rolled a little
 			{
-				Case->SetMaterial(0, Brass);
+				At.X = Sl.X + 30.f + 130.f * R.FRand() * R.FRand();
+				At.Y = Sl.Y + R.FRandRange(-70.f, 75.f);
 			}
-			Case->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-			Case->SetCastShadow(false);
-			Case->SetUsingAbsoluteLocation(true);
-			Case->SetUsingAbsoluteRotation(true);
-			Case->SetUsingAbsoluteScale(true);
+			else if (Where < 0.85f)   // against a divider's foot, on the mat
+			{
+				At = FVector(Sl.X - R.FRandRange(15.f, 120.f), Sl.Y + (R.FRand() < 0.7f ? 68.f : -68.f) + R.FRandRange(-3.f, 2.f), 1.9f);
+			}
+			else
+			{
+				At.X = Sl.X - R.FRandRange(150.f, 330.f);
+				At.Y = Sl.Y + R.FRandRange(-75.f, 75.f);
+			}
 			// 9 mm case: ~1 cm across, 1.9 cm long, lying on its side.
-			const FVector Sl = S->GetComponentLocation();
-			Case->SetWorldLocationAndRotation(FVector(Sl.X + R.FRandRange(-260.f, 40.f), Sl.Y + R.FRandRange(-70.f, 70.f), 0.5f),
-				FRotator(90.f, R.FRandRange(0.f, 360.f), 0.f));
-			Case->SetWorldScale3D(FVector(0.01f, 0.01f, 0.019f));
-			Case->RegisterComponent();
-			AddInstanceComponent(Case);
+			I->AddInstance(FTransform(FRotator(90.f, R.FRandRange(0.f, 360.f), 0.f), At, FVector(0.0098f, 0.0098f, 0.019f)), true);
 			++Placed;
+		}
+	}
+	// Scraps of target paper and card: under the targets, and blown along the line.
+	if (Cube)
+	{
+		TArray<FVector> Feet;
+		for (TActorIterator<ALFRangeTarget> It(World); It; ++It)
+		{
+			Feet.Add(It->GetActorLocation());
+		}
+		for (int32 Kind = 0; Kind < 2 && Feet.Num(); ++Kind)
+		{
+			UInstancedStaticMeshComponent* I = MakeISM(Cube, NAME_None, false);
+			if (UMaterialInterface* Base = LoadIfPresent<UMaterialInterface>(TEXT("/Game/LiveFeed/Weapon/M_Debris.M_Debris")))
+			{
+				UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(Base, this);
+				M->SetVectorParameterValue(TEXT("Color"), Kind ? FLinearColor(0.30f, 0.21f, 0.13f) : FLinearColor(0.52f, 0.505f, 0.46f));
+				I->SetMaterial(0, M);
+			}
+			for (int32 k = 0; k < (Kind ? 22 : 58); ++k)
+			{
+				const FVector F = Feet[R.RandRange(0, Feet.Num() - 1)];
+				const bool bLine = !Kind && k % 4 == 0;
+				const float Big = R.FRand() * R.FRand();
+				const FVector At(bLine ? R.FRandRange(10.f, 260.f) : F.X + R.FRandRange(-60.f, 110.f), F.Y + R.FRandRange(-60.f, 60.f), 0.15f + 0.25f * Big);
+				I->AddInstance(FTransform(FRotator(R.FRandRange(-5.f, 5.f), R.FRandRange(0.f, 360.f), R.FRandRange(-5.f, 5.f)), At,
+					FVector(0.008f + 0.045f * Big, 0.005f + 0.03f * Big, Kind ? 0.002f : 0.0004f)), true);
+				++Placed;
+			}
 		}
 	}
 	return Placed;
@@ -572,11 +567,13 @@ void ALFRangeManager::BeginPlay()
 				{
 					Local->SetAttenuationRadius(RangeLightRadiusCm);
 				}
-				if (RangeLightKelvin > 0.f)
+				const float Kelvin = FixtureKelvin(It->GetActorLocation());
+				if (Kelvin > 0.f)
 				{
 					L->SetUseTemperature(true);
-					L->SetTemperature(RangeLightKelvin);
+					L->SetTemperature(Kelvin);
 				}
+				AddCeilingGlow(*It, L, Kelvin);
 				if (URectLightComponent* Rect = Cast<URectLightComponent>(L))
 				{
 					if (RangeLightSourceCm.X > 0.f)
@@ -604,6 +601,9 @@ void ALFRangeManager::BeginPlay()
 		It->GetComponents(Meshes);
 		for (UStaticMeshComponent* M : Meshes)
 		{
+			// The rect lights already light the room. As Lumen emitters too, the diffusers went on lighting the ceiling from its
+			// cache long after they were switched off (2026-12-11, R0-39: a bright ceiling with no source).
+			M->SetAffectDynamicIndirectLighting(false);
 			if (UMaterialInstanceDynamic* MID = M->CreateAndSetMaterialInstanceDynamic(0))
 			{
 				if (*It == DeadFixture)
@@ -613,6 +613,13 @@ void ALFRangeManager::BeginPlay()
 					continue;
 				}
 				FixtureMIDs.Add(MID);
+				if (const float Kelvin = FixtureKelvin(It->GetActorLocation()); Kelvin > 0.f)
+				{
+					// The tint its light has, held near white: the tubes clip.
+					FLinearColor C = FLinearColor::MakeFromColorTemperature(Kelvin);
+					C = FMath::Lerp(FLinearColor::White, C / FMath::Max3(C.R, C.G, C.B), 0.6f);
+					MID->SetVectorParameterValue(TEXT("Color"), C);
+				}
 				if (bFailingTube && D < TubeFixtureDist)
 				{
 					TubeFixtureDist = D;
@@ -629,6 +636,14 @@ void ALFRangeManager::BeginPlay()
 		{
 			TubeLights.Add(L);
 			TubeBaseIntensity.Add(L->Intensity);
+		}
+		for (UPointLightComponent* G : CeilingGlow)
+		{
+			if (G && FVector2D::Distance(FVector2D(G->GetComponentLocation()), FVector2D(TubeLightActor->GetActorLocation())) < 30.f)
+			{
+				TubeLights.Add(G);
+				TubeBaseIntensity.Add(G->Intensity);
+			}
 		}
 		SetActorTickEnabled(GetNetMode() != NM_DedicatedServer);
 	}
@@ -659,6 +674,46 @@ void ALFRangeManager::BeginPlay()
 	}
 }
 
+float ALFRangeManager::FixtureKelvin(const FVector& At) const
+{
+	for (const FVector& Odd : OddFixtures)
+	{
+		if (FVector2D::Distance(FVector2D(Odd), FVector2D(At)) < 60.f)
+		{
+			return Odd.Z;
+		}
+	}
+	return RangeLightKelvin;
+}
+
+void ALFRangeManager::AddCeilingGlow(const AActor* Fixture, const ULightComponent* Light, float Kelvin)
+{
+	const FVector At = Fixture->GetActorLocation();
+	if (CeilingGlowLumens <= 0.f || At.X > CeilingGlowRangeCm || GetNetMode() == NM_DedicatedServer)
+	{
+		return;
+	}
+	UPointLightComponent* G = NewObject<UPointLightComponent>(this);
+	G->SetMobility(EComponentMobility::Movable);
+	G->SetUsingAbsoluteLocation(true);
+	G->SetUsingAbsoluteRotation(true);
+	G->SetIntensityUnits(ELightUnits::Lumens);
+	G->SetIntensity(CeilingGlowLumens);
+	G->SetUseTemperature(true);
+	G->SetTemperature(Kelvin > 0.f ? Kelvin : 4400.f);
+	G->SetAttenuationRadius(190.f);
+	G->SetSourceRadius(4.f);
+	G->SetSourceLength(105.f);
+	G->SetSpecularScale(0.f);
+	G->SetAffectGlobalIllumination(false);
+	G->SetVolumetricScatteringIntensity(0.f);
+	G->SetCastShadows(false);
+	// A tube's length runs along its Z: laid down along the strip (the fixtures' long side is X).
+	G->SetWorldLocationAndRotation(At - FVector(0.f, 0.f, 8.f), FRotator(90.f, 0.f, 0.f));
+	G->RegisterComponent();
+	CeilingGlow.Add(G);
+}
+
 void ALFRangeManager::SetNight(bool bInNight)
 {
 	bNight = bInNight;
@@ -672,6 +727,13 @@ void ALFRangeManager::SetNight(bool bInNight)
 			{
 				L->SetVisibility(!bNight && !DeadLights.Contains(L));
 			}
+		}
+	}
+	for (UPointLightComponent* G : CeilingGlow)
+	{
+		if (G)
+		{
+			G->SetVisibility(!bNight);
 		}
 	}
 	for (UMaterialInstanceDynamic* MID : FixtureMIDs)
@@ -694,7 +756,12 @@ void ALFRangeManager::PlaceExitSign()
 	const FRotator Facing = N.Rotation();
 	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
 	UMaterialInterface* Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/LiveFeed/Weapon/M_Debris.M_Debris"));
-	if (Cube)
+	bool bMapSign = false;   // the map's own sign (Scripts/range_set_dressing.py) has the lettering: only its glow is added
+	for (TActorIterator<AActor> It(GetWorld()); It && !bMapSign; ++It)
+	{
+		bMapSign = It->ActorHasTag(TEXT("RangeExitSign"));
+	}
+	if (Cube && !bMapSign)
 	{
 		// The sign box: 36 x 14 cm, 4 cm deep; a red glowing face.
 		UStaticMeshComponent* Sign = NewObject<UStaticMeshComponent>(this, TEXT("ExitSign"));

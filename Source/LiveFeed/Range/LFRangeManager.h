@@ -13,6 +13,7 @@
 
 class UMaterialInstanceDynamic;
 class ULightComponent;
+class UPointLightComponent;
 class UTextureLightProfile;
 
 UCLASS()
@@ -59,6 +60,18 @@ public:
 	 *  barn-door angle (deg; smaller = the light is held under the fixture). 0 = keep the level's own value. */
 	UPROPERTY(EditAnywhere, Category="Range|Lights", meta=(ClampMin="0", ClampMax="10000"))
 	float RangeLightKelvin = 4400.f;
+
+	/** Fixtures whose tubes were replaced at another time: X, Y of the fixture (cm) and its colour temperature (K) as Z. */
+	UPROPERTY(EditAnywhere, Category="Range|Lights")
+	TArray<FVector> OddFixtures = { FVector(450.f, -300.f, 3300.f), FVector(-150.f, 300.f, 5900.f) };
+
+	/** The strips' wraparound lenses light the ceiling round them: lumens of that glow per fixture (0 = off), up to this far
+	 *  downrange (X, cm). Short-range, shadowless. */
+	UPROPERTY(EditAnywhere, Category="Range|Lights", meta=(ClampMin="0"))
+	float CeilingGlowLumens = 130.f;
+
+	UPROPERTY(EditAnywhere, Category="Range|Lights")
+	float CeilingGlowRangeCm = 1400.f;
 
 	UPROPERTY(EditAnywhere, Category="Range|Lights")
 	FVector2D RangeLightSourceCm = FVector2D(120.f, 12.f);
@@ -195,6 +208,13 @@ protected:
 
 private:
 	bool bNight = false;
+
+	/** The colour temperature of the fixture at this place (OddFixtures, else RangeLightKelvin). */
+	float FixtureKelvin(const FVector& At) const;
+	void AddCeilingGlow(const AActor* Fixture, const ULightComponent* Light, float Kelvin);
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UPointLightComponent>> CeilingGlow;
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> FixtureMIDs;

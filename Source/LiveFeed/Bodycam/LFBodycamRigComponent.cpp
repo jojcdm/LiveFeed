@@ -195,6 +195,7 @@ void ULFBodycamRigComponent::AddExposurePump(float EV)
 	{
 		ExposureHoldUntil = W->GetTimeSeconds() + GetSettings()->ShotExposureHoldSeconds;
 	}
+	ShotStress = FMath::Min(ShotStress + 0.25f, 1.f);
 }
 
 void ULFBodycamRigComponent::SetFlashBand(float Top, float Bottom, float Strength)
@@ -459,14 +460,10 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 		StepJitter = FMath::FInterpTo(StepJitter, StepJitterTarget, DeltaTime, 6.f);
 		StrideRoll = (FootSide * FMath::Sin(PI * StepPhase) * StrideRollAmp + StepJitter) * StrideWeight
 			* (bCrouched ? S->CrouchStepScale : 1.f);
-		// Standing: slow breathing (~0.25 Hz) plus a random weight-shift drift; RMS ~= IdleSwayDegrees.
 		// Sprint swing: a nod down at each footfall plus a pitch rock alternating with the feet.
 		SprintPitch = SprintBlend * StrideWeight * SprintStepVar
 			* (-S->SprintNodDegrees * FMath::Cos(2.f * PI * StepPhase) + FootSide * S->SprintRockPitchDegrees * FMath::Sin(PI * StepPhase));
-		const float Idle = S->IdleSwayDegrees * (1.f - StrideWeight);
-		const float Tb = TimeAccum * 2.f * PI * 0.25f;
-		IdleSway.X = Idle * (0.8f * FMath::Sin(Tb) + 1.4f * FMath::PerlinNoise1D(TimeAccum * 0.09f + 11.f));
-		IdleSway.Y = Idle * (0.5f * FMath::Sin(Tb + 1.1f) + 1.8f * FMath::PerlinNoise1D(TimeAccum * 0.07f + 53.f));
+		UpdateIdleSway(DeltaTime, Char ? Char->GetAimAlpha() : 0.f);
 	}
 
 	const FVector MPos = MocapPos * MocapWeight;
@@ -554,10 +551,10 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 		const float RollFollow = bExternal ? S->ExternalChestRollFollow : S->ChestRotationFollow;
 		Rot = FRotator(BodyPitch + PitchBias + LookSpring.Offset.X + RecoilSpring.Offset.X + WeaponCameraKick.Pitch
 				+ ChestRotation.Pitch * S->ChestRotationFollow * ChestSprint + SprintPitch * L,
-			LookSpring.Offset.Y + RecoilSpring.Offset.Y + WeaponCameraKick.Yaw + MocapTwist * MocapWeight * S->ChestTwistFromMocap * SprintTwist * L
+			LookSpring.Offset.Y + RecoilSpring.Offset.Y + WeaponCameraKick.Yaw + IdleYaw + MocapTwist * MocapWeight * S->ChestTwistFromMocap * SprintTwist * L
 				+ (bExternal ? ChestRotation.Yaw * S->ExternalChestYawFollow * ChestSprint : 0.f),
-			LeanRotation.Roll + (ChestRotation.Roll * RollFollow * ChestSprint + StrideRoll * L) * SprintTwist + IdleSway.Y * L + WeaponCameraKick.Roll);
-		Rot.Pitch += IdleSway.X * L;
+			LeanRotation.Roll + (ChestRotation.Roll * RollFollow * ChestSprint + StrideRoll * L) * SprintTwist + IdleSway.Y + WeaponCameraKick.Roll);
+		Rot.Pitch += IdleSway.X;   // full strength in both locomotion modes: the full-body idle hardly moves the chest (0.1-0.2 px a frame)
 	}
 	// Recoil shoves the chest (and the camera on it) back a little.
 	Loc.X -= WeaponCameraBackCm;
@@ -572,7 +569,7 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 		const FTransform ParentW = GetAttachParent()->GetComponentTransform();
 		const float HF = S->SightViewHeadFollow;
 		const FRotator HeadW(Aim.Pitch + WeaponCameraKick.Pitch + (IdleSway.X + BreathPitch + WalkNoisePitch + StepRotSpring.Offset.X) * HF,
-			Aim.Yaw + WeaponCameraKick.Yaw + (BreathYaw + WalkNoiseYaw) * HF,
+			Aim.Yaw + WeaponCameraKick.Yaw + (BreathYaw + WalkNoiseYaw + IdleYaw * 0.5f) * HF,
 			WeaponCameraKick.Roll + (IdleSway.Y + StepRotSpring.Offset.Y) * HF);
 		const FVector EyeW = Char->GetSightEye() - HeadW.Vector() * (WeaponCameraBackCm * S->SightViewHeadKickBack)
 			+ FVector(0.f, 0.f, StepPosSpring.Offset.X * HF);
@@ -629,6 +626,8 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 		Camera->PostProcessSettings.bOverride_AutoExposureMeterMask = MeterMask != nullptr;
 		Camera->PostProcessSettings.AutoExposureMeterMask = MeterMask;
 		ApplyMeterWindow(Camera->PostProcessSettings);
+		StreakCapBlend = FMath::FInterpTo(StreakCapBlend, MeterFarBlend, DeltaTime, 4.f);
+		ApplyStreakCap(Camera->PostProcessSettings);
 	}
 
 	if (Char && Char->HasAnimatedGrip())
@@ -651,6 +650,79 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 			WLoc -= WRot.Vector() * WeaponBackCm;
 			WeaponMount->SetRelativeLocationAndRotation(WLoc, WRot);
 		}
+	}
+}
+
+void ULFBodycamRigComponent::UpdateIdleSway(float DeltaTime, float AimAlpha)
+{
+	// Standing: breathing, the weight shifting from foot to foot, a small turn of the torso every few seconds, and a
+	// fine unsteadiness on top. A sprint leaves the wearer breathing faster and deeper for a while, shots a little.
+	const ULFBodycamSettings* S = GetSettings();
+	const float Standing = 1.f - StrideWeight;
+	Exertion = SprintBlend > 0.5f ? FMath::Min(Exertion + DeltaTime / 6.f, 1.f)
+		: Exertion * FMath::Exp(-DeltaTime / FMath::Max(S->ExertionRecoverSeconds * 0.5f, 0.1f));
+	ShotStress *= FMath::Exp(-DeltaTime / 4.f);
+	const float Effort = FMath::Clamp(Exertion + 0.35f * ShotStress, 0.f, 1.f);
+	const float Scale = FMath::Lerp(1.f, S->ExertionSwayScale, Effort);
+
+	// ~15 breaths a minute at rest, ~38 after a long sprint. Inhaling is quicker than exhaling.
+	BreathPhase = FMath::Fmod(BreathPhase + DeltaTime * 2.f * PI * FMath::Lerp(0.25f, 0.63f, Effort), 2.f * PI);
+	const float Breath = FMath::Sin(BreathPhase + 0.35f * FMath::Sin(BreathPhase));
+
+	IdleTurnWait -= DeltaTime;
+	if (IdleTurnWait <= 0.f)
+	{
+		IdleTurnWait = FMath::FRandRange(1.2f, 4.f) / FMath::Lerp(1.f, 1.5f, Effort);
+		const FVector2D Next(FMath::FRandRange(-1.f, 1.f), FMath::FRandRange(-0.45f, 0.45f));
+		IdleTurnSpring.Offset += IdleTurnTarget - Next;   // the spring holds the distance left to the new resting angle
+		IdleTurnTarget = Next;
+	}
+	IdleTurnSpring.Step(DeltaTime, 16.f, 6.8f, 3.f);
+	const FVector2D Turned = IdleTurnTarget + IdleTurnSpring.Offset;
+
+	const float T = TimeAccum;
+	const auto Noise = [T](float Rate, float Seed) { return 2.f * FMath::PerlinNoise1D(T * Rate + Seed); };
+	const float Tremor = S->IdleTremorDegrees * FMath::Lerp(1.f, 1.6f, Effort);
+	const float Sway = S->IdleSwayDegrees;
+	// Aiming, the arms and back brace the torso: fewer, smaller turns.
+	const float Turn = S->IdleTurnDegrees * FMath::Lerp(1.f, 0.6f, AimAlpha);
+	IdleSway.X = Standing * (Sway * (0.8f * Scale * Breath + 0.9f * Noise(0.17f, 11.3f)) + Tremor * (Noise(1.1f, 71.7f) + 0.35f * Noise(2.9f, 19.1f)));
+	IdleSway.Y = Standing * (Sway * (0.3f * Scale * FMath::Sin(BreathPhase + 1.1f) + 1.1f * Noise(0.13f, 53.9f)) + Turn * Turned.Y
+		+ Tremor * 0.8f * Noise(0.9f, 37.2f));
+	IdleYaw = Standing * (Turn * Turned.X + Sway * 0.8f * Noise(0.21f, 91.4f) + Tremor * (Noise(1.3f, 5.6f) + 0.35f * Noise(3.1f, 43.8f)));
+}
+
+bool ULFBodycamRigComponent::DrawsOverlayInVideo() const
+{
+	const ULFBodycamSettings* S = GetSettings();
+	return FootageMID != nullptr && S->bFootageLook && S->bOverlayInVideo;
+}
+
+void ULFBodycamRigComponent::SetOverlayTexture(UTexture* Texture)
+{
+	if (FootageMID)
+	{
+		FootageMID->SetScalarParameterValue(TEXT("OverlayOn"), Texture ? 1.f : 0.f);
+		if (Texture)
+		{
+			FootageMID->SetTextureParameterValue(TEXT("OverlayTex"), Texture);
+		}
+	}
+}
+
+void ULFBodycamRigComponent::ApplyStreakCap(FPostProcessSettings& PP) const
+{
+	// Far view: lamps get the light they really have. Near surface, or a shot this instant: only the plain cap.
+	const ULFBodycamSettings* S = GetSettings();
+	const UWorld* W = GetWorld();
+	const double SinceShot = W ? W->GetTimeSeconds() - (ExposureHoldUntil - S->ShotExposureHoldSeconds) : 1.0;
+	const float Near = FMath::Max(S->BloomPreFilterMax, S->StreakLampMin + 1.f);
+	const float Cap = FMath::Lerp(Near, FMath::Max(S->StreakLampMax, Near), StreakCapBlend * StreakCapBlend);
+	if (LampMID)
+	{
+		LampMID->SetScalarParameterValue(TEXT("LampMin"), S->StreakLampMin);
+		LampMID->SetScalarParameterValue(TEXT("LampMax"), SinceShot >= 0.0 && SinceShot < 0.1 ? FMath::Min(Cap, 4.f * Near) : Cap);
+		LampMID->SetScalarParameterValue(TEXT("LampBoost"), S->StreakLampBoost);
 	}
 }
 
@@ -878,6 +950,8 @@ void ULFBodycamRigComponent::ApplyPostProcess()
 	// WDR: compress the highlights locally (a lit target stays readable without darkening the whole frame).
 	PP.bOverride_LocalExposureHighlightContrastScale = true;
 	PP.LocalExposureHighlightContrastScale = S->WdrHighlightContrast;
+	PP.bOverride_LocalExposureShadowContrastScale = true;
+	PP.LocalExposureShadowContrastScale = S->WdrShadowContrast;
 	PP.bOverride_LocalExposureDetailStrength = true;
 	PP.LocalExposureDetailStrength = S->WdrDetailStrength;
 	UpdateMeterMask();
@@ -909,8 +983,7 @@ void ULFBodycamRigComponent::ApplyPostProcess()
 	PP.LensFlareThreshold = S->LensFlareThreshold;
 	PP.bOverride_BloomThreshold = true;
 	PP.BloomThreshold = S->BloomThreshold;
-	PP.bOverride_BloomConvolutionPreFilterMax = S->BloomPreFilterMax > 0.f;
-	PP.BloomConvolutionPreFilterMax = S->BloomPreFilterMax;
+	ApplyStreakCap(PP);
 
 	UTexture2D* Kernel = S->bDirtyLensStreaks ? S->BloomKernel.LoadSynchronous() : nullptr;
 	PP.bOverride_BloomMethod = true;
@@ -967,6 +1040,12 @@ void ULFBodycamRigComponent::ApplyPostProcess()
 			PP.WeightedBlendables.Array.Reset();
 			PP.AddBlendable(LensMID, 1.f);
 			FootageMID = nullptr;
+			if (UMaterialInterface* Lamp = S->LampBoostMaterial.LoadSynchronous())
+			{
+				LampMID = UMaterialInstanceDynamic::Create(Lamp, this);
+				PP.AddBlendable(LampMID, 1.f);
+				ApplyStreakCap(PP);
+			}
 		}
 	}
 	if (LensMID)
@@ -1010,6 +1089,7 @@ void ULFBodycamRigComponent::ApplyPostProcess()
 		FootageMID->SetScalarParameterValue(TEXT("ChromaNoise"), S->ChromaNoise);
 		FootageMID->SetScalarParameterValue(TEXT("NoiseGainScale"), S->NoiseGainScale);
 		FootageMID->SetScalarParameterValue(TEXT("BlackFloor"), S->BlackFloorCodes);
+		FootageMID->SetScalarParameterValue(TEXT("ShadowLift"), S->ShadowLift);
 		FootageMID->SetScalarParameterValue(TEXT("Knee"), S->HighlightKnee);
 		FootageMID->SetScalarParameterValue(TEXT("Desaturate"), S->Desaturate);
 		FootageMID->SetScalarParameterValue(TEXT("NightTint"), S->NightShadowTint);

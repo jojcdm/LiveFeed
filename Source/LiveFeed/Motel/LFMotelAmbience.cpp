@@ -2,6 +2,9 @@
 
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/LightComponent.h"
+#include "Components/PointLightComponent.h"
+#include "Components/RectLightComponent.h"
+#include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Engine/StaticMesh.h"
@@ -29,49 +32,234 @@ void ALFMotelAmbience::BeginPlay()
 	Gather();
 	GatherDoors();
 
-	if (!bRain || RainStreaks <= 0)
+	GatherTraffic();
+	if (bRain)
 	{
-		return;
+		BuildRain();
 	}
+}
+
+// ---------- Rain ----------
+
+UInstancedStaticMeshComponent* ALFMotelAmbience::AddRainLayer(const TCHAR* Name, UMaterialInterface* Mat, int32 Count, const FVector& Box, float BoundsScale)
+{
 	UStaticMesh* Plane = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane"));
-	UMaterialInterface* Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/LiveFeed/Motel/M_MotelRain.M_MotelRain"));
-	if (!Plane || !Mat)
+	if (!Plane || !Mat || Count <= 0)
 	{
-		return;
+		return nullptr;
 	}
-	Rain = NewObject<UInstancedStaticMeshComponent>(this, TEXT("Rain"));
-	Rain->SetStaticMesh(Plane);
-	Rain->SetMobility(EComponentMobility::Movable);
-	Rain->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	Rain->SetCastShadow(false);
-	Rain->bDisallowNanite = true;
-	Rain->SetupAttachment(RootComponent);
-	Rain->RegisterComponent();
-	RainMID = UMaterialInstanceDynamic::Create(Mat, this);
-	RainMID->SetScalarParameterValue(TEXT("BoxHeight"), RainBox.Z);
-	Rain->SetMaterial(0, RainMID);
-	// The engine's plane is 100 x 100 cm in XY facing +Z; stand it up (pitch 90: its X runs down) and size it.
-	FRandomStream R(20261209);
+	UInstancedStaticMeshComponent* C = NewObject<UInstancedStaticMeshComponent>(this, Name);
+	C->SetStaticMesh(Plane);
+	C->SetMobility(EComponentMobility::Movable);
+	C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	C->SetCastShadow(false);
+	C->bDisallowNanite = true;
+	C->SetBoundsScale(BoundsScale);
+	C->SetUsingAbsoluteLocation(true);
+	C->bVisibleInRayTracing = false;
+	C->bAffectDynamicIndirectLighting = false;
+	C->bAffectDistanceFieldLighting = false;
+	C->SetupAttachment(RootComponent);
+	C->RegisterComponent();
+	UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(Mat, this);
+	M->SetVectorParameterValue(TEXT("Box"), FLinearColor(Box.X, Box.Y, Box.Z, 0.f));
+	C->SetMaterial(0, M);
+	// Each instance is a 1 cm square at a random place in the box: the vertex shader makes it a streak or a splash there.
+	FRandomStream R(20261209 + RainLayers.Num());
 	TArray<FTransform> Xf;
-	Xf.Reserve(RainStreaks);
-	for (int32 i = 0; i < RainStreaks; ++i)
+	Xf.Reserve(Count);
+	for (int32 i = 0; i < Count; ++i)
 	{
-		const FVector At(R.FRandRange(-0.5f, 0.5f) * RainBox.X, R.FRandRange(-0.5f, 0.5f) * RainBox.Y, 0.f);
-		const FRotator Q(90.f, R.FRandRange(0.f, 360.f), 0.f);
-		Xf.Add(FTransform(Q, At, FVector(RainStreakSize.Y / 100.f, RainStreakSize.X / 100.f, 1.f)));
+		Xf.Add(FTransform(FQuat::Identity, FVector(R.FRandRange(-0.5f, 0.5f) * Box.X, R.FRandRange(-0.5f, 0.5f) * Box.Y, R.FRandRange(-0.5f, 0.5f) * Box.Z),
+			FVector(0.01f)));
 	}
-	Rain->AddInstances(Xf, false);
-	// The roofs: up to four tagged actors' footprints and undersides.
-	int32 N = 0;
-	for (TActorIterator<AActor> It(GetWorld()); It && N < 4; ++It)
+	C->AddInstances(Xf, false);
+	RainLayers.Add(C);
+	RainMIDs.Add(M);
+	RainBoxes.Add(Box);
+	return C;
+}
+
+void ALFMotelAmbience::BuildRain()
+{
+	UMaterialInterface* Streak = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/LiveFeed/Motel/M_MotelRain.M_MotelRain"));
+	AddRainLayer(TEXT("RainNear"), Streak, RainStreaksNear, RainBoxNear, 3.f);
+	AddRainLayer(TEXT("RainFar"), Streak, RainStreaks, RainBox, 3.f);
+	for (UMaterialInstanceDynamic* M : RainMIDs)
 	{
-		if (It->ActorHasTag(TEXT("RainShelter")))
+		M->SetScalarParameterValue(TEXT("WidthCm"), RainStreakSize.X);
+		M->SetScalarParameterValue(TEXT("LengthCm"), RainStreakSize.Y);
+	}
+	if (RainMIDs.Num() > 0)
+	{
+		RainMIDs[0]->SetScalarParameterValue(TEXT("FarFade"), 0.5f * RainBoxNear.X);
+	}
+	if (RainMIDs.Num() > 1)
+	{
+		RainMIDs[1]->SetScalarParameterValue(TEXT("NearFade"), 0.35f * RainBoxNear.X);
+		RainMIDs[1]->SetScalarParameterValue(TEXT("FarFade"), 0.5f * RainBox.X);
+	}
+	AddRainLayer(TEXT("RainSplash"), LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/LiveFeed/Motel/M_MotelSplash.M_MotelSplash")),
+		Splashes, FVector(SplashAreaCm, SplashAreaCm, 1.f), 3.f);
+	if (RainLayers.Num() > 2)
+	{
+		RainLayers[2]->SetBoundsScale(2.f * SplashAreaCm);   // a flat box otherwise: a bounds scale of 3 would cull it from above
+	}
+
+	int32 Shelters = 0;
+	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+	{
+		// The roofs and cars: footprints and tops.
+		if (Shelters < 8 && It->ActorHasTag(TEXT("RainShelter")))
 		{
 			const FBox B = It->GetComponentsBoundingBox(true);
-			RainMID->SetVectorParameterValue(*FString::Printf(TEXT("ShelterLo%d"), N), FLinearColor(B.Min.X, B.Min.Y, B.Max.Z, 0.f));
-			RainMID->SetVectorParameterValue(*FString::Printf(TEXT("ShelterHi%d"), N), FLinearColor(B.Max.X, B.Max.Y, 0.f, 0.f));
-			++N;
+			for (UMaterialInstanceDynamic* M : RainMIDs)
+			{
+				M->SetVectorParameterValue(*FString::Printf(TEXT("ShelterLo%d"), Shelters), FLinearColor(B.Min.X, B.Min.Y, B.Max.Z, 0.f));
+				M->SetVectorParameterValue(*FString::Printf(TEXT("ShelterHi%d"), Shelters), FLinearColor(B.Max.X, B.Max.Y, 0.f, 0.f));
+			}
+			++Shelters;
 		}
+		if (RainLights.Num() < 8 && It->ActorHasTag(TEXT("RainLight")))
+		{
+			if (ULightComponent* L = It->FindComponentByClass<ULightComponent>())
+			{
+				// Lumens to candela on the light's axis, by its shape.
+				FRainLight E;
+				E.Light = L;
+				float Down = 0.f;
+				if (const USpotLightComponent* S = Cast<USpotLightComponent>(L))
+				{
+					E.CandelaPerUnit = 1.f / (2.f * PI * (1.f - FMath::Cos(FMath::DegreesToRadians(S->OuterConeAngle))));
+					Down = 1.f;
+				}
+				else if (L->IsA<URectLightComponent>())
+				{
+					E.CandelaPerUnit = 1.f / PI;
+					Down = 1.f;
+				}
+				else
+				{
+					E.CandelaPerUnit = 1.f / (4.f * PI);
+				}
+				const FVector P = L->GetComponentLocation(), D = L->GetForwardVector();
+				const FLinearColor C = L->GetLightColor() * (L->bUseTemperature ? FLinearColor::MakeFromColorTemperature(L->Temperature) : FLinearColor::White);
+				for (UMaterialInstanceDynamic* M : RainMIDs)
+				{
+					M->SetVectorParameterValue(*FString::Printf(TEXT("LampDir%d"), RainLights.Num()), FLinearColor(D.X, D.Y, D.Z, Down));
+					M->SetVectorParameterValue(*FString::Printf(TEXT("LampColor%d"), RainLights.Num()), C);
+					M->SetVectorParameterValue(*FString::Printf(TEXT("LampPos%d"), RainLights.Num()), FLinearColor(P.X, P.Y, P.Z, 0.f));
+				}
+				RainLights.Add(E);
+			}
+		}
+	}
+}
+
+void ALFMotelAmbience::TickRain()
+{
+	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	if (RainLayers.Num() == 0 || !PC || !PC->PlayerCameraManager)
+	{
+		return;
+	}
+	// Each box moves in whole steps of its own size: the shader wraps the drops round the camera, so nothing jumps.
+	const FVector Cam = PC->PlayerCameraManager->GetCameraLocation();
+	for (int32 i = 0; i < RainLayers.Num(); ++i)
+	{
+		const FVector& B = RainBoxes[i];
+		const FVector At(FMath::GridSnap(Cam.X, B.X), FMath::GridSnap(Cam.Y, B.Y), B.Z > 2.f ? FMath::GridSnap(Cam.Z, B.Z) : 0.0);
+		if (!At.Equals(RainLayers[i]->GetComponentLocation(), 1.f))
+		{
+			RainLayers[i]->SetWorldLocation(At);
+		}
+	}
+	for (int32 i = 0; i < RainLights.Num(); ++i)
+	{
+		FRainLight& E = RainLights[i];
+		const ULightComponent* L = E.Light.Get();
+		const float Cd = L && L->IsVisible() ? L->Intensity * E.CandelaPerUnit : 0.f;
+		if (FMath::Abs(Cd - E.Sent) > 0.5f)
+		{
+			E.Sent = Cd;
+			const FVector P = L ? L->GetComponentLocation() : FVector::ZeroVector;
+			for (UMaterialInstanceDynamic* M : RainMIDs)
+			{
+				M->SetVectorParameterValue(*FString::Printf(TEXT("LampPos%d"), i), FLinearColor(P.X, P.Y, P.Z, Cd));
+			}
+		}
+	}
+	// The weapon light: the strongest spotlight the player carries.
+	const APawn* Pawn = PC->GetPawn();
+	if (Pawn && (!WeaponLight.IsValid() || WeaponLight->GetOwner() != Pawn))
+	{
+		TArray<USpotLightComponent*> Spots;
+		Pawn->GetComponents(Spots);
+		WeaponLight = nullptr;
+		for (USpotLightComponent* S : Spots)
+		{
+			if (!WeaponLight.IsValid() || S->Intensity > WeaponLight->Intensity)
+			{
+				WeaponLight = S;
+			}
+		}
+	}
+	FLinearColor Pos(0.f, 0.f, 0.f, 0.f), Dir(1.f, 0.f, 0.f, 1.f);
+	if (const USpotLightComponent* S = WeaponLight.Get(); S && S->IsVisible() && S->IntensityUnits == ELightUnits::Candelas)
+	{
+		const FVector P = S->GetComponentLocation(), D = S->GetForwardVector();
+		Pos = FLinearColor(P.X, P.Y, P.Z, S->Intensity);
+		Dir = FLinearColor(D.X, D.Y, D.Z, FMath::Cos(FMath::DegreesToRadians(S->OuterConeAngle)));
+	}
+	for (UMaterialInstanceDynamic* M : RainMIDs)
+	{
+		M->SetVectorParameterValue(TEXT("BeamPos"), Pos);
+		M->SetVectorParameterValue(TEXT("BeamDir"), Dir);
+	}
+}
+
+// ---------- Traffic on the road ----------
+
+void ALFMotelAmbience::GatherTraffic()
+{
+	int32 Seed = 4100;
+	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+	{
+		if (It->ActorHasTag(TEXT("Traffic")))
+		{
+			FTraffic T;
+			T.Car = *It;
+			T.Start = It->GetActorTransform();
+			T.Random.Initialize(Seed += 37);
+			T.Speed = T.Random.FRandRange(TrafficSpeed.X, TrafficSpeed.Y);
+			T.Along = T.Random.FRandRange(0.f, 0.6f) * TrafficRunCm;   // some are already passing when the level starts
+			Traffic.Add(MoveTemp(T));
+		}
+	}
+}
+
+void ALFMotelAmbience::TickTraffic(float Dt)
+{
+	for (FTraffic& T : Traffic)
+	{
+		AActor* Car = T.Car.Get();
+		if (!Car)
+		{
+			continue;
+		}
+		if (T.Wait > 0.f)
+		{
+			T.Wait -= Dt;
+			continue;   // parked at its start, beyond the haze
+		}
+		T.Along += T.Speed * Dt;
+		if (T.Along > TrafficRunCm)
+		{
+			T.Along = 0.f;
+			T.Wait = T.Random.FRandRange(TrafficGapSeconds.X, TrafficGapSeconds.Y);
+			T.Speed = T.Random.FRandRange(TrafficSpeed.X, TrafficSpeed.Y);
+		}
+		Car->SetActorLocation(T.Start.GetLocation() + T.Start.GetRotation().GetForwardVector() * T.Along, false, nullptr, ETeleportType::None);
 	}
 }
 
@@ -155,14 +343,16 @@ void ALFMotelAmbience::Gather()
 
 float ALFMotelAmbience::AdvanceFlicker(FDriven& D, float Dt) const
 {
-	// Steady for a few seconds, then 1-4 quick drop-outs (40-120 ms, down to 0-40 %), 30-150 ms apart.
+	// Steady for a few seconds, then 1-4 sags (40-140 ms, down to 5-70 %), 30-150 ms apart. The light follows the arc
+	// with the phosphor's and the mains ripple's lag, so a sag passes through one or two levels in between, and the
+	// tube flutters for a moment after it recovers.
 	D.Timer -= Dt;
 	while (D.Timer <= 0.f)
 	{
 		if (D.bDropped)
 		{
 			D.bDropped = false;
-			D.Level = 1.f;
+			D.Target = 1.f;
 			D.Timer += D.Phase > 0 ? D.Random.FRandRange(0.03f, 0.15f) : D.Random.FRandRange(FlickerQuietSeconds.X, FlickerQuietSeconds.Y);
 		}
 		else
@@ -173,11 +363,13 @@ float ALFMotelAmbience::AdvanceFlicker(FDriven& D, float Dt) const
 			}
 			--D.Phase;
 			D.bDropped = true;
-			D.Level = D.Random.FRandRange(0.f, 0.4f);
-			D.Timer += D.Random.FRandRange(0.04f, 0.12f);
+			D.Target = D.Random.FRandRange(0.05f, 0.7f);
+			D.Timer += D.Random.FRandRange(0.04f, 0.14f);
 		}
 	}
-	return D.Level;
+	const float Settle = D.bDropped || D.Level > 0.985f ? 1.f : D.Random.FRandRange(0.8f, 1.f);
+	const float Next = FMath::Lerp(D.Level, D.Target * Settle, 1.f - FMath::Exp(-Dt / (D.bDropped ? 0.03f : 0.045f)));
+	return D.Target >= 1.f && Next > 0.985f ? 1.f : Next;
 }
 
 float ALFMotelAmbience::FailingTubeLevel(FRandomStream& Random, float& Timer, int32& Phase, float Dt)
@@ -233,6 +425,7 @@ void ALFMotelAmbience::Apply(FDriven& D) const
 		if (UMaterialInstanceDynamic* M = D.Glows[i].Get())
 		{
 			M->SetScalarParameterValue(TEXT("Emissive"), D.BaseGlow[i] * D.Level);
+			M->SetScalarParameterValue(TEXT("Level"), D.Level);   // M_MotelTube: where along the tube it still glows
 		}
 	}
 }
@@ -247,10 +440,13 @@ void ALFMotelAmbience::Tick(float DeltaSeconds)
 		switch (D.Kind)
 		{
 		case FDriven::EKind::Flicker:
-			AdvanceFlicker(D, DeltaSeconds);
+			D.Level = AdvanceFlicker(D, DeltaSeconds);
 			break;
 		case FDriven::EKind::Fail:
-			D.Level = FailingTubeLevel(D.Random, D.Timer, D.Phase, DeltaSeconds);
+			// The strike is sharp, the dying is not: a tube fades over a few frames.
+			D.Target = FailingTubeLevel(D.Random, D.Timer, D.Phase, DeltaSeconds);
+			D.Level = FMath::Lerp(D.Level, D.Target, 1.f - FMath::Exp(-DeltaSeconds / (D.Target > D.Level ? 0.015f : 0.04f)));
+			D.Level = D.Level < 0.004f ? 0.f : D.Level;
 			break;
 		case FDriven::EKind::CRT:
 			// The picture's brightness jumps with the static, ~15 times a second.
@@ -267,19 +463,8 @@ void ALFMotelAmbience::Tick(float DeltaSeconds)
 			Apply(D);
 		}
 	}
-	// Keep the rain box round the camera: its floor 5 m below, snapped to 1 m so the streaks don't swim with every step.
-	if (Rain)
-	{
-		if (const APlayerController* PC = GetWorld()->GetFirstPlayerController(); PC && PC->PlayerCameraManager)
-		{
-			const FVector C = PC->PlayerCameraManager->GetCameraLocation();
-			const FVector Snap(FMath::GridSnap(C.X, 100.f), FMath::GridSnap(C.Y, 100.f), FMath::GridSnap(C.Z - 500.f, 100.f));
-			if (!Snap.Equals(GetActorLocation(), 1.f))
-			{
-				SetActorLocation(Snap);
-			}
-		}
-	}
+	TickTraffic(DeltaSeconds);
+	TickRain();
 }
 
 // ---------- Push doors (playtest round 4: the player went through room 205's door without it ever opening) ----------

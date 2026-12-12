@@ -11,7 +11,10 @@
 #include "Engine/Canvas.h"
 #include "Engine/Font.h"
 #include "Engine/Texture2D.h"
+#include "Bodycam/LFBodycamRigComponent.h"
+#include "Engine/TextureRenderTarget2D.h"
 #include "GameFramework/PlayerController.h"
+#include "Kismet/KismetRenderingLibrary.h"
 #include "UObject/ConstructorHelpers.h"
 
 ALFBodycamHUD::ALFBodycamHUD()
@@ -34,8 +37,13 @@ void ALFBodycamHUD::DrawHUD()
 	{
 		DrawRangeReadout(*Char);
 	}
+	ULFBodycamRigComponent* Rig = Char ? Char->FindComponentByClass<ULFBodycamRigComponent>() : nullptr;
 	if (!S->bShowOverlay)
 	{
+		if (Rig)
+		{
+			Rig->SetOverlayTexture(nullptr);
+		}
 		return;
 	}
 
@@ -56,8 +64,17 @@ void ALFBodycamHUD::DrawHUD()
 	const FDateTime Now = S->ClockStart + FTimespan::FromSeconds(Seconds);
 	const FString Line1 = Now.ToString(TEXT("%Y-%m-%d %H:%M:%S ")) + S->UtcOffset;
 	const FString Line2 = FString::Printf(TEXT("%s  %s"), *S->CameraId, *S->UnitId);
-	DrawOutlinedText(Line1, W - Margin, Margin, Scale, true);
-	DrawOutlinedText(Line2, W - Margin, Margin + LineH * 1.15f, Scale, true);
+	if (Rig && Rig->DrawsOverlayInVideo())
+	{
+		// Burned into the recorded 720p picture by the footage material, so the lens, the blur and the encoder's noise are
+		// the same for the text as for everything round it.
+		Rig->SetOverlayTexture(UpdateOverlayTexture(Line1, Line2, 720.f * S->OverlayTextHeight, 720.f * S->OverlayMargin));
+	}
+	else
+	{
+		DrawOutlinedText(Line1, W - Margin, Margin, Scale, true);
+		DrawOutlinedText(Line2, W - Margin, Margin + LineH * 1.15f, Scale, true);
+	}
 
 	if (!S->bShowRecIndicator)
 	{
@@ -91,6 +108,58 @@ void ALFBodycamHUD::DrawHUD()
 	// Single charge bar at ~70%, as in ArtRef/textures_and_ui/ui_bodycam_overlay_mockup.jpg.
 	const float Gap = T;
 	DrawBox(BatX + T + Gap, BatY + T + Gap, (BatW - 2.f * (T + Gap)) * 0.7f, BatH - 2.f * (T + Gap), White);
+}
+
+UTextureRenderTarget2D* ALFBodycamHUD::UpdateOverlayTexture(const FString& Line1, const FString& Line2, float LineH, float Margin)
+{
+	if (!MonoFont)
+	{
+		return nullptr;
+	}
+	// The top right 640x96 of a 1280x720 frame; M_FootageLook maps it the same way.
+	constexpr int32 TexW = 640, TexH = 96;
+	if (!OverlayRT)
+	{
+		OverlayRT = UKismetRenderingLibrary::CreateRenderTarget2D(this, TexW, TexH, RTF_RGBA8, FLinearColor::Black);
+	}
+	const FString Key = FString::Printf(TEXT("%s|%s|%.1f|%.1f"), *Line1, *Line2, LineH, Margin);
+	if (!OverlayRT || Key == OverlayDrawn)
+	{
+		return OverlayRT;
+	}
+	UKismetRenderingLibrary::ClearRenderTarget2D(this, OverlayRT, FLinearColor::Black);
+	UCanvas* C = nullptr;
+	FVector2D Size;
+	FDrawToRenderTargetContext Context;
+	UKismetRenderingLibrary::BeginDrawCanvasToRenderTarget(this, OverlayRT, C, Size, Context);
+	if (C)
+	{
+		const float Scale = LineH / FMath::Max(MonoFont->GetMaxCharHeight(), 1.f);
+		const FString* Lines[2] = { &Line1, &Line2 };
+		for (int32 Pass = 0; Pass < 2; ++Pass)
+		{
+			for (int32 i = 0; i < 2; ++i)
+			{
+				float TW = 0.f, TH = 0.f;
+				C->TextSize(MonoFont, *Lines[i], TW, TH, Scale, Scale);
+				const FVector2D At(TexW - Margin - TW, Margin + i * LineH * 1.15f);
+				// A thick face (two strikes) with a thin dark edge, like the cameras' bitmap font.
+				for (float dx = Pass == 0 ? -1.2f : 0.f; dx <= (Pass == 0 ? 2.f : 0.8f); dx += 0.7f)
+				{
+					for (float dy = Pass == 0 ? -1.2f : 0.f; dy <= (Pass == 0 ? 1.3f : 0.f); dy += 1.2f)
+					{
+						FCanvasTextItem Item(At + FVector2D(dx, dy), FText::FromString(*Lines[i]), MonoFont,
+							Pass == 0 ? FLinearColor(1.f, 0.f, 0.f) : FLinearColor(1.f, 1.f, 0.f));
+						Item.Scale = FVector2D(Scale, Scale);
+						C->DrawItem(Item);
+					}
+				}
+			}
+		}
+	}
+	UKismetRenderingLibrary::EndDrawCanvasToRenderTarget(this, Context);
+	OverlayDrawn = Key;
+	return OverlayRT;
 }
 
 void ALFBodycamHUD::DrawOutlinedText(const FString& Text, float X, float Y, float Scale, bool bRightAlign, const FLinearColor& Color)

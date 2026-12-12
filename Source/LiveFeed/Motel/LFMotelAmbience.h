@@ -8,8 +8,13 @@
 //   PushDoor a room door the player pushes open by walking into it (the door slab; its knob and plate carry
 //            PushDoorPart). It swings inward about its hinge, which the slab's centre is DoorHalfWidthCm from.
 // Glowing meshes are tagged like their lights; their M_MotelGlow "Emissive" follows the light's level.
-// Rain: thin streaks (M_MotelRain) in a box that follows the camera. They fall in the vertex shader, so there is no
-// per-frame work but moving the box; the material hides them under the roofs (actors tagged RainShelter, up to four).
+//   Traffic  a vehicle on the road past the lot: drives TrafficRunCm along its own X, then stays away for a while.
+//            Everything attached to it (wheels, lamps, headlight beam) goes with it.
+// Glowing tubes (M_MotelTube) also get "Level": 0-1, how well the arc is struck, for the glow along the tube.
+// Rain (2026-12-11): two shells of camera-facing streaks (M_MotelRain), a dense near one and a wide far one, and
+// splashes on the ground (M_MotelSplash). All of it moves in the vertex shader. The drops are lit in the material by up
+// to eight lights tagged RainLight and by the weapon light, strongest when the light is behind them, as in footage.
+// Both hide under the roofs and cars (actors tagged RainShelter, up to eight).
 #pragma once
 
 #include "CoreMinimal.h"
@@ -19,6 +24,7 @@
 class ULightComponent;
 class UMaterialInstanceDynamic;
 class UInstancedStaticMeshComponent;
+class USpotLightComponent;
 
 UCLASS()
 class LIVEFEED_API ALFMotelAmbience : public AActor
@@ -31,16 +37,30 @@ public:
 	UPROPERTY(EditAnywhere, Category="Motel|Rain")
 	bool bRain = true;
 
-	/** Streaks in the box round the camera; the box's size (X, Y, height), cm. */
+	/** Streaks in the near and the far box round the camera. */
 	UPROPERTY(EditAnywhere, Category="Motel|Rain", meta=(ClampMin="0", ClampMax="20000"))
-	int32 RainStreaks = 2500;
+	int32 RainStreaksNear = 2200;
+
+	UPROPERTY(EditAnywhere, Category="Motel|Rain", meta=(ClampMin="0", ClampMax="20000"))
+	int32 RainStreaks = 6500;
+
+	/** The two boxes' sizes (X, Y, height), cm. */
+	UPROPERTY(EditAnywhere, Category="Motel|Rain")
+	FVector RainBoxNear = FVector(900.f, 900.f, 700.f);
 
 	UPROPERTY(EditAnywhere, Category="Motel|Rain")
-	FVector RainBox = FVector(2400.f, 2400.f, 1200.f);
+	FVector RainBox = FVector(3600.f, 3600.f, 1500.f);
 
-	/** One streak: width and length, cm (a drop at ~9 m/s smeared over a 1/30 s night exposure is ~30 cm). */
+	/** One streak: width and length, cm (a 2 mm drop at ~8 m/s over a 1/40 s night exposure is ~20 cm). */
 	UPROPERTY(EditAnywhere, Category="Motel|Rain")
-	FVector2D RainStreakSize = FVector2D(0.35f, 32.f);
+	FVector2D RainStreakSize = FVector2D(0.22f, 20.f);
+
+	/** Splashes alive round the camera, and the square they are spread over, cm. */
+	UPROPERTY(EditAnywhere, Category="Motel|Rain", meta=(ClampMin="0", ClampMax="5000"))
+	int32 Splashes = 1100;
+
+	UPROPERTY(EditAnywhere, Category="Motel|Rain")
+	float SplashAreaCm = 1400.f;
 
 	/** Seconds between drop-out bursts of a flickering light (random in this range). */
 	UPROPERTY(EditAnywhere, Category="Motel|Lights")
@@ -59,6 +79,16 @@ public:
 
 	UPROPERTY(EditAnywhere, Category="Motel|Doors")
 	float DoorHalfWidthCm = 49.f;
+
+	/** Traffic: how far a vehicle drives, its speed range (cm/s) and the seconds between passes. */
+	UPROPERTY(EditAnywhere, Category="Motel|Traffic")
+	float TrafficRunCm = 36000.f;
+
+	UPROPERTY(EditAnywhere, Category="Motel|Traffic")
+	FVector2D TrafficSpeed = FVector2D(1150.f, 1700.f);
+
+	UPROPERTY(EditAnywhere, Category="Motel|Traffic")
+	FVector2D TrafficGapSeconds = FVector2D(4.f, 22.f);
 
 	/** A point rotated about a hinge by Degrees of yaw: exposed for tests. */
 	static FVector RotateAboutHinge(const FVector& Point, const FVector& Hinge, float Degrees);
@@ -81,6 +111,7 @@ private:
 		float Timer = 0.f;
 		int32 Phase = 0;     // Flicker: drop-outs left in the burst; Fail: the strike state
 		bool bDropped = false;
+		float Target = 1.f;  // where the arc is heading; Level follows it over a frame or two
 		float Level = 1.f;
 		enum class EKind : uint8 { Flicker, Fail, CRT } Kind = EKind::Flicker;
 	};
@@ -104,9 +135,38 @@ private:
 	void Apply(FDriven& D) const;
 	float AdvanceFlicker(FDriven& D, float Dt) const;
 
+	struct FTraffic
+	{
+		TWeakObjectPtr<AActor> Car;
+		FTransform Start;
+		float Along = 0.f;
+		float Speed = 0.f;
+		float Wait = 0.f;
+		FRandomStream Random;
+	};
+	TArray<FTraffic> Traffic;
+	void GatherTraffic();
+	void TickTraffic(float Dt);
+
+	void BuildRain();
+	void TickRain();
+	UInstancedStaticMeshComponent* AddRainLayer(const TCHAR* Name, UMaterialInterface* Mat, int32 Count, const FVector& Box, float BoundsScale);
+
+	/** The rain's instance layers (near streaks, far streaks, splashes), their boxes and materials. */
 	UPROPERTY(Transient)
-	TObjectPtr<UInstancedStaticMeshComponent> Rain;
+	TArray<TObjectPtr<UInstancedStaticMeshComponent>> RainLayers;
 
 	UPROPERTY(Transient)
-	TObjectPtr<UMaterialInstanceDynamic> RainMID;
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> RainMIDs;
+
+	TArray<FVector> RainBoxes;
+
+	struct FRainLight
+	{
+		TWeakObjectPtr<ULightComponent> Light;
+		float CandelaPerUnit = 0.f;
+		float Sent = -1.f;
+	};
+	TArray<FRainLight> RainLights;
+	TWeakObjectPtr<USpotLightComponent> WeaponLight;
 };

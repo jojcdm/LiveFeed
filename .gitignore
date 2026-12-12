@@ -46,3 +46,6 @@ Incoming/
 
 # City Sample Vehicles (Epic sample content from Fab, ~7.5 GB): local only, like the Fab downloads.
 Content/CitySampleVehicles/
+
+# Built on a copy of the MetaHuman officer body (Scripts/create_uniform_mesh.py rebuilds it): stays local like the MetaHumans.
+Content/LiveFeed/Bodycam/Uniform/SKM_DutyUniform.uasset

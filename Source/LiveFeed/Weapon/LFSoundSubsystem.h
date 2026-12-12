@@ -2,10 +2,12 @@
 //
 // One mono capsule on the chest, so every sound plays non-spatialised (no stereo panning, as on real BWC footage),
 // with level by distance from the camera (inverse distance), a speed-of-sound delay, and the mic chain:
-//   per voice: 150 Hz high-pass (the capsule and its wind filter), 15.5 kHz low-pass (the recorder's codec)
-//   submix /Game/LiveFeed/Audio/SM_BodycamMic (Scripts/import_asset_pack.py): -10 dB above ~3 kHz, then a limiter.
+//   per voice: a low-pass where something is in the way;
+//   submix /Game/LiveFeed/Audio/SM_BodycamMic: the whole recording chain (Source/LiveFeed/Audio/LFMicChain.h), 12 dB of gain
+//   included, which is why voices are mixed far down (PackLevel).
 // Sounds: Jack's CC0 asset pack (2026-12-10), cut into one-shots by Scripts/prepare_pack_audio.py. A set is every
-// /Game/LiveFeed/Audio/<Folder>/<Name>_NN that exists; a missing set is silent (gunshots, footsteps, foley: not yet).
+// /Game/LiveFeed/Audio/<Folder>/<Name>_NN that exists; a missing set is silent.
+// Shots, footsteps, handling and the beds: ULFBodycamAudioSubsystem, with clips from Scripts/synth_audio.py.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -39,6 +41,9 @@ public:
 	void PlayBrassLanding(const FVector& Pos, float SpeedCmS, bool bSoftFloor);
 	/** A round passing close to the camera (for suspects' shots, once they have guns). */
 	void PlayNearMiss(const FVector& Pos);
+	/** A sound on the officer himself (no distance): Set as "Folder/Name". "Foley/<kind>" is the Game Animation Sample's
+	 *  sneaker-on-concrete set, silent where that content is missing. */
+	void PlayOnOfficer(const FString& Set, float Volume, float PitchSpread, float DelaySeconds);
 
 	// The pieces, pure for the tests.
 	/** Level heard at the chest mic for a source DistCm away, 1 at RefCm or closer, inverse distance beyond, floor 2%. */
@@ -48,6 +53,8 @@ public:
 	/** The sound set for an impact: e.g. "Impacts/Impact_Drywall". Empty when there is no recording for it. */
 	static FString SetFor(ELFImpactSurface Surface, ELFBulletEventKind Kind);
 
+	/** Level of the pack's clips (peak -3 dBFS) ahead of the mic's gain. */
+	static constexpr float PackLevel = 0.3f;
 	static constexpr float MicHighPassHz = 150.f;
 	static constexpr float MicLowPassHz = 15500.f;
 

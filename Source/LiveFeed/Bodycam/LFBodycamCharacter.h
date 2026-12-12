@@ -9,6 +9,7 @@
 class ULFBodycamRigComponent;
 class ULFWeaponDynamicsComponent;
 class ULFMuzzleFlashComponent;
+class ULFGunMeshComponent;
 class ULFWeaponProfile;
 struct FLFShotInfo;
 class ULFBodycamSettings;
@@ -202,6 +203,10 @@ protected:
 	/** The pistol: a poseable mesh so the slide and magazine bones can move. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Weapon")
 	TObjectPtr<UPoseableMeshComponent> PistolMesh;
+
+	/** What is drawn of it: a skeletal mesh copying PistolMesh's bones (clean motion vectors). Made in SetupPistol. */
+	UPROPERTY(Transient)
+	TObjectPtr<ULFGunMeshComponent> PistolVisual;
 
 	/** The new magazine during a reload (LF-9): a second copy of the gun mesh showing only its magazine part, attached
 	 *  to the gun and moved by the support hand from the pouch into the magwell. Made in SetupPistol. */

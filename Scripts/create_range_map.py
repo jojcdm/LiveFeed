@@ -19,6 +19,9 @@ import unreal
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 import lf_bevel  # noqa: E402
+import range_set_dressing as dressing  # noqa: E402
+
+dressing.build_assets()
 
 DST = "/Game/LiveFeed/Maps/Lvl_Range"
 R = "/Game/LiveFeed/Range"
@@ -152,7 +155,9 @@ for i in range(6):
 # Side baffles: angled rubber-faced panels along both walls every 3 m.
 for x in range(300, 2700, 300):
     for side in (-1, 1):
-        box(f"SideBaffle_{x}_{'L' if side < 0 else 'R'}", (x, side * (HALF_W - 35), 150), (90, 8, 260), baffle,
+        # 2026-12-11 (R0-34): screwed-down boards with a seam, scuffs and worn edges; they were blank gradients up close.
+        panel = EAL.load_asset(f"{dressing.DRESS}/MI_Set_BafflePanel{(x // 300 * 2 + (side > 0)) % 4}")
+        box(f"SideBaffle_{x}_{'L' if side < 0 else 'R'}", (x, side * (HALF_W - 35), 150), (90, 8, 260), panel, bevel=0.6,
             rot=unreal.Rotator(roll=0.0, pitch=0.0, yaw=side * 30.0))
 # Overhead baffles: angled panels across the range, so a high shot can't leave it.
 for x in range(500, 2600, 400):
@@ -175,7 +180,14 @@ n = 0
 for x in range(-450, 2100, 300):
     for y in (-300, 0, 300):
         n += 1
-        box(f"Fixture_{n}", (x, y, HEIGHT - 3), (130, 18, 5), fixture_mat, tags=["RangeFixture"], shadow=False, collide=False)
+        for group, material in (("FixtureLens", "M_RangeFixture"), ("FixtureBody", dressing.M("White"))):
+            f = actors.spawn_actor_from_class(unreal.StaticMeshActor, unreal.Vector(x, y, HEIGHT))
+            f.set_actor_label(f"{group}_{n}")
+            f.static_mesh_component.set_static_mesh(EAL.load_asset(dressing.mesh_path(group, material)))
+            f.static_mesh_component.set_cast_shadow(False)
+            f.static_mesh_component.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
+            if group == "FixtureLens":
+                f.tags = [unreal.Name("RangeFixture")]
         lt = actors.spawn_actor_from_class(unreal.RectLight, unreal.Vector(x, y, HEIGHT - 8), unreal.Rotator(roll=0, pitch=-90, yaw=0))
         lt.set_actor_label(f"RangeLight_{n}")
         lt.tags = [unreal.Name("RangeLight")]
@@ -192,16 +204,8 @@ for x in range(-450, 2100, 300):
         # Shadows only from the lights over the shooter and the near targets (cost).
         c.set_editor_property("cast_shadows", -150 <= x <= 750)
 
-# Night mode keeps one dim green exit light at the rear wall.
-ex = actors.spawn_actor_from_class(unreal.PointLight, unreal.Vector(LENGTH_FRONT + 20, 300, 230), unreal.Rotator(0, 0, 0))
-ex.set_actor_label("NightLight_Exit")
-ex.tags = [unreal.Name("NightLight")]
-ec = ex.get_component_by_class(unreal.PointLightComponent)
-ec.set_editor_property("mobility", unreal.ComponentMobility.MOVABLE)
-ec.set_editor_property("intensity_units", unreal.LightUnits.LUMENS)
-ec.set_intensity(25.0)
-ec.set_light_color(unreal.LinearColor(0.2, 1.0, 0.3, 1.0))
-ec.set_editor_property("attenuation_radius", 600.0)
+# The props, and the light through and under the door: with the EXIT sign, all the dark room has (2026-12-11, R0-39, R0-45).
+dressing.dress(actors, FACING)
 
 # A little bounce so the corners aren't pure black (no sky indoors).
 sky = actors.spawn_actor_from_class(unreal.SkyLight, unreal.Vector(0, 0, 200))
@@ -222,5 +226,7 @@ mgr.set_actor_label("RangeManager")
 
 actors.spawn_actor_from_class(unreal.PlayerStart, unreal.Vector(-120, -75, 100), unreal.Rotator(0, 0, 0)).set_actor_label("PlayerStart")
 
+import lf_collision  # noqa: E402
+lf_collision.hold(actors)
 levels.save_current_level()
-unreal.log("RANGEMAP: saved %s (%d lights)" % (DST, n))
+unreal.log("LIVE FEED: RANGEMAP: saved %s (%d lights)" % (DST, n))

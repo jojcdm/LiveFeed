@@ -63,6 +63,27 @@ void ULFMetaHumanPoseComponent::SetOutfit(USkeletalMesh* OutfitMesh)
 	Outfit->SetVisibility(IsVisible());
 }
 
+void ULFMetaHumanPoseComponent::SetUniform(USkeletalMesh* UniformMesh)
+{
+	if (!UniformMesh || Uniform)
+	{
+		return;
+	}
+	Uniform = NewObject<USkeletalMeshComponent>(GetOwner() ? static_cast<UObject*>(GetOwner()) : static_cast<UObject*>(this), TEXT("DutyUniform"));
+	Uniform->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Uniform->SetGenerateOverlapEvents(false);
+	Uniform->SetOwnerNoSee(bOwnerNoSee);
+	Uniform->bCastHiddenShadow = bCastHiddenShadow;
+	Uniform->SetupAttachment(this);
+	Uniform->SetSkeletalMesh(UniformMesh);
+	if (GetWorld())
+	{
+		Uniform->RegisterComponent();
+	}
+	Uniform->SetLeaderPoseComponent(this);
+	Uniform->SetVisibility(IsVisible());
+}
+
 void ULFMetaHumanPoseComponent::SetAllMaterials(UMaterialInterface* Material)
 {
 	for (USkeletalMeshComponent* M : { static_cast<USkeletalMeshComponent*>(this), Outfit.Get() })
@@ -309,6 +330,10 @@ void ULFMetaHumanPoseComponent::FinalizeBoneTransform()
 		if (SourcePose.Num() == Src->GetSkinnedAsset()->GetRefSkeleton().GetNum())
 		{
 			CopyPose(GetEditableComponentSpaceTransforms(), SourcePose, Src->GetComponentTransform().GetRelativeTransform(GetComponentTransform()));
+			if (AfterCopy)
+			{
+				AfterCopy(GetSkinnedAsset()->GetRefSkeleton(), GetEditableComponentSpaceTransforms());
+			}
 		}
 	}
 	Super::FinalizeBoneTransform();

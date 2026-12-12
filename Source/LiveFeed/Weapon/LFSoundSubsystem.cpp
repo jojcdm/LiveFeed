@@ -7,6 +7,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Misc/PackageName.h"
 #include "Sound/SoundBase.h"
+#include "Sound/SoundSubmix.h"
 #include "TimerManager.h"
 
 float ULFSoundSubsystem::MicGain(float DistCm, float RefCm)
@@ -50,16 +51,23 @@ FLFSoundSet& ULFSoundSubsystem::Clips(const FString& Set)
 	{
 		return New;
 	}
-	for (int32 i = 1; i <= 16; ++i)
+	const bool bFoley = Folder == TEXT("Foley");
+	for (int32 i = 1; i <= 30; ++i)
 	{
-		const FString Asset = FString::Printf(TEXT("%s_%02d"), *Name, i);
-		const FString Package = FString::Printf(TEXT("/Game/LiveFeed/Audio/%s/%s"), *Folder, *Asset);
+		const FString Asset = bFoley ? FString::Printf(TEXT("Foley_fs_1p_sneaker_concrete_%s_%02d"), *Name, i) : FString::Printf(TEXT("%s_%02d"), *Name, i);
+		const FString Package = bFoley ? TEXT("/Game/Audio/Foley/SoundWaves/Sneaker/Concrete/") + Asset
+			: FString::Printf(TEXT("/Game/LiveFeed/Audio/%s/%s"), *Folder, *Asset);
 		if (!FPackageName::DoesPackageExist(Package))
 		{
 			break;
 		}
 		if (USoundBase* S = LoadObject<USoundBase>(nullptr, *(Package + TEXT(".") + Asset), nullptr, LOAD_NoWarn | LOAD_Quiet))
 		{
+			if (bFoley)
+			{
+				// Through the same mic as everything else (in memory only: the sample's asset is not changed on disk).
+				S->SoundSubmixObject = LoadObject<USoundSubmixBase>(nullptr, TEXT("/Game/LiveFeed/Audio/SM_BodycamMic.SM_BodycamMic"));
+			}
 			New.Clips.Add(S);
 		}
 	}
@@ -97,8 +105,8 @@ void ULFSoundSubsystem::PlayAt(const FString& Set, const FVector& Pos, float Vol
 	S.Last = Pick;
 	FVector Ear;
 	const float Dist = ListenerLocation(Ear) ? float(FVector::Dist(Ear, Pos)) : 0.f;
-	const float Gain = Volume * MicGain(Dist, RefCm);
-	if (Gain < 0.01f)
+	const float Gain = Volume * PackLevel * MicGain(Dist, RefCm);
+	if (Gain < 0.002f)
 	{
 		return;
 	}
@@ -109,10 +117,11 @@ void ULFSoundSubsystem::PlayAt(const FString& Set, const FVector& Pos, float Vol
 	{
 		return;
 	}
-	A->SetHighPassFilterEnabled(true);
-	A->SetHighPassFilterFrequency(MicHighPassHz);
-	A->SetLowPassFilterEnabled(true);
-	A->SetLowPassFilterFrequency(FMath::Min(LowPassHz, MicLowPassHz));
+	if (LowPassHz < MicLowPassHz)
+	{
+		A->SetLowPassFilterEnabled(true);
+		A->SetLowPassFilterFrequency(LowPassHz);
+	}
 	const float Delay = ArrivalDelay(Dist);
 	if (Delay < 0.004f)
 	{
@@ -129,6 +138,36 @@ void ULFSoundSubsystem::PlayAt(const FString& Set, const FVector& Pos, float Vol
 			Weak->Play();
 		}
 	}), Delay, false);
+}
+
+void ULFSoundSubsystem::PlayOnOfficer(const FString& Set, float Volume, float PitchSpread, float DelaySeconds)
+{
+	UWorld* World = GetWorld();
+	if (!World || World->IsNetMode(NM_DedicatedServer))
+	{
+		return;
+	}
+	if (DelaySeconds > 0.f)
+	{
+		FTimerHandle T;
+		World->GetTimerManager().SetTimer(T, FTimerDelegate::CreateWeakLambda(this, [this, Set, Volume, PitchSpread]()
+		{
+			PlayOnOfficer(Set, Volume, PitchSpread, 0.f);
+		}), DelaySeconds, false);
+		return;
+	}
+	FLFSoundSet& S = Clips(Set);
+	if (S.Clips.Num() == 0)
+	{
+		return;
+	}
+	int32 Pick = FMath::RandRange(0, S.Clips.Num() - 1);
+	if (S.Clips.Num() > 1 && Pick == S.Last)
+	{
+		Pick = (Pick + 1) % S.Clips.Num();
+	}
+	S.Last = Pick;
+	UGameplayStatics::PlaySound2D(World, S.Clips[Pick], Volume, FMath::FRandRange(1.f - PitchSpread, 1.f + PitchSpread));
 }
 
 void ULFSoundSubsystem::PlayImpact(const FVector& Pos, ELFImpactSurface Surface, ELFBulletEventKind Kind, float EnergyJ, const AActor* HitActor)

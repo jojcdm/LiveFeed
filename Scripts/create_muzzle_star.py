@@ -117,7 +117,19 @@ MEL.connect_material_expressions(scalar(mat, "FlashIntensity", 1.0, 100, 150), "
 m3 = MEL.create_material_expression(mat, unreal.MaterialExpressionMultiply, 400, 0)
 MEL.connect_material_expressions(m2, "", m3, "A")
 MEL.connect_material_expressions(scalar(mat, "Brightness", 5.0, 250, 150), "", m3, "B")
-MEL.connect_material_property(m3, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+# Relative to the camera's exposure, so the flame is as hot in the bright range as in a dark room (R0-37: at a fixed
+# luminance it vanished against the lit range). x3 clips the core and the petals' roots, not their tips.
+inv = MEL.create_material_expression(mat, unreal.MaterialExpressionEyeAdaptationInverse, 700, 0)
+gain = MEL.create_material_expression(mat, unreal.MaterialExpressionMultiply, 550, 0)
+gain.set_editor_property("const_b", 3.0)
+MEL.connect_material_expressions(m3, "", gain, "A")
+one = MEL.create_material_expression(mat, unreal.MaterialExpressionConstant, 550, 150)
+one.set_editor_property("r", 1.0)
+pins = [str(n) for n in MEL.get_material_expression_input_names(inv)]
+unreal.log(f"LIVE FEED: eye adaptation inverse pins {pins}")
+if not (MEL.connect_material_expressions(gain, "", inv, pins[0]) and MEL.connect_material_expressions(one, "", inv, pins[1])):
+    raise RuntimeError("MUZZLESTAR: exposure node not connected")
+MEL.connect_material_property(inv, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
 MEL.recompile_material(mat)
 EAL.save_loaded_asset(mat)
 unreal.log(f"MUZZLESTAR: saved {path}")

@@ -218,7 +218,19 @@ def build():
     MEL.connect_material_expressions(scalar(mat, "HideHands", 0.0, -700, 550), "", hide, "B")
     keep = MEL.create_material_expression(mat, unreal.MaterialExpressionOneMinus, -200, 500)
     MEL.connect_material_expressions(hide, "", keep, "")
-    MEL.connect_material_property(keep, "", unreal.MaterialProperty.MP_OPACITY_MASK)
+    # UniformOn = 1 (create_uniform_mesh.py sets it on MI_UniformGloved_MH): the body's own forearms, shins and feet are
+    # cut away too, so the bare foot and the skin-tight sleeve can't show through the duty uniform worn over them.
+    worn = custom(mat, """
+float sL = dot(P - WristL.xyz, normalize(DirL.xyz));
+float sR = dot(P - WristR.xyz, normalize(DirR.xyz));
+float arm = (sL > -22.0 && length(P - WristL.xyz) < 26.0) || (sR > -22.0 && length(P - WristR.xyz) < 26.0) ? 1.0 : 0.0;
+return Keep * (1.0 - UniformOn * max(arm, step(P.z, 60.0)));
+""", ["P", "WristL", "DirL", "WristR", "DirR", "Keep", "UniformOn"], unreal.CustomMaterialOutputType.CMOT_FLOAT1, 0, 500, "UnderUniform")
+    for pin, src in (("P", pre), ("WristL", vector(mat, "WristL", (17.0, 0.0, 90.0), -300, 650)), ("DirL", vector(mat, "DirL", (1.0, 0.0, -1.0), -300, 720)),
+                     ("WristR", vector(mat, "WristR", (-17.0, 0.0, 90.0), -300, 790)), ("DirR", vector(mat, "DirR", (-1.0, 0.0, -1.0), -300, 860)),
+                     ("Keep", keep), ("UniformOn", scalar(mat, "UniformOn", 0.0, -300, 930))):
+        MEL.connect_material_expressions(src, "", worn, pin)
+    MEL.connect_material_property(worn, "", unreal.MaterialProperty.MP_OPACITY_MASK)
 
     glove_col = lerp(mat, vector(mat, "GloveColor", (0.022, 0.022, 0.024), -500, -300),
                      vector(mat, "CuffColor", (0.035, 0.035, 0.038), -500, -200), cuff, -300, -250)
@@ -261,6 +273,9 @@ def build():
     MEL.set_material_instance_parent(mi, mat)
     # Deeper sleeve folds (2026-12-09, Jack's notes: the sleeves looked smooth).
     MEL.set_material_instance_scalar_parameter_value(mi, "Wrinkle", 4.2)
+    # The shirt in the trousers' navy: at 0.07-0.13 the belly came out paler than the asphalt under a lot lamp (2026-12-12).
+    MEL.set_material_instance_vector_parameter_value(mi, "Color", unreal.LinearColor(0.022, 0.026, 0.038, 1.0))
+    MEL.set_material_instance_vector_parameter_value(mi, "FuzzColor", unreal.LinearColor(0.02, 0.023, 0.032, 1.0))
     EAL.save_loaded_asset(mi)
     unreal.log(f"GLOVE: built {path} and {mi_path}")
 

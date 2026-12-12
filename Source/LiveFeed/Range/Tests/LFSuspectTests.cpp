@@ -14,6 +14,9 @@
 #include "Kismet/GameplayStatics.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "Range/LFTestSuspect.h"
+#include "Suspect/LFSuspectLab.h"
+#include "Suspect/LFSuspectMind.h"
+#include "Suspect/LFSuspectWounds.h"
 #include "Weapon/LFBallistics.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -211,6 +214,74 @@ bool FLFSuspectBullets::RunTest(const FString& Parameters)
 	AddInfo(FString::Printf(TEXT("chest hits to kill: %d"), Shots));
 	TestTrue(TEXT("dies after 2-4 chest hits"), S->IsDead() && Shots >= 2 && Shots <= 4);
 	TestTrue(TEXT("ragdoll"), S->GetBody()->IsSimulatingPhysics(TEXT("pelvis")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLFSuspectMindTest, "LiveFeed.Range.Suspect.LightAndGun",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FLFSuspectMindTest::RunTest(const FString& Parameters)
+{
+	const float Dt = 1.f / 30.f;
+	for (int32 Seed = 1; Seed <= 8; ++Seed)
+	{
+		FLFSuspectMind M;
+		M.Start(Seed);
+		FLFSuspectSenses S;
+		float Fastest = 0.f;
+		FLFSuspectPose Last = M.GetPose();
+		auto Run = [&](float Seconds)
+		{
+			for (float T = 0.f; T < Seconds; T += Dt)
+			{
+				M.Tick(Dt, S);
+				const FLFSuspectPose& P = M.GetPose();
+				Fastest = FMath::Max3(Fastest, FMath::Abs(P.LookYaw - Last.LookYaw) / Dt, FMath::Max(FMath::Abs(P.ArmL.Weight - Last.ArmL.Weight), FMath::Abs(P.ArmR.Weight - Last.ArmR.Weight)) / Dt);
+				Last = P;
+			}
+		};
+		Run(2.f);
+		TestEqual(TEXT("alone: calm"), int32(M.GetMood()), int32(ELFSuspectMood::Calm));
+		TestTrue(TEXT("alone: the arms hang"), M.GetPose().ArmL.Weight < 0.01f && M.GetPose().ArmR.Weight < 0.01f);
+		S.bOfficer = true;
+		S.LightInFace = 1.f;
+		Run(1.5f);
+		TestEqual(TEXT("lit: a hand against the light"), int32(M.GetMood()), int32(ELFSuspectMood::Shielding));
+		TestTrue(TEXT("one hand only"), FMath::Max(M.GetPose().ArmL.Weight, M.GetPose().ArmR.Weight) > 0.9f && FMath::Min(M.GetPose().ArmL.Weight, M.GetPose().ArmR.Weight) < 0.05f);
+		TestTrue(TEXT("he squints"), M.Squint > 0.8f);
+		S.bGunOnHim = true;
+		Run(M.SurrenderAfter + 1.6f);
+		TestTrue(TEXT("a gun on him: both hands up"), M.HandsUp() > 0.95f);
+		TestTrue(TEXT("hands at head height"), M.GetPose().ArmL.Hand.Z > 150.f && M.GetPose().ArmR.Hand.Z > 150.f);
+		S.bGunOnHim = false;
+		S.LightInFace = 0.f;
+		Run(3.f);
+		TestTrue(TEXT("they stay up for a while"), M.HandsUp() > 0.9f);
+		Run(9.f);
+		TestTrue(TEXT("and come down"), M.HandsUp() < 0.1f);
+		M.Hurt(FVector(-5.f, 12.f, 120.f));
+		Run(0.8f);
+		TestTrue(TEXT("a hit folds him over"), M.GetPose().Bend > 0.3f);
+		TestTrue(*FString::Printf(TEXT("nothing snaps (fastest %.1f/s)"), Fastest), Fastest < 7.f);
+	}
+	TestTrue(TEXT("a stain grows for seconds, then stops"), FLFSuspectWounds::Spread(0.f, 6.f) < 1.f && FLFSuspectWounds::Spread(5.f, 6.f) > 4.f && FLFSuspectWounds::Spread(60.f, 6.f) < 7.f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLFSuspectFallTest, "LiveFeed.Range.Suspect.FallsOnceAndStaysDown",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FLFSuspectFallTest::RunTest(const FString& Parameters)
+{
+	// The drop bench steps physics: the first line reads "... head rose X cm, ends Y cm up; ...".
+	const FString Line = ULFSuspectLab::DropTest(TEXT("spine_03"), 4.f, 0, false).Left(160);
+	FString Rest, Num;
+	if (!TestTrue(TEXT("bench ran"), Line.Split(TEXT("head rose "), nullptr, &Rest) && Rest.Split(TEXT(" cm"), &Num, &Rest)))
+	{
+		return false;
+	}
+	AddInfo(Line);
+	TestTrue(TEXT("the head does not come back up (the old ragdoll: 15 cm here)"), FCString::Atof(*Num) < 12.f);
+	Rest.Split(TEXT("ends "), nullptr, &Rest);
+	TestTrue(TEXT("he ends on the floor"), FCString::Atof(*Rest) < 30.f);
 	return true;
 }
 

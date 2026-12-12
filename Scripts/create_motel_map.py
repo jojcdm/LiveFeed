@@ -24,6 +24,7 @@ import unreal
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 import lf_bevel  # noqa: E402
+import motel_exterior as ext  # noqa: E402
 
 DST = "/Game/LiveFeed/Maps/Lvl_Motel_Slice"
 MOTEL = "/Game/LiveFeed/Motel"
@@ -159,6 +160,13 @@ def mi(parent, name, scalars=None, vectors=None, textures=None):
     return m
 
 
+# Painted stucco that was cream once, so the walls keep their own colour under the green tubes (realism round 1).
+ext.setup(globals())
+WALL_EXT = ext.surface_from(WALL_EXT, "MI_Ext_WallExt", "WhiteStucco", "WornPlasterWall", {"TileCm": 210, "Tile2Cm": 330, "Mix": 0.75,
+                            "Variation": 0.28, "Saturation": 0.8, "Grime": 1.0, "Streaks": 1.0, "Wet": 0.2}, (0.60, 0.50, 0.35))
+BEVELS[WALL_EXT.get_path_name()] = 1.5
+
+
 # NB: unreal.Rotator's positional order is (roll, pitch, yaw): always pass keywords.
 def rot(yaw=0.0, pitch=0.0, roll=0.0):
     return unreal.Rotator(roll=roll, pitch=pitch, yaw=yaw)
@@ -232,6 +240,13 @@ WATER_STAIN, RUST_DRIP, BURNS = (0, 0), (1, 0), (2, 0)
 BOOTS, COFFEE, SCUFFS = (0, 1), (1, 1), (2, 1)
 TAG_RED, TAG_BLUE, CRACKS = (0, 2), (1, 2), (2, 2)
 
+
+
+def surface_pole():
+    return mi(asset(f"{MOTEL}/M_MotelSurface"), "MI_Ext_Wood_Pole", {"NormalStrength": 0.0, "RoughnessMul": 0.9, "Streaks": 0.8, "Wet": 0.5,
+              "Variation": 0.25}, {"Tint": (0.12, 0.09, 0.065)})
+
+
 Z_UP, Z_ROOF, STOREY = 300.0, 600.0, 280.0
 WALK = 180.0
 ROOM = 400.0
@@ -241,8 +256,9 @@ ROOM = 400.0
 # ------------------------------------------------------------------------------------------------------------
 span("Lot", -1800, -2800, -20, 3200, 0, 0, ASPHALT)
 span("Lot_Back", -1800, 0, -20, -0.5, 1200, 0, ASPHALT)
-span("Desert", -9000, -9000, -40, 9000, 9000, -20, mi(asset(f"{MOTEL}/M_MotelSurface"), "MI_Motel_DesertDark",
-     {"NormalStrength": 0.0, "RoughnessMul": 0.95, "Wet": 0.6}, {"Tint": (0.06, 0.055, 0.05)}), shadow=False)
+ext.setup(globals())
+ext.build_materials()
+ext.background(ASPHALT, WALKWAY, surface_pole(), RAIL)
 # Faded parking stripes in front of wing A (paint, mostly worn away).
 STRIPE = mi(asset(f"{MOTEL}/M_MotelSurface"), "MI_Motel_StripePaint",
             {"NormalStrength": 0.0, "RoughnessMul": 0.6, "Wet": 1.0, "Puddle": 0.3, "PuddleScaleCm": 420, "Variation": 0.4},
@@ -279,33 +295,10 @@ def facade(label, origin, along, n_rooms, numbers, open_room=None, lit=()):
             seg("WinHead", 200, 360, 215, STOREY)
             # Window glass (dark, wet, glossy), some rooms lit behind drawn curtains.
             gx, gy = ox + dx * (u0 + 280) - nx * 8, oy + dy * (u0 + 280) - ny * 8
-            glow = 0.6 if num in lit else 0.0
+            glow = 2.2 if num in lit else 0.0
             g = mi(GLASS, f"MI_MotelGlass_{int(glow * 10)}", {"CurtainGlow": glow})
             box(f"{label}_{num}_Glass", (gx, gy, z0 + 155), (abs(dx) * 160 + abs(nx) * 2, abs(dy) * 160 + abs(ny) * 2, 120), g)
-            # Aluminium window frame and a centre mullion, proud of the glass (playtest round 4: the windows read as
-            # flat black voids).
-            for tag, du, dz, w, h in (("FrameTop", 0, 215 - 2.5, 164, 5), ("FrameBot", 0, 95 + 2.5, 164, 5),
-                                      ("FrameL", -80, 155, 4, 120), ("FrameR", 80, 155, 4, 120), ("Mullion", 0, 155, 3, 116)):
-                fx, fy = ox + dx * (u0 + 280 + du) - nx * 6, oy + dy * (u0 + 280 + du) - ny * 6
-                box(f"{label}_{num}_Win{tag}", (fx, fy, z0 + dz), (abs(dx) * w + abs(nx) * 4, abs(dy) * w + abs(ny) * 4, h),
-                    METAL, shadow=False, collide=False)
-            # Through-wall AC unit under the window.
-            ax, ay = ox + dx * (u0 + 280) + nx * 14, oy + dy * (u0 + 280) + ny * 14
-            box(f"{label}_{num}_AC", (ax, ay, z0 + 62), (abs(dx) * 66 + abs(nx) * 48, abs(dy) * 66 + abs(ny) * 48, 40), METAL)
-            box(f"{label}_{num}_ACGrille", (ax + nx * 24.5, ay + ny * 24.5, z0 + 62),
-                (abs(dx) * 58 + abs(nx) * 1, abs(dy) * 58 + abs(ny) * 1, 32), DARKMETAL, shadow=False, collide=False)
-            # PTAC detail (playtest round 4): angled discharge louvres over the grille, a wall sleeve flange, a control
-            # panel door on one side.
-            for k in range(6):
-                box(f"{label}_{num}_ACLouvre{k}", (ax + nx * 25.5, ay + ny * 25.5, z0 + 49 + k * 5.2),
-                    (abs(dx) * 56 + abs(nx) * 2.5, abs(dy) * 56 + abs(ny) * 2.5, 0.8), METAL,
-                    r=rot(roll=-25 * abs(dx), pitch=25 * abs(dy)), shadow=False, collide=False)
-            sx, sy = ox + dx * (u0 + 280) + nx * 1, oy + dy * (u0 + 280) + ny * 1
-            box(f"{label}_{num}_ACSleeve", (sx, sy, z0 + 62), (abs(dx) * 74 + abs(nx) * 2, abs(dy) * 74 + abs(ny) * 2, 48),
-                DARKMETAL, shadow=False, collide=False)
-            cpx, cpy = ox + dx * (u0 + 280 + 26) + nx * 24.8, oy + dy * (u0 + 280 + 26) + ny * 24.8
-            box(f"{label}_{num}_ACPanel", (cpx, cpy, z0 + 74), (abs(dx) * 10 + abs(nx) * 1, abs(dy) * 10 + abs(ny) * 1, 12),
-                METAL, shadow=False, collide=False)
+            ext.room_front(label, num, floor, origin, along, u0, z0, num == open_room)   # frame, sill, AC, door hardware, dirt
             # The door: hinge at u0 + 40, closed unless this is the open room.
             hx, hy = ox + dx * (u0 + 40) - nx * 6, oy + dy * (u0 + 40) - ny * 6
             yaw = math.degrees(math.atan2(dy, dx))
@@ -313,22 +306,16 @@ def facade(label, origin, along, n_rooms, numbers, open_room=None, lit=()):
             push = num == open_room
             a = math.radians(yaw + swing)
             cx, cy = hx + math.cos(a) * 49, hy + math.sin(a) * 49
-            door = box(f"{label}_{num}_Door", (cx, cy, z0 + 104), (98, 4.5, 207), DOOR, r=rot(yaw=yaw + swing),
+            door = box(f"{label}_{num}_Door", (cx, cy, z0 + 104), (98, 4.5, 207), ext.MATS["doors"][num * 7 % 4], r=rot(yaw=yaw + swing),
                        tags=["PushDoor"] if push else None)
             if push:
                 door.root_component.set_mobility(unreal.ComponentMobility.MOVABLE)
-            # Knob and number plate on the outside face.
-            kx, ky = hx + math.cos(a) * 88 + math.cos(a - math.pi / 2) * 4, hy + math.sin(a) * 88 + math.sin(a - math.pi / 2) * 4
-            knob = box(f"{label}_{num}_Knob", (kx, ky, z0 + 95), (5, 6, 5), DARKMETAL, r=rot(yaw=yaw + swing), shadow=False,
-                       collide=not push, tags=["PushDoorPart"] if push else None)
+            # Number plate on the outside face.
             px, py = hx + math.cos(a) * 49 + math.cos(a - math.pi / 2) * 3, hy + math.sin(a) * 49 + math.sin(a - math.pi / 2) * 3
             plate_cell = PLATE_CELLS[num]
             pm = mi(PANEL_MAT, f"MI_MotelPlate_{num}", {"CutBlack": 1.0, "Roughness": 0.45}, {"Cell": plate_cell}, {"Atlas": PLATES})
             box(f"{label}_{num}_Plate", (px, py, z0 + 160), (16, 1, 11), pm, r=rot(yaw=yaw + swing), shadow=False, collide=False,
                 tags=["PushDoorPart"] if push else None)
-            if push:
-                for part in (knob,):
-                    part.root_component.set_mobility(unreal.ComponentMobility.MOVABLE)
             # Frame trim round the door.
             for tag, ua, ub, za, zb in (("JambL", 34, 40, 0, 216), ("JambR", 140, 146, 0, 216), ("FrameTop", 34, 146, 210, 216)):
                 tx, ty = ox + dx * (u0 + (ua + ub) / 2) + nx * 1.5, oy + dy * (u0 + (ua + ub) / 2) + ny * 1.5
@@ -345,6 +332,7 @@ for i, n in enumerate(PLATE_ORDER):
     cx, cy = 0.137 + 0.242 * c, 0.172 + 0.328 * r
     PLATE_CELLS[n] = (cx - 0.112, cy - 0.105, cx + 0.112, cy + 0.105)
 
+ext.facade_materials(DOOR)
 facade("WingA", (0.0, 0.0), (1.0, 0.0), 4, [[101, 102, 103, 104], [201, 202, 203, 204]], lit=(102, 203))
 facade("WingB", (1600.0, 0.0), (0.0, -1.0), 2, [[105, 106], [205, 206]], open_room=205, lit=(106,))
 
@@ -361,7 +349,7 @@ span("A_Back", 0, 790, 0, 1600, 810, Z_ROOF, WALL_EXT)
 span("B_Back", 2400, -800, 0, 2420, 810, Z_ROOF, WALL_EXT)
 span("A_EndWest", -20, 0, 0, 0, 810, Z_ROOF, BLOCK)
 span("B_EndSouth", 1600, -820, 0, 2420, -800, Z_ROOF, WALL_EXT)
-span("Corner_Block", 1600, -10, 0, 2400, 10, Z_ROOF - 20, WALL_INT)
+span("Corner_Block", 1600, -10, 0, 2400, 10, Z_ROOF - 20, WALL_INT, tags=["LF_Mat_Concrete"])
 # Walkway ground slabs (curb 15 cm) and the upper walkways' slab already in the UpperSlab above.
 span("A_Sidewalk", -420, -WALK - 20, 0, 1420, 0, 15, WALKWAY)
 span("B_Sidewalk", 1420, -820, 0, 1600, 0, 15, WALKWAY)
@@ -370,9 +358,9 @@ span("B_Sidewalk", 1420, -820, 0, 1600, 0, 15, WALKWAY)
 span("A_WalkDeck", 0, -WALK, Z_UP, 1420, 0, Z_UP + 1.5, WALKWAY)
 span("B_WalkDeck", 1420, -800, Z_UP, 1600, 0, Z_UP + 1.5, WALKWAY)
 # Party walls of room 205 (the others are closed boxes behind their doors and glass).
-span("R205_WallN", 1600, -10, Z_UP, 2400, 10, Z_ROOF - 20, WALL_INT)
-span("R205_WallS", 1600, -410, Z_UP, 2400, -390, Z_ROOF - 20, WALL_INT)
-span("R205_WallBack", 2380, -400, Z_UP, 2400, 0, Z_ROOF - 20, WALL_INT)
+span("R205_WallN", 1600, -10, Z_UP, 2400, 10, Z_ROOF - 20, WALL_INT, tags=["LF_Mat_Concrete"])
+span("R205_WallS", 1600, -410, Z_UP, 2400, -390, Z_ROOF - 20, WALL_INT, tags=["LF_Mat_Concrete"])
+span("R205_WallBack", 2380, -400, Z_UP, 2400, 0, Z_ROOF - 20, WALL_INT, tags=["LF_Mat_Concrete"])
 # Ground-floor ceiling under room 205 / the rest of wing B is the UpperSlab; seal the closed rooms behind the facades.
 span("A_Interior_Seal", 0, 20, 0, 1600, 790, Z_ROOF - 20, WALL_INT, shadow=False)
 span("B_Interior_Seal_Low", 1620, -800, 0, 2400, 0, STOREY, WALL_INT, shadow=False)
@@ -387,34 +375,20 @@ for i, y in enumerate((-180, -490, -800)):
         span(f"PostB_{s}_{i}", 1422, y - 5 if y > -800 else y, z0, 1432, y + 5 if y > -800 else y + 10, z1, RAIL)
 
 # Upper walkway railing: posts, top and mid rails, close balusters (wing A from the stair head, wing B to its end).
-def railing(label, p0, p1, z0, height=100.0, spacing=12.0):
-    (x0, y0), (x1, y1) = p0, p1
-    L = math.hypot(x1 - x0, y1 - y0)
-    yaw = math.degrees(math.atan2(y1 - y0, x1 - x0))
-    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-    box(f"{label}_Top", (cx, cy, z0 + height), (L, 5, 4), RAIL, r=rot(yaw=yaw))
-    box(f"{label}_Mid", (cx, cy, z0 + 12), (L, 4, 3), RAIL, r=rot(yaw=yaw))
-    n = int(L // spacing)
-    for i in range(1, n):
-        t = i / n
-        box(f"{label}_Bal_{i}", (x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, z0 + (height + 12) / 2), (1.6, 1.6, height - 12), RAIL,
-            r=rot(yaw=yaw), shadow=True)
+def railing(label, mesh, p0, yaw):
+    ext.put(label, mesh, RAIL, (p0[0], p0[1], Z_UP), yaw, collide="complex")
 
 
-railing("RailA", (40, -WALK + 7), (1427, -WALK + 7), Z_UP)
-railing("RailB", (1427, -WALK + 7), (1427, -800), Z_UP)
-railing("RailB_End", (1427, -800), (1600, -800), Z_UP)
+railing("RailA", "SM_Railing_A", (40, -WALK + 7), 0)
+railing("RailB", "SM_Railing_B", (1427, -WALK + 7), -90)
+railing("RailB_End", "SM_Railing_BEnd", (1427, -800), 0)
 
 # ------------------------------------------------------------------------------------------------------------
 # The west stair: 18 risers of 16.7 cm, treads 22 cm, X -400..0, Y -150..-30, block wall on its left.
 # ------------------------------------------------------------------------------------------------------------
 N_STEPS = 18
 RISE, RUN = Z_UP / N_STEPS, 400.0 / N_STEPS
-for i in range(N_STEPS):
-    x0 = -400 + i * RUN
-    span(f"Step_{i:02d}", x0, -160, 0, 0 if i == N_STEPS - 1 else x0 + RUN + 2, -20, RISE * (i + 1), STAIRS)
-    # Nosing (playtest round 1): a worn dark steel edge on each tread, so from the top the flight reads as steps, not a ramp.
-    span(f"Step_{i:02d}_Nosing", x0 - 0.5, -158, RISE * (i + 1) - 2.5, x0 + 4, -22, RISE * (i + 1) + 0.4, RAIL)
+ext.stairs(N_STEPS, RISE, RUN, STAIRS)
 span("Stair_Head", 0, -160, STOREY, 40, -20, Z_UP, STAIRS)
 span("Stair_Wall", -420, -20, 0, 0, 0, Z_UP + 110, BLOCK)
 span("Stair_Wall_Cap", -425, -24, Z_UP + 110, 0, 4, Z_UP + 118, WALKWAY)
@@ -431,95 +405,23 @@ box("Stair_Handrail_Mid", (-200, -155.5, Z_UP / 2 + 48), (L, 3, 3), RAIL, r=rot(
 decal("Decal_Tag1", (-260, -21, 190), rot(yaw=-90), (6, 70, 55), TAG_RED, opacity=0.8)
 decal("Decal_Tag2", (-120, -21, 300), rot(yaw=-90), (6, 60, 45), TAG_BLUE, opacity=0.7)
 decal("Decal_StairRust", (-40, -21, 360), rot(yaw=-90), (6, 30, 70), RUST_DRIP, opacity=0.8)
-decal("Decal_StairBoots", (-180, -90, 140), rot(pitch=-90), (30, 40, 25), BOOTS, opacity=0.6)
 decal("Decal_StairStain", (-330, -21, 80), rot(yaw=-90), (6, 80, 60), WATER_STAIN, opacity=0.7)
 
 # ------------------------------------------------------------------------------------------------------------
-# Room 205: X 1620..2380, Y -390..-10, Z 300..580. Bathroom at the back right: X 2100..2380, Y -390..-170.
+# Room 205: X 1620..2380, Y -390..-10, Z 300..580. Bathroom at the back right. Built by Scripts/motel_room205.py, after
+# the light helpers below.
 # ------------------------------------------------------------------------------------------------------------
 Z0 = Z_UP
-span("R205_Carpet", 1620, -390, Z0, 2100, -10, Z0 + 1, CARPET)
-span("R205_CarpetBack", 2100, -170, Z0, 2380, -10, Z0 + 1, CARPET)
-span("R205_Ceiling", 1620, -390, Z_ROOF - 22, 2380, -10, Z_ROOF - 20, CEILING)
-# Wood wainscot to 1 m, stained plaster above (the party walls' own material).
-span("R205_Wainscot_N", 1620, -11, Z0, 2380, -9, Z0 + 100, WAINSCOT, shadow=False)
-span("R205_Wainscot_S", 1620, -391, Z0, 2100, -389, Z0 + 100, WAINSCOT, shadow=False)
-span("R205_Wainscot_Back", 2378, -170, Z0, 2380, -10, Z0 + 100, WAINSCOT, shadow=False)
-# Bathroom partition with its doorway (Y -300..-220), and the wall along Y = -170.
-span("Bath_Wall_X1", 2095, -390, Z0, 2105, -300, Z_ROOF - 20, WALL_INT)
-span("Bath_Wall_X2", 2095, -220, Z0, 2105, -165, Z_ROOF - 20, WALL_INT)
-span("Bath_Wall_X3", 2095, -300, Z0 + 205, 2105, -220, Z_ROOF - 20, WALL_INT)
-span("Bath_Wall_Y", 2095, -175, Z0, 2380, -165, Z_ROOF - 20, WALL_INT)
-span("Bath_Floor", 2105, -390, Z0, 2380, -175, Z0 + 1, BATH_FLOOR)
-span("Bath_Tile_Wainscot", 2105, -389, Z0, 2380, -388, Z0 + 130, PORCELAIN, shadow=False)
-# Bathroom door, half open inwards; toilet, sink, tub.
-# Hinged on the doorway's Y = -220 jamb, swung 60 deg into the bathroom (it stood free in the middle of the opening).
-box("Bath_Door", (2136.6, -240, Z0 + 101), (4, 80, 200), WALL_INT, r=rot(yaw=60))
-span("Bath_Jamb_Hinge", 2095, -222, Z0, 2106, -219, Z0 + 205, PANEL, shadow=False)
-span("Bath_Jamb_Latch", 2095, -301, Z0, 2106, -298, Z0 + 205, PANEL, shadow=False)
-span("Toilet_Bowl", 2300, -385, Z0, 2350, -335, Z0 + 40, PORCELAIN)
-span("Toilet_Tank", 2300, -390, Z0 + 40, 2350, -372, Z0 + 78, PORCELAIN)
-span("Toilet_Seat", 2298, -384, Z0 + 40, 2352, -330, Z0 + 43, PORCELAIN)
-span("Sink", 2150, -390, Z0 + 78, 2210, -345, Z0 + 92, PORCELAIN)
-span("Sink_Pedestal", 2170, -380, Z0, 2190, -365, Z0 + 78, PORCELAIN)
-span("Mirror", 2150, -389, Z0 + 120, 2210, -387, Z0 + 185, GLASS, shadow=False, tags=["Mirror"])   # its own break sound
-span("Tub_Base", 2230, -280, Z0, 2380, -180, Z0 + 52, PORCELAIN)
-span("Tub_Rail", 2230, -282, Z0 + 195, 2380, -278, Z0 + 198, DARKMETAL, shadow=False)
-span("Tub_Curtain", 2232, -281, Z0 + 60, 2300, -279, Z0 + 195, mi(asset(f"{MOTEL}/M_MotelSurface"), "MI_Motel_Curtain",
-     {"NormalStrength": 0.0, "RoughnessMul": 0.7, "Grime": 1.0, "Streaks": 1.0, "FloorEveryCm": 300, "FloorZ0": 300},
-     {"Tint": (0.55, 0.6, 0.52)}), shadow=True)
-decal("Decal_BathStain", (2240, -389, Z0 + 230), rot(yaw=90), (6, 90, 70), WATER_STAIN, opacity=0.85)
-decal("Decal_BathCrack", (2380 - 1, -260, Z0 + 170), rot(yaw=180), (6, 70, 60), CRACKS, opacity=0.6)
-# Bed against the north wall, nightstand, dresser and CRT, overturned chair, clutter, curtains.
-span("Bed_Frame", 1830, -215, Z0, 1990, -12, Z0 + 32, PANEL)
-span("Bed_Headboard", 1825, -16, Z0, 1995, -10, Z0 + 105, WAINSCOT)
-span("Bed_Mattress", 1835, -212, Z0 + 32, 1985, -16, Z0 + 56, MATTRESS)
-box("Bed_Blanket", (1895, -150, Z0 + 59), (125, 140, 7), BEDSPREAD, r=rot(yaw=12, roll=4))
-box("Bed_Pillow", (1880, -45, Z0 + 62), (55, 32, 12), MATTRESS, r=rot(yaw=-8))
-# Made up (playtest round 4: it read as a stone slab): a top sheet turned down over the spread, the spread draped
-# over both sides and the foot, a second pillow.
-span("Bed_Sheet", 1838, -95, Z0 + 56, 1982, -20, Z0 + 57.5, MATTRESS)
-span("Bed_Spread", 1832, -214, Z0 + 56.5, 1988, -90, Z0 + 59, BEDSPREAD)
-span("Bed_Spread_L", 1829, -214, Z0 + 22, 1833, -60, Z0 + 59, BEDSPREAD)
-span("Bed_Spread_R", 1987, -214, Z0 + 22, 1991, -60, Z0 + 59, BEDSPREAD)
-span("Bed_Spread_Foot", 1829, -218, Z0 + 22, 1991, -214, Z0 + 59, BEDSPREAD)
-box("Bed_Pillow2", (1945, -42, Z0 + 62), (55, 32, 13), MATTRESS, r=rot(yaw=5, roll=-6))
-span("Nightstand", 2000, -60, Z0, 2050, -14, Z0 + 58, PANEL)
-span("Lamp_Base", 2015, -45, Z0 + 58, 2025, -35, Z0 + 98, DARKMETAL)
-box("Lamp_Shade", (2020, -40, Z0 + 106), (28, 28, 22), mi(GLOW, "MI_MotelGlow_Shade", {"Emissive": 3.0}, {"Color": (1.0, 0.62, 0.3)}),
-    r=rot(roll=8), shadow=False, mesh=CYL)
-span("Dresser", 1880, -390, Z0, 2040, -345, Z0 + 78, PANEL)
-span("CRT_Body", 1915, -385, Z0 + 78, 1985, -340, Z0 + 135, mi(asset(f"{MOTEL}/M_MotelSurface"), "MI_Motel_TVPlastic",
-     {"NormalStrength": 0.0, "RoughnessMul": 0.45, "Variation": 0.05}, {"Tint": (0.06, 0.055, 0.05)}))
-box("CRT_Screen", (1950, -339.4, Z0 + 107), (56, 1, 42), CRT, r=rot(yaw=180), shadow=False, collide=False)
-box("Duffel", (2010, -368, Z0 + 92), (50, 28, 28), mi(asset(f"{MOTEL}/M_MotelSurface"), "MI_Motel_Duffel",
-    {"NormalStrength": 0.0, "RoughnessMul": 0.8, "Variation": 0.1}, {"Tint": (0.04, 0.045, 0.05)}), r=rot(yaw=6), mesh=CYL)
-box("Chair_Seat", (1760, -270, Z0 + 24), (45, 45, 5), PANEL, r=rot(yaw=25, roll=90))
-box("Chair_Back", (1745, -250, Z0 + 25), (45, 5, 45), PANEL, r=rot(yaw=25, roll=90))
-for i, (x, y, w, d, h, yaw) in enumerate(((1700, -120, 22, 16, 9, 30), (1735, -90, 12, 12, 14, -10), (1680, -200, 30, 20, 6, 70),
-                                         (2060, -120, 25, 18, 8, 15), (1790, -330, 14, 14, 16, 0))):
-    box(f"Clutter_{i}", (x, y, Z0 + h / 2 + 1), (w, d, h), MATTRESS if i % 2 else FABRIC, r=rot(yaw=yaw))
-span("Curtain_L", 1622, -215, Z0 + 20, 1628, -195, Z0 + 230, FABRIC)
-span("Curtain_R", 1622, -335, Z0 + 20, 1628, -285, Z0 + 230, FABRIC)
-decal("Decal_CarpetStain", (1760, -150, Z0 + 2), rot(pitch=-90), (10, 60, 50), COFFEE, tint=(0.35, 0.27, 0.18), opacity=0.4)   # round 4 review: read as a white ring rug
-decal("Decal_WallStain", (1700, -11, Z0 + 200), rot(yaw=-90), (6, 90, 80), WATER_STAIN, opacity=0.75)
-decal("Decal_Burns", (2010, -38, Z0 + 59), rot(pitch=-90), (6, 14, 14), BURNS, opacity=0.8)
 
 # ------------------------------------------------------------------------------------------------------------
 # The lot: ice and soda machines in the corner, a dumpster, the sign.
 # ------------------------------------------------------------------------------------------------------------
 span("IceMachine", 1440, -150, 15, 1515, -80, 190, mi(asset(f"{MOTEL}/M_MotelSurface"), "MI_Motel_Machine",
      {"NormalStrength": 0.0, "RoughnessMul": 0.5, "Grime": 0.8, "Streaks": 0.6}, {"Tint": (0.6, 0.6, 0.58)}))
-box("IceMachine_Panel", (1439, -115, 150), (1, 50, 40), mi(GLOW, "MI_MotelGlow_Ice", {"Emissive": 4.0}, {"Color": (0.7, 0.85, 1.0)}),
-    shadow=False, collide=False)
 span("SodaMachine", 1440, -260, 15, 1520, -170, 200, mi(asset(f"{MOTEL}/M_MotelSurface"), "MI_Motel_Soda",
      {"NormalStrength": 0.0, "RoughnessMul": 0.35, "Grime": 0.6}, {"Tint": (0.45, 0.03, 0.03)}))
-box("SodaMachine_Front", (1439, -215, 120), (1, 70, 150), mi(GLOW, "MI_MotelGlow_Soda", {"Emissive": 6.0}, {"Color": (1.0, 0.9, 0.85)}),
-    shadow=False, collide=False)
-span("Dumpster", 2150, -1350, 0, 2350, -1180, 130, pick4k("MI_Motel4K_Dumpster", mi(asset(f"{MOTEL}/M_MotelSurface"), "MI_Motel_Dumpster",
-     {"NormalStrength": 0.0, "RoughnessMul": 0.6, "Wet": 0.7, "Grime": 1.0, "Streaks": 1.0, "FloorEveryCm": 1000},
-     {"Tint": (0.06, 0.12, 0.07)})))
-box("Dumpster_Lid", (2250, -1265, 133), (205, 175, 6), RUBBER, r=rot(roll=-6))
+ext.machine_fronts()
+ext.dumpster(2250, -1265, 0)
 # The sign: a pole and a lit face (Jack's sign art), standing at the lot's front corner.
 span("Sign_Pole", -1020, -1810, 0, -980, -1790, 640, RAIL)
 span("Sign_Pole2", -620, -1810, 0, -580, -1790, 640, RAIL)
@@ -527,16 +429,8 @@ sign_mi = mi(PANEL_MAT, "MI_MotelSign", {"Glow": 0.8, "Roughness": 0.5}, {"Cell"
 box("Sign_Face", (-800, -1800, 760), (520, 26, 290), sign_mi, r=rot(yaw=0))
 
 # ------------------------------------------------------------------------------------------------------------
-# Walkway grime (2026-12-09 look pass): boot scuffs, spills and water stains along both walkways and the sidewalk,
-# so the concrete reads as a used, dirty motel deck rather than a clean pale slab.
-import random as _rnd
-_g = _rnd.Random(205)
-for level, zf in (("Low", 15.0), ("Up", Z_UP)):
-    for k, x in enumerate(range(60, 1400, 170)):
-        cell = (BOOTS, SCUFFS, COFFEE, WATER_STAIN)[_g.randrange(4)]
-        w = _g.uniform(70, 140)
-        decal(f"Decal_Walk{level}_{k}", (x + _g.uniform(-40, 40), _g.uniform(-150, -30), zf + 2), rot(pitch=-90, yaw=_g.uniform(0, 360)),
-              (10, w, w * _g.uniform(0.5, 0.9)), cell, tint=(0.55, 0.55, 0.55), opacity=round(_g.uniform(0.5, 0.8), 1))
+# Walkway, stair and lot marks at human scale (R0-06, R0-31).
+ext.floor_marks()
 
 # Lights. Practical sources only (the art pack): sodium lamps, failing fluorescents under the walkways, the neon
 # sign, the machines, the room's lamp, CRT and bathroom tube. Tags: Flicker / Fail / CRT drive ALFMotelAmbience.
@@ -553,14 +447,7 @@ def with_ies(p, profile):
         p["ies_texture"] = profile
     return p
 FLUO = (0.70, 1.0, 0.58)   # 2026-12-09 look pass: old magnetic-ballast tubes read green on the bodycam (was 0.86, 1, 0.78)
-for i, (x, y) in enumerate(((-150, -1350), (1150, -1700), (2700, -600))):
-    span(f"Lamp_Pole_{i}", x - 7, y - 7, 0, x + 7, y + 7, 820, RAIL)
-    span(f"Lamp_Arm_{i}", x - 4, y, 810, x + 4, y + 120, 818, RAIL)
-    box(f"Lamp_Head_{i}", (x, y + 125, 806), (45, 28, 10), mi(GLOW, "MI_MotelGlow_Sodium", {"Emissive": 40.0}, {"Color": SODIUM}),
-        shadow=False, collide=False)
-    light(unreal.SpotLight, f"Sodium_{i}", (x, y + 125, 798), rot(pitch=-90), lumens=40000.0, color=SODIUM, radius=3200.0,
-          tags=["Flicker"] if i == 1 else None, **with_ies(dict(outer_cone_angle=78.0, inner_cone_angle=30.0, source_radius=10.0,
-          volumetric_scattering_intensity=1.5), IES_COBRA))
+ext.lights(RAIL, WALKWAY, IES_COBRA)
 # Walkway fixtures under each overhang (both storeys), one per room; some flicker, one dead.
 n = 0
 spots = [(1, x + 210, -95, 0) for x in range(0, 1600, 400)] + [(2, 1515, -(y + 210), 90) for y in range(0, 800, 400)]
@@ -568,15 +455,11 @@ for wing, x, y, yaw in spots:
     for z, s in ((STOREY - 2, "Low"), (Z_ROOF - 22, "Up")):
         n += 1
         tag = ["Flicker", f"G{n}"] if n in (2, 3, 6, 9, 10) else (["Dead"] if n == 11 else None)
-        tube = mi(GLOW, "MI_MotelGlow_Tube", {"Emissive": 25.0}, {"Color": FLUO})
-        box(f"Tube_{n}", (x, y, z - 3), (60, 8, 4), tube, r=rot(yaw=yaw), shadow=False, collide=False, tags=tag)
-        span(f"TubeHousing_{n}_", x - 4, y - 4, z - 1, x + 4, y + 4, z, DARKMETAL, shadow=False, collide=False)
-        light(unreal.RectLight, f"Fluo_{n}", (x, y, z - 6), rot(pitch=-90, yaw=yaw), lumens=500.0, kelvin=3800.0, color=FLUO,
-              radius=900.0, tags=tag, **with_ies(dict(source_width=60.0, source_height=8.0, barn_door_angle=80.0), IES_T8_WET))
+        ext.walkway_tube(n, x, y, z, yaw, tag, ext.MATS["alu"], IES_T8_WET)
 # Stair: a caged bulb on the wall at the landing.
 box("StairBulb", (-30, -26, Z_UP + 210), (12, 12, 16), mi(GLOW, "MI_MotelGlow_Bulb", {"Emissive": 30.0}, {"Color": (1.0, 0.8, 0.55)}),
     shadow=False, collide=False)
-light(unreal.PointLight, "StairBulb_Light", (-30, -45, Z_UP + 205), lumens=1400.0, kelvin=2900.0, radius=800.0, source_radius=4.0,
+light(unreal.PointLight, "StairBulb_Light", (-30, -45, Z_UP + 205), lumens=1400.0, kelvin=2900.0, radius=800.0, source_radius=10.0, shadow_resolution_scale=3.0,
       tags=["Flicker"])
 # The sign's neon wash and the vacancy glow, the machines' light.
 light(unreal.RectLight, "Sign_Wash", (-800, -1760, 760), rot(yaw=90), lumens=2500.0, color=(0.45, 0.85, 1.0), radius=1600.0,
@@ -587,30 +470,12 @@ light(unreal.RectLight, "Soda_Glow", (1420, -215, 120), rot(yaw=180), lumens=500
       source_width=70.0, source_height=150.0, shadows=False)
 light(unreal.RectLight, "Ice_Glow", (1420, -115, 150), rot(yaw=180), lumens=150.0, color=(0.7, 0.85, 1.0), radius=400.0,
       source_width=50.0, source_height=40.0, shadows=False)
-# Room 205: the bedside lamp, the CRT, the bathroom's failing tube.
-light(unreal.PointLight, "R205_Lamp", (2020, -40, Z0 + 104), lumens=800.0, kelvin=2600.0, radius=700.0, source_radius=8.0)
-light(unreal.RectLight, "R205_CRT", (1950, -330, Z0 + 107), rot(yaw=90), lumens=120.0, color=(0.75, 0.85, 1.0), radius=600.0,
-      source_width=50.0, source_height=38.0, tags=["CRT"])
-box("Bath_Tube", (2240, -280, Z_ROOF - 25), (90, 10, 4), mi(GLOW, "MI_MotelGlow_Tube", {"Emissive": 25.0}, {"Color": FLUO}),
-    shadow=False, collide=False, tags=["Fail", "G900"])
-light(unreal.RectLight, "Bath_Fluo", (2240, -280, Z_ROOF - 30), rot(pitch=-90), lumens=1500.0, kelvin=3800.0, color=FLUO,
-      radius=700.0, tags=["Fail", "G900"], **with_ies(dict(source_width=90.0, source_height=10.0, barn_door_angle=85.0), IES_T8_ENCL))
+# Room 205 and its bathroom: walls behind the finishes, props and lights.
+import motel_room205  # noqa: E402
+motel_room205.build(globals())
 
-# Night sky: a faint moon behind cloud, a dark atmosphere, a little sky fill, wet haze for the lamps' cones.
-moon = actors.spawn_actor_from_class(unreal.DirectionalLight, unreal.Vector(0, 0, 2000), rot(pitch=-40, yaw=130))
-moon.set_actor_label("Moon")
-mc = moon.get_component_by_class(unreal.DirectionalLightComponent)
-mc.set_editor_property("mobility", unreal.ComponentMobility.MOVABLE)
-mc.set_intensity(0.08)   # lux: a moon behind rain cloud
-mc.set_light_color(unreal.LinearColor(0.65, 0.75, 1.0, 1.0))
-mc.set_editor_property("atmosphere_sun_light", True)
-actors.spawn_actor_from_class(unreal.SkyAtmosphere, unreal.Vector(0, 0, 0)).set_actor_label("SkyAtmosphere")
-sky = actors.spawn_actor_from_class(unreal.SkyLight, unreal.Vector(0, 0, 500))
-sky.set_actor_label("SkyLight")
-sc = sky.get_component_by_class(unreal.SkyLightComponent)
-sc.set_editor_property("mobility", unreal.ComponentMobility.MOVABLE)
-sc.set_editor_property("real_time_capture", True)
-sc.set_intensity(1.2)
+# Night sky: low rain cloud lit by the town (R0-11, R0-12). It is also the ambient light, through the sky light.
+ext.sky()
 fog = actors.spawn_actor_from_class(unreal.ExponentialHeightFog, unreal.Vector(0, 0, -50))
 fog.set_actor_label("RainHaze")
 fc = fog.get_component_by_class(unreal.ExponentialHeightFogComponent)
@@ -710,12 +575,14 @@ def park_car(bp_path, x, nose_in, jitter, n):
                 p = p.get_editor_property("parent") if isinstance(p, unreal.MaterialInstance) else None
             if CAR_WINDOW and "M_veh_window" in chain:
                 m = CAR_WINDOW
+            else:
+                m = ext.car_material(m, chain, n)   # wet paint with road grime, its own number plate
             smc.set_material(i, m)
         try:   # the paint colour and grime the traffic system packs into custom primitive data
             smc.set_editor_property("custom_primitive_data", c.get_editor_property("custom_primitive_data"))
         except Exception:
             pass
-        a.tags = [unreal.Name("ParkedCar")]
+        a.tags = [unreal.Name(t) for t in (("ParkedCar", "RainShelter") if c.get_name() == "SM_Frame" else ("ParkedCar",))]
         made += 1
         N_ACTORS[0] += 1
     actors.destroy_actor(tmp)
@@ -728,5 +595,7 @@ for _n, (_bp, _x, _in, _j) in enumerate(CARS):
 
 actors.spawn_actor_from_class(unreal.PlayerStart, unreal.Vector(-560, -90, 100), rot(yaw=0)).set_actor_label("PlayerStart")
 
+import lf_collision  # noqa: E402
+lf_collision.hold(actors)
 levels.save_current_level()
 unreal.log("MOTELMAP: saved %s (%d meshes)" % (DST, N_ACTORS[0]))

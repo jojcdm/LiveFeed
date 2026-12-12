@@ -1,4 +1,4 @@
-﻿#include "Range/LFTestSuspect.h"
+#include "Range/LFTestSuspect.h"
 
 #include "Animation/AnimationAsset.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -9,6 +9,15 @@
 #include "PhysicsEngine/PhysicalAnimationComponent.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Bodycam/LFMetaHumanPoseComponent.h"
+#include "EngineUtils.h"
+#include "Animation/AnimSequenceBase.h"
+#include "Bodycam/LFBodycamCharacter.h"
+#include "Components/SpotLightComponent.h"
+#include "Suspect/LFSuspectAnim.h"
+#include "GroomAsset.h"
+#include "GroomBindingAsset.h"
+#include "GroomComponent.h"
+#include "Materials/MaterialInterface.h"
 
 ALFTestSuspect::ALFTestSuspect()
 {
@@ -49,11 +58,107 @@ ALFTestSuspect::ALFTestSuspect()
 	MetaHumanOutfitMesh = TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(FString(MH) + TEXT("Clothing/MH_Officer_Outfits.MH_Officer_Outfits")));
 	MetaHumanFaceMesh = TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(FString(MH) + TEXT("Face/SKM_MH_Officer_FaceMesh.SKM_MH_Officer_FaceMesh")));
 	MetaHumanBlueprint = TSoftClassPtr<AActor>(FSoftObjectPath(FString(MH) + TEXT("BP_MH_Officer.BP_MH_Officer_C")));
+	const TCHAR* Male = TEXT("/Game/MetaHumans/Common/Male/Medium/NormalWeight/");
+	DressedBodyMesh = TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(TEXT("/Game/MetaHumans/Kellan/Male/Medium/NormalWeight/Body/m_med_nrw_body.m_med_nrw_body")));
+	TopMesh = TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(FString(Male) + TEXT("Tops/Hoodie/Meshes/m_med_nrw_top_hoodie_nrm_High.m_med_nrw_top_hoodie_nrm_High")));
+	LegsMesh = TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(FString(Male) + TEXT("Bottoms/Cargopants/m_med_nrw_btm_cargopants_High.m_med_nrw_btm_cargopants_High")));
+	FeetMesh = TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(FString(Male) + TEXT("Shoes/RunningShoes/m_med_nrw_shs_runningshoes_High.m_med_nrw_shs_runningshoes_High")));
+}
+
+int32 ALFTestSuspect::PickOutfit() const
+{
+	if (Outfit >= 0)
+	{
+		return Outfit % 3;
+	}
+	// His place among the level's suspects, west to east.
+	int32 Before = 0, All = 0;
+	for (TActorIterator<ALFTestSuspect> It(GetWorld()); It; ++It)
+	{
+		const FVector A = It->GetActorLocation(), B = GetActorLocation();
+		++All;
+		Before += *It != this && (A.X < B.X || (A.X == B.X && A.Y < B.Y)) ? 1 : 0;
+	}
+	return (Before + (All == 1 ? 1 : 0)) % 3;   // alone (the range): the second man
+}
+
+ULFMetaHumanPoseComponent* ALFTestSuspect::Wear(FName Name, USkeletalMesh* Mesh, const TCHAR* Material)
+{
+	UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, Material);
+	if (!Mesh || !M)
+	{
+		return nullptr;
+	}
+	ULFMetaHumanPoseComponent* C = NewObject<ULFMetaHumanPoseComponent>(this, Name);
+	C->SetupAttachment(Body);
+	C->SetSkeletalMesh(Mesh);
+	for (int32 i = 0; i < FMath::Max(C->GetNumMaterials(), 1); ++i)
+	{
+		C->SetMaterial(i, M);
+	}
+	C->RegisterComponent();
+	C->SetPoseSource(Body);
+	Garments.Add(C);
+	return C;
+}
+
+static TAutoConsoleVariable<int32> CVarLFSuspectSecondFace(
+	TEXT("lf.SuspectSecondFace"), 0,
+	TEXT("1 = outfit B also gets the second man's head. Off: his hair doesn't draw and his skin comes out brick red (realism round 1)."));
+
+void ALFTestSuspect::AddHair(const TCHAR* Groom, const TCHAR* Binding)
+{
+	const FString Dir = TEXT("/Game/MetaHumans/Kellan/MaleHair/");
+	UGroomAsset* G = LoadObject<UGroomAsset>(nullptr, *(Dir + TEXT("Hair/") + Groom));
+	UGroomBindingAsset* B = LoadObject<UGroomBindingAsset>(nullptr, *(Dir + TEXT("GroomBinding/") + Binding));
+	if (G && B)
+	{
+		UGroomComponent* C = NewObject<UGroomComponent>(this, Groom);
+		C->SetupAttachment(MetaHumanFace);
+		C->SetGroomAsset(G, B);
+		C->RegisterComponent();
+	}
 }
 
 void ALFTestSuspect::SetupMetaHuman()
 {
-	USkeletalMesh* BodyMesh = GetNetMode() == NM_DedicatedServer ? nullptr : MetaHumanBodyMesh.LoadSynchronous();
+	const bool bVisuals = GetNetMode() != NM_DedicatedServer;
+	// Dressed: the hoodie, trousers and shoes cover everything but the hands and the head.
+	const int32 Who = PickOutfit();
+	const TCHAR* Letter = Who == 0 ? TEXT("A") : Who == 1 ? TEXT("B") : TEXT("C");
+	USkeletalMesh* Dressed = bVisuals ? DressedBodyMesh.LoadSynchronous() : nullptr;
+	if (Dressed)
+	{
+		auto Cloth = [Letter](const TCHAR* Part) { return FString::Printf(TEXT("/Game/LiveFeed/Suspect/MI_Suspect_%s_%s"), Part, Letter); };
+		const bool bAll = Wear(TEXT("Top"), TopMesh.LoadSynchronous(), *Cloth(TEXT("Top"))) && Wear(TEXT("Legs"), LegsMesh.LoadSynchronous(), *Cloth(TEXT("Legs")))
+			&& Wear(TEXT("Feet"), FeetMesh.LoadSynchronous(), *Cloth(TEXT("Feet")));
+		if (!bAll)
+		{
+			for (ULFMetaHumanPoseComponent* C : Garments)
+			{
+				C->DestroyComponent();
+			}
+			Garments.Reset();
+			Dressed = nullptr;
+		}
+	}
+	USkeletalMesh* SecondFace = Dressed && Who == 1 && CVarLFSuspectSecondFace.GetValueOnGameThread() != 0 ? LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/MetaHumans/Kellan/Face/Kellan_FaceMesh")) : nullptr;
+	if (SecondFace)
+	{
+		bMetaHuman = true;
+		MetaHumanBody->SetSkeletalMesh(Dressed);
+		MetaHumanBody->SetPoseSource(Body);
+		MetaHumanFace->SetSkeletalMesh(SecondFace);
+		MetaHumanFace->SetPoseSource(MetaHumanBody);
+		AddHair(TEXT("Hair_S_360Waves"), TEXT("Hair_S_360Waves_m_med_nrw_head_skmesh_Face_Archetype_Binding"));
+		AddHair(TEXT("Eyebrows_M_Full"), TEXT("Eyebrows_M_Full_m_head_Archetype_Binding"));
+		AddHair(TEXT("Mustache_S_Stubble"), TEXT("Mustache_S_Stubble_m_head_Archetype_Binding"));
+		Body->SetHiddenInGame(true);
+		Body->SetCastShadow(false);
+		return;
+	}
+	USkeletalMesh* BodyMesh = !bVisuals ? nullptr : Dressed ? Dressed : MetaHumanBodyMesh.LoadSynchronous();
+	USkeletalMesh* OwnBody = BodyMesh ? MetaHumanBodyMesh.LoadSynchronous() : nullptr;
 	USkeletalMesh* FaceMesh = BodyMesh ? MetaHumanFaceMesh.LoadSynchronous() : nullptr;
 	USkeletalMesh* OutfitMesh = BodyMesh ? MetaHumanOutfitMesh.LoadSynchronous() : nullptr;
 	bMetaHuman = BodyMesh != nullptr;
@@ -92,13 +197,24 @@ void ALFTestSuspect::SetupMetaHuman()
 	{
 		Look->AttachToComponent(Body, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
 		Look->SetActorEnableCollision(false);
+		// Hair as cards: the strands broke up into speckles on a moving head at this range (R0-29).
+		TArray<UGroomComponent*> Hairs;
+		Look->GetComponents(Hairs);
+		for (UGroomComponent* H : Hairs)
+		{
+			H->SetUseCards(true);
+		}
 		TArray<USkeletalMeshComponent*> Meshes;
 		Look->GetComponents(Meshes);
 		for (USkeletalMeshComponent* M : Meshes)
 		{
 			ULFMetaHumanPoseComponent* Leader = M->GetSkeletalMeshAsset() == FaceMesh && FaceMesh ? MetaHumanFace.Get()
-				: (M->GetSkeletalMeshAsset() == BodyMesh || M->GetSkeletalMeshAsset() == OutfitMesh ? MetaHumanBody.Get() : nullptr);
-			if (Leader)
+				: (M->GetSkeletalMeshAsset() == OwnBody || M->GetSkeletalMeshAsset() == OutfitMesh ? MetaHumanBody.Get() : nullptr);
+			if (Leader == MetaHumanBody && Dressed)
+			{
+				M->SetVisibility(false);   // bare arms and legs and the underwear
+			}
+			else if (Leader)
 			{
 				M->SetLeaderPoseComponent(Leader);
 				++Followers;
@@ -108,7 +224,8 @@ void ALFTestSuspect::SetupMetaHuman()
 	if (Followers > 0)
 	{
 		MetaHumanLook = Look;
-		MetaHumanBody->SetHiddenInGame(true, true);
+		MetaHumanBody->SetHiddenInGame(!Dressed, false);   // dressed, its hands show
+		MetaHumanFace->SetHiddenInGame(true);
 	}
 	else
 	{
@@ -116,7 +233,7 @@ void ALFTestSuspect::SetupMetaHuman()
 		{
 			Look->Destroy();
 		}
-		MetaHumanBody->SetOutfit(OutfitMesh);
+		MetaHumanBody->SetOutfit(Dressed ? nullptr : OutfitMesh);
 	}
 	// The mannequin keeps its animation, physics bodies and hits, out of sight.
 	Body->SetHiddenInGame(true);
@@ -139,9 +256,139 @@ void ALFTestSuspect::BeginPlay()
 	HomeTransform = GetActorTransform();
 	PhysicalAnimation->SetSkeletalMeshComponent(Body);
 	SetupMetaHuman();
-	if (IdleAnim)
+	Wounds.Start(Garments);
+	if (bMetaHuman)
 	{
-		Body->PlayAnimation(IdleAnim, true);
+		MetaHumanFace->AfterCopy = [this](const FReferenceSkeleton& Skeleton, TArray<FTransform>& Pose) { PoseFace(Skeleton, Pose); };
+	}
+	StartMind();
+}
+
+void ALFTestSuspect::StartMind()
+{
+	const int32 Seed = int32(GetTypeHash(HomeTransform.GetLocation().ToString()) & 0x7fffffff);
+	Mind.Start(Seed);
+	Body->SetAnimInstanceClass(ULFSuspectAnimInstance::StaticClass());
+	if (ULFSuspectAnimInstance* A = Cast<ULFSuspectAnimInstance>(Body->GetAnimInstance()))
+	{
+		A->Idle = Cast<UAnimSequenceBase>(IdleAnim);
+		A->StartTime = float(Seed % 300) * 0.01f;
+		A->PlayRate = 0.9f + float(Seed % 7) * 0.03f;
+	}
+}
+
+void ALFTestSuspect::Sense()
+{
+	const FTransform Me = Body->GetComponentTransform();
+	const FVector Eyes = Me.TransformPosition(FVector(0.f, 12.f, 168.f));
+	Senses = FLFSuspectSenses();
+	const ALFBodycamCharacter* Officer = nullptr;
+	double Best = FMath::Square(1500.0);
+	for (TActorIterator<ALFBodycamCharacter> It(GetWorld()); It; ++It)
+	{
+		const double D = FVector::DistSquared(It->GetActorLocation(), GetActorLocation());
+		if (D < Best)
+		{
+			Best = D;
+			Officer = *It;
+		}
+	}
+	if (!Officer)
+	{
+		return;
+	}
+	const FVector OfficerEyes = Officer->GetActorLocation() + FVector(0.f, 0.f, 68.f);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(LFSuspectSees), false, this);
+	Params.AddIgnoredActor(Officer);
+	FHitResult Block;
+	if (GetWorld()->LineTraceSingleByChannel(Block, Eyes, OfficerEyes, ECC_Visibility, Params))
+	{
+		return;   // he is behind a wall or a door
+	}
+	Senses.bOfficer = true;
+	Senses.OfficerEyes = Me.InverseTransformPosition(OfficerEyes);
+	TArray<USpotLightComponent*> Lights;
+	Officer->GetComponents(Lights);
+	for (const USpotLightComponent* Li : Lights)
+	{
+		if (!Li->IsVisible() || Li->Intensity <= 0.f)
+		{
+			continue;
+		}
+		const FVector To = Eyes - Li->GetComponentLocation();
+		const float Deg = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(float(To.GetSafeNormal() | Li->GetForwardVector()), -1.f, 1.f)));
+		// A weapon light dazzles from its edge inwards; a wide, weak spill only a little.
+		const float In = 1.f - FMath::SmoothStep(8.f, FMath::Max(FMath::Min(Li->OuterConeAngle, 24.f), 9.f), Deg);
+		if (In > Senses.LightInFace)
+		{
+			Senses.LightInFace = In;
+			Senses.Light = Me.InverseTransformPosition(Li->GetComponentLocation());
+		}
+	}
+	FVector Muzzle, Dir;
+	Officer->GetMuzzle(Muzzle, Dir);
+	const FVector Chest = Me.TransformPosition(FVector(0.f, 8.f, 125.f));
+	const float Off = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(float((Chest - Muzzle).GetSafeNormal() | Dir), -1.f, 1.f)));
+	Senses.bGunOnHim = Officer->GetAimAlpha() > 0.5f && Off < 12.f;
+}
+
+void ALFTestSuspect::PoseFace(const FReferenceSkeleton& Skeleton, TArray<FTransform>& Pose) const
+{
+	// The lids are joints at the centre of each eye: turning them about it closes the eye. Dead: half shut, the eyes still.
+	const float Lids = bDead ? FMath::Min(Fall.GetAge() * 1.2f, 0.42f) : Mind.Lids;
+	const int32 Head = Skeleton.FindBoneIndex(TEXT("head"));
+	if (!Pose.IsValidIndex(Head))
+	{
+		return;
+	}
+	// The first man's own head comes with a broader chest than the hoodie was cut for: drawn in, so no skin shows through it.
+	const int32 Chest = Skeleton.FindBoneIndex(TEXT("spine_05")), Neck = Skeleton.FindBoneIndex(TEXT("neck_01"));
+	if (Garments.Num() > 0 && MetaHumanLook.IsValid() && Pose.IsValidIndex(Chest) && Neck != INDEX_NONE)
+	{
+		const FVector C = Pose[Chest].GetLocation();
+		for (int32 b = Chest; b < Pose.Num(); ++b)
+		{
+			if ((b == Chest || Skeleton.BoneIsChildOf(b, Chest)) && b != Neck && !Skeleton.BoneIsChildOf(b, Neck))
+			{
+				Pose[b].SetLocation(C + (Pose[b].GetLocation() - C) * 0.8f);
+				Pose[b].SetScale3D(FVector(0.8f));
+			}
+		}
+	}
+	FTransform Ref = FTransform::Identity;
+	for (int32 b = Head; b != INDEX_NONE; b = Skeleton.GetParentIndex(b))
+	{
+		Ref = Ref * Skeleton.GetRefBonePose()[b];
+	}
+	const FQuat Turn = Pose[Head].GetRotation() * Ref.GetRotation().Inverse();
+	const FVector Left = Turn.RotateVector(FVector::ForwardVector), Up = Turn.RotateVector(FVector::UpVector);
+	for (const TCHAR* S : { TEXT("L"), TEXT("R") })
+	{
+		const int32 Eye = Skeleton.FindBoneIndex(FName(FString::Printf(TEXT("FACIAL_%s_Eye"), S)));
+		if (!Pose.IsValidIndex(Eye))
+		{
+			continue;
+		}
+		const FVector Centre = Pose[Eye].GetLocation();
+		auto Rotate = [&](const FString& Bone, const FQuat& Q)
+		{
+			const int32 b = Skeleton.FindBoneIndex(FName(Bone));
+			if (Pose.IsValidIndex(b))
+			{
+				Pose[b].SetLocation(Centre + Q.RotateVector(Pose[b].GetLocation() - Centre));
+				Pose[b].SetRotation(Q * Pose[b].GetRotation());
+			}
+		};
+		const FQuat Look = FQuat(Up, Mind.EyeYaw) * FQuat(Left, Mind.EyePitch);
+		Rotate(FString::Printf(TEXT("FACIAL_%s_Eye"), S), Look);
+		Rotate(FString::Printf(TEXT("FACIAL_%s_EyeParallel"), S), Look);
+		const FQuat Down(Left, -FMath::DegreesToRadians(31.f) * Lids + Mind.EyePitch * 0.5f * (1.f - Lids));
+		const FQuat Rise(Left, FMath::DegreesToRadians(6.f) * Lids);
+		for (const TCHAR* N : { TEXT("A"), TEXT("A1"), TEXT("A2"), TEXT("A3"), TEXT("B"), TEXT("B1"), TEXT("B2"), TEXT("B3") })
+		{
+			Rotate(FString::Printf(TEXT("FACIAL_%s_EyelidUpper%s"), S, N), Down);
+			Rotate(FString::Printf(TEXT("FACIAL_%s_EyelidLower%s"), S, N), Rise);
+		}
 	}
 }
 
@@ -196,6 +443,11 @@ FName ALFTestSuspect::FirstBody(std::initializer_list<const TCHAR*> Bones) const
 
 float ALFTestSuspect::TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
 {
+	if (HasAuthority() && DamageAmount > 0.f && DamageEvent.IsOfType(FPointDamageEvent::ClassID))
+	{
+		const FPointDamageEvent& P = static_cast<const FPointDamageEvent&>(DamageEvent);
+		MulticastWound(P.HitInfo.BoneName, P.HitInfo.ImpactPoint, P.ShotDirection.GetSafeNormal());
+	}
 	if (bDead || !HasAuthority() || DamageAmount <= 0.f)
 	{
 		return 0.f;
@@ -229,6 +481,7 @@ float ALFTestSuspect::TakeDamage(float DamageAmount, const FDamageEvent& DamageE
 	else
 	{
 		MulticastHitReact(Bone, Point, Dir);
+		Mind.Hurt(Body->GetComponentTransform().InverseTransformPosition(Point));
 	}
 	return Dealt;
 }
@@ -236,6 +489,16 @@ float ALFTestSuspect::TakeDamage(float DamageAmount, const FDamageEvent& DamageE
 void ALFTestSuspect::MulticastHitReact_Implementation(FName Bone, FVector_NetQuantize Point, FVector_NetQuantizeNormal Dir)
 {
 	StartReaction(Bone, FVector(Point), FVector(Dir));
+}
+
+void ALFTestSuspect::MulticastWound_Implementation(FName Bone, FVector_NetQuantize Point, FVector_NetQuantizeNormal Dir)
+{
+	FName Root;
+	const ELFHitRegion Part = RegionOf(Bone, Root);
+	const bool bTrunk = Part == ELFHitRegion::Torso;
+	// A fixed spread per place, so it is the same on every machine: 5-8 cm on the trunk, less on an arm or a leg.
+	const float Vary = float(GetTypeHash(FVector(Point).ToString()) % 100) * 0.01f;
+	Wounds.Add(*Body, Bone, FVector(Point), FVector(Dir), bTrunk, (bTrunk ? 5.f : 3.2f) + 3.f * Vary);
 }
 
 void ALFTestSuspect::MulticastDie_Implementation(FName Bone, FVector_NetQuantize Point, FVector_NetQuantizeNormal Dir)
@@ -335,6 +598,37 @@ void ALFTestSuspect::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	++NumTicks;
+	Wounds.Tick(*Body, DeltaSeconds, bRagdoll ? Fall.GetAge() : 0.f);
+	if (bRagdoll)
+	{
+		Fall.Tick(*Body, DeltaSeconds);
+		if (Fall.IsSettled() && !bFallLogged)
+		{
+			bFallLogged = true;
+			UE_LOG(LogTemp, Log, TEXT("LIVE FEED: CAPTURE suspect at rest after %.1f s, head %.0f cm up, rose %.1f cm on the way down"),
+				Fall.GetAge(), Fall.GetHeadHeight(), Fall.GetHeadRise());
+		}
+	}
+	if (!bRagdoll)
+	{
+		NextLook -= DeltaSeconds;
+		if (NextLook <= 0.f)
+		{
+			NextLook = 0.05f;
+			Sense();
+		}
+		const ELFSuspectMood Before = Mind.GetMood();
+		Mind.Tick(DeltaSeconds, Senses);
+		if (Mind.GetMood() != Before)
+		{
+			UE_LOG(LogTemp, Log, TEXT("LIVE FEED: CAPTURE suspect %s: mood %d (light %.2f, gun on him %d)"), *GetName(), int32(Mind.GetMood()), Senses.LightInFace, Senses.bGunOnHim ? 1 : 0);
+		}
+		if (ULFSuspectAnimInstance* A = Cast<ULFSuspectAnimInstance>(Body->GetAnimInstance()))
+		{
+			A->Pose = Mind.GetPose();
+			A->Pose.RootLift = Garments.Num() > 0 ? 2.f : 0.f;   // the soles of his shoes
+		}
+	}
 	if (ReactRoot == NAME_None || bRagdoll)
 	{
 		return;
@@ -359,23 +653,29 @@ void ALFTestSuspect::GoRagdoll(FName Bone, const FVector& Point, const FVector& 
 	}
 	EndReaction();
 	bRagdoll = true;
-	PhysicalAnimation->ApplyPhysicalAnimationSettingsBelow(TEXT("pelvis"), FPhysicalAnimationData(), true);
+	// The hit reactions' motors go altogether: their hidden target bodies keep following the idle.
+	PhysicalAnimation->SetSkeletalMeshComponent(nullptr);
 	Body->SetSimulatePhysics(true);
 	Body->SetAllBodiesPhysicsBlendWeight(1.f);
 	Body->WakeAllRigidBodies();
+	bFallLogged = false;
+	Fall.Begin(*Body, Dir, GetTypeHash(HomeTransform.GetLocation().ToString()) + NumTicks);
 	Kick(Bone, Point, Dir, DeathKickCmS);
 }
 
 void ALFTestSuspect::StandUp()
 {
 	EndReaction();
+	Wounds.Clear();
+	if (bRagdoll)
+	{
+		Fall.End(*Body);
+		PhysicalAnimation->SetSkeletalMeshComponent(Body);
+	}
 	bRagdoll = false;
 	Body->SetSimulatePhysics(false);
 	Body->SetAllBodiesPhysicsBlendWeight(0.f);
 	SetActorTransform(HomeTransform, false, nullptr, ETeleportType::ResetPhysics);
 	Body->SetWorldTransform(HomeTransform, false, nullptr, ETeleportType::ResetPhysics);
-	if (IdleAnim)
-	{
-		Body->PlayAnimation(IdleAnim, true);
-	}
+	StartMind();
 }

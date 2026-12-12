@@ -37,6 +37,7 @@ void ULFMuzzleFlashComponent::OnRegister()
 	Light->SetUseTemperature(true);
 	Light->SetCastShadows(true);      // the flash throws the officer's own shadow, as in real footage
 	Light->SetSourceRadius(3.f);
+	Light->SetSpecularScale(0.2f);   // a light this close made single sparkling pixels on the glove's edge
 	Light->SetVolumetricScatteringIntensity(0.1f);   // a hard flash, not a glowing ball of lit fog round the muzzle
 	// Nor of lit smoke: translucency is lit from a coarse volume, so a 4000 cd light a few cm from the puffs lit the
 	// whole cell round the muzzle into a soft white orb (Saved/Batch_Flash2). The room and the hands still take it.
@@ -138,6 +139,7 @@ void ULFMuzzleFlashComponent::Flash(const FLFShotInfo& Shot)
 		}
 	}
 	Age = 0.f;
+	FlashFrame = GFrameCounter;
 	ShownFrame = -1;
 	ShowFrame(0);
 	SetComponentTickEnabled(true);
@@ -203,10 +205,11 @@ void ULFMuzzleFlashComponent::ShowFrame(int32 Index)
 	}
 	// The fireball itself only shows when the band covers the muzzle's own rows, so with a short daylight shutter most
 	// shots show no fireball at all.
-	const bool bFlame = bValid && RowCaught(Frames[Index], Row);
+	// With the fixed light every shot lights the room, so its first frame always shows the flame that lights it.
+	const bool bFlame = (bValid && RowCaught(Frames[Index], Row)) || (Index == 0 && LightCandela > 0.f);
 	if (bStar)
 	{
-		const bool bShow = bFlame && Level > 0.f && Age <= FlameSeconds && StarBrightness > 0.f;
+		const bool bShow = bFlame && (Level > 0.f || LightCandela > 0.f) && Age <= FlameSeconds && StarBrightness > 0.f;
 		for (UStaticMeshComponent* F : { Flame.Get(), FlameSide.Get() })
 		{
 			if (F)
@@ -253,13 +256,19 @@ void ULFMuzzleFlashComponent::TickComponent(float DeltaTime, ELevelTick TickType
 	{
 		return;
 	}
+	if (GFrameCounter == FlashFrame)
+	{
+		// The shot's own frame hasn't been drawn yet. Counting it hid the flame before it was ever on screen at 30 fps.
+		return;
+	}
 	Age += DeltaTime;
-	// The fixed light and the jagged flame have their own (short) lifetimes.
-	if (LightCandela > 0.f && Age > LightSeconds)
+	// The fixed light and the jagged flame have their own (short) lifetimes, to the nearest frame.
+	const float Shown = Age + 0.5f * DeltaTime;
+	if (LightCandela > 0.f && Shown > LightSeconds)
 	{
 		Light->SetVisibility(false);
 	}
-	if (bStar && Age > FlameSeconds)
+	if (bStar && Shown > FlameSeconds)
 	{
 		for (UStaticMeshComponent* F : { Flame.Get(), FlameSide.Get() })
 		{

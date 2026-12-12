@@ -780,8 +780,11 @@ void ULFBodyMeshComponent::ApplyHandgunIK(TArray<FTransform>& Pose, const ALFBod
 	// Chest-camera aim and the reload have their own elbow pull (down and in: the forearms rise from the bottom
 	// corners of the frame, and the elbows stay off the torso); low ready and sight view keep the general one.
 	const float ChestAim = Character.GetElbowTuckAlpha();
-	const FVector Down(0.f, 0.f, -FMath::Lerp(S.ElbowPoleDownCm, S.ChestAimElbowPoleDownCm, ChestAim));
-	SolveArm(Pose, ArmR, HandR, Down + Across * FMath::Lerp(S.ElbowPoleOutCm, S.ChestAimElbowPoleOutCm, ChestAim), S);
+	// Pulled back off a wall or car the gun hand is close to the shoulder: an elbow pushed outwards then lays the
+	// forearm flat along the bottom of the frame (R0-30), so it hangs straight down instead.
+	const float Tucked = FMath::SmoothStep(0.f, 0.5f, FMath::Max(Character.GetWallTuckAlpha(), Character.GetObstructionAlpha()));
+	const FVector Down(0.f, 0.f, -FMath::Lerp(S.ElbowPoleDownCm, S.ChestAimElbowPoleDownCm, ChestAim) - 30.f * Tucked);
+	SolveArm(Pose, ArmR, HandR, Down + Across * FMath::Lerp(S.ElbowPoleOutCm, S.ChestAimElbowPoleOutCm, ChestAim) * (1.f - Tucked), S);
 	// The support elbow has its own outward pull: tucked in, it hangs lower in the chest camera.
 	SolveArm(Pose, ArmL, HandL, Down - Across * FMath::Lerp(S.SupportElbowPoleOutCm, S.ChestAimSupportElbowPoleOutCm, ChestAim), S);
 	ApplyFingers(Pose, Character);

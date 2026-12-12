@@ -11,6 +11,8 @@
 # them onto the range at BeginPlay when they load; without them the range keeps its procedural materials.
 # Safe to re-run.
 # Run: UnrealEditor-Cmd.exe LiveFeed.uproject -run=pythonscript -script=Scripts/create_scanned_surfaces.py
+import os
+
 import unreal
 
 RANGE = "/Game/LiveFeed/Range"
@@ -113,7 +115,7 @@ def tex_param(mat, name, default, x, y, normal=False, masks=False):
     t = MEL.create_material_expression(mat, unreal.MaterialExpressionTextureObjectParameter, x, y)
     t.set_editor_property("parameter_name", name)
     t.set_editor_property("group", "Scan")
-    t.set_editor_property("texture", EAL.load_asset(default))
+    t.set_editor_property("texture", unreal.load_object(None, default if "." in default else default + "." + default.rsplit("/", 1)[1]))
     t.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL if normal else
                           unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR if masks else unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
     return t
@@ -241,26 +243,394 @@ def make_instance(master, name, a, b=None, **params):
     unreal.log(f"SCANNED: built {path}")
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# 2026-12-11, realism round 1 (R0-21, R0-43, R0-44): the floor, block walls and ceiling get their own masters. The joints,
+# paint, scuffs and tiles are worked out in world space from a height function (so the joints have real depth and round
+# edges and nothing repeats); a scan gives the fine grain, with its contrast cut down around its own average.
+# These stay on M_RangeScanned: steel, berm, bench.
+NOISE = r"""
+struct FRangeN
+{
+    float h(float2 p) { p = frac(p * float2(0.1031, 0.1130)); p += dot(p, p.yx + 33.33); return frac((p.x + p.y) * p.x); }
+    float v(float2 p)
+    {
+        float2 i = floor(p), f = frac(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return lerp(lerp(h(i), h(i + float2(1, 0)), f.x), lerp(h(i + float2(0, 1)), h(i + float2(1, 1)), f.x), f.y);
+    }
+    float fb(float2 p) { return v(p) * 0.55 + v(p * 2.13 + 7.7) * 0.28 + v(p * 4.37 + 3.1) * 0.17; }
+"""
+
+# ---- Painted concrete block: 16 x 8 in running bond, tooled mortar joints under several coats of paint.
+WALL_H = NOISE + r"""
+    // Distance to the nearest joint centre (cm); id = which block.
+    float joint(float2 p, out float2 id)
+    {
+        float row = floor(p.y / 20.32);
+        float q = p.x / 40.64 + 0.5 * fmod(abs(row), 2.0);
+        id = float2(floor(q), row);
+        float bx = frac(q) * 40.64, by = frac(p.y / 20.32) * 20.32;
+        float d = min(min(bx, 40.64 - bx), min(by, 20.32 - by));
+        return d + 0.22 * (v(p * 0.55) - 0.5) + 0.10 * (v(p * 1.9) - 0.5);
+    }
+    // A run of thick paint: p in, 0-1 out.
+    float drip(float2 p)
+    {
+        float2 c = floor(p / float2(11.0, 43.0));
+        float a = h(c + 3.7);
+        if (a > 0.11) return 0.0;
+        float x0 = (c.x + 0.25 + 4.5 * a) * 11.0, top = (c.y + 0.92) * 43.0, len = 5.0 + 160.0 * a;
+        float t = (top - p.y) / len;
+        if (t < 0.0 || t > 1.0) return 0.0;
+        float dx = (p.x - x0 + 0.25 * (v(float2(p.y * 0.3, a * 90.0)) - 0.5)) / (0.20 + 0.16 * t * t);
+        return exp(-dx * dx) * smoothstep(0.0, 0.2, t) * (1.0 - smoothstep(0.94, 1.0, t));
+    }
+    // Surface height, cm. Fine = how much of the small relief the pixel can still show.
+    float H(float2 p, float Fine)
+    {
+        float2 id;
+        float d = joint(p, id);
+        float j = 1.0 - smoothstep(0.15, 1.05, d);
+        float b = h(id + 11.3);
+        float z = -0.42 * j + (b - 0.5) * 0.12 * (1.0 - j);
+        z += 0.0035 * dot(p - (id + float2(0.5, 0.5)) * float2(40.64, 20.32), float2(h(id + 2.1) - 0.5, h(id + 5.9) - 0.5)) * (1.0 - j);
+        z += Fine * (0.045 * fb(p * 2.6) - 0.16 * smoothstep(0.70, 0.86, v(p * 1.7 + b * 60.0)) * (1.0 - 0.6 * j));
+        z += 0.13 * drip(p);
+        return z;
+    }
+};
+FRangeN n;
+float3 Nw = normalize(VN);
+float2 uv; float3 T;
+if (abs(Nw.x) >= abs(Nw.y)) { uv = float2(WP.y * sign(Nw.x), WP.z); T = float3(0, sign(Nw.x), 0); }
+else                        { uv = float2(-WP.x * sign(Nw.y), WP.z); T = float3(-sign(Nw.y), 0, 0); }
+float px = max(length(ddx(uv)), length(ddy(uv)));
+float Fine = 1.0 - smoothstep(0.25, 0.9, px);
+"""
+
+WALL_COLOR = WALL_H + r"""
+float2 id;
+float d = n.joint(uv, id);
+float j = 1.0 - smoothstep(0.1, 0.9, d);
+float3 tex = Texture2DSample(BC, BCSampler, uv / 170.0).rgb;
+float3 mean = Texture2DSampleLevel(BC, BCSampler, uv / 170.0, 11).rgb;
+// Two coats: a darker wainscot up to BandH, rolled on by hand, over an off-white wall.
+float edge = BandH + 0.5 * (n.v(float2(uv.x * 0.35, 4.0)) - 0.5);
+float band = 1.0 - smoothstep(-0.12 - px, 0.12 + px, uv.y - edge);
+float3 c = lerp(Upper, Lower, band);
+c *= lerp(1.0, dot(tex, 0.333) / max(dot(mean, 0.333), 0.02), Contrast);
+c *= 0.965 + 0.07 * n.h(id + 1.7);
+float lo = n.fb(uv * 0.012 + 3.0);
+c *= 0.90 + 0.20 * lo;
+// Dirt: in the joints and pores, rising from the floor, soot settling on the walls downrange.
+float dirt = 0.22 * j + Fine * 0.16 * smoothstep(0.70, 0.86, n.v(uv * 1.7 + n.h(id + 11.3) * 60.0));
+dirt += 0.45 * exp(-max(uv.y - 10.0, 0.0) / (9.0 + 14.0 * n.v(float2(uv.x * 0.04, 1.0))));
+dirt += 0.16 * smoothstep(0.55, 0.85, n.fb(float2(uv.x * 0.06, uv.y * 0.011) + 9.0));   // old run marks
+c *= 1.0 - saturate(dirt);
+c *= lerp(1.0, 0.80, saturate((WP.x - 200.0) / 2000.0));
+// Black rubs from boots, trolleys and target frames, below waist height.
+float2 sc = floor(uv / float2(46.0, 30.0));
+float sh = n.h(sc + 21.0);
+if (sh < 0.30 && uv.y < 125.0)
+{
+    float2 q = uv - (sc + float2(0.5, 0.5)) * float2(46.0, 30.0);
+    float an = (n.h(sc + 5.0) - 0.5) * 0.9;
+    q = float2(q.x * cos(an) + q.y * sin(an), -q.x * sin(an) + q.y * cos(an));
+    float len = 3.0 + 45.0 * sh;
+    float w = 0.25 + 0.5 * n.h(sc + 8.0);
+    float m = exp(-pow(q.y / w, 2.0)) * (1.0 - smoothstep(len * 0.5, len, abs(q.x))) * smoothstep(0.35, 0.6, n.v(uv * float2(0.9, 3.0)));
+    c = lerp(c, float3(0.035, 0.034, 0.033), 0.6 * m);
+}
+// Chips in the paint at the block edges, down to older coats.
+float chip = smoothstep(0.80, 0.84, n.fb(uv * 0.42 + 31.0)) * smoothstep(0.50, 0.62, n.fb(uv * 0.02 + 70.0));
+c = lerp(c, float3(0.33, 0.32, 0.30), chip * 0.75);
+float r = lerp(0.50, 0.60, lo) + 0.20 * j + 0.25 * chip + 0.10 * saturate(dirt) - 0.05 * band;
+return float4(max(c, 0.0), saturate(r));
+"""
+
+WALL_NORMAL = WALL_H + r"""
+float e = max(0.10, px * 0.75);
+float h0 = n.H(uv, Fine);
+float2 g = float2(n.H(uv + float2(e, 0), Fine) - h0, n.H(uv + float2(0, e), Fine) - h0) / e;
+g *= NormalStrength / (1.0 + px * 0.6);
+return normalize(Nw - T * g.x - float3(0, 0, 1) * g.y);
+"""
+
+# ---- Sealed grey concrete: power-trowelled slabs with saw-cut joints.
+FLOOR_H = NOISE + r"""
+    float joint(float2 p)
+    {
+        float jx = abs(frac((p.x - 150.0) / 400.0 + 0.5) - 0.5) * 400.0;
+        float jy = abs(frac((p.y - 225.0) / 450.0 + 0.5) - 0.5) * 450.0;
+        return min(jx, jy) - 0.30 * smoothstep(0.45, 0.9, v(p * 0.45)) - 0.6 * smoothstep(0.86, 0.95, v(p * 0.21 + 8.0));
+    }
+    // One rubber heel mark per cell at most; a short curved drag.
+    float scuff(float2 p, float cs, float chance, float seed)
+    {
+        float2 c = floor(p / cs);
+        float a = h(c + seed);
+        if (a > chance) return 0.0;
+        float2 q = p - (c + 0.35 + 0.3 * float2(h(c + seed + 1.3), h(c + seed + 2.9))) * cs;
+        float an = h(c + seed + 4.1) * 6.2832;
+        q = float2(q.x * cos(an) + q.y * sin(an), -q.x * sin(an) + q.y * cos(an));
+        float len = cs * (0.05 + 0.20 * h(c + seed + 6.7));
+        q.y += q.x * q.x * (h(c + seed + 8.3) - 0.5) * 0.05;
+        float w = 0.35 + 1.1 * h(c + seed + 9.9) * (1.0 - 0.7 * saturate(abs(q.x) / len));
+        return exp(-pow(q.y / w, 2.0)) * (1.0 - smoothstep(len * 0.55, len, abs(q.x))) * smoothstep(0.25, 0.65, v(p * 1.3));
+    }
+};
+FRangeN n;
+float2 p = WP.xy;
+float px = max(length(ddx(p)), length(ddy(p)));
+float jd = n.joint(p);
+"""
+
+FLOOR_COLOR = FLOOR_H + r"""
+float2 p2 = float2(p.x * 0.766 - p.y * 0.643, p.x * 0.643 + p.y * 0.766);
+float mixB = smoothstep(0.35, 0.65, n.fb(p * 0.006));
+float3 tA = Texture2DSample(BC, BCSampler, p / 230.0).rgb, tB = Texture2DSample(BC, BCSampler, p2 / 290.0).rgb;
+float3 mean = Texture2DSampleLevel(BC, BCSampler, p / 230.0, 11).rgb;
+float g = dot(lerp(tA, tB, mixB), 0.333) / max(dot(mean, 0.333), 0.02);
+float g2 = dot(Texture2DSample(BC2, BC2Sampler, p2 / 310.0).rgb, 0.333) / max(dot(Texture2DSampleLevel(BC2, BC2Sampler, p / 310.0, 11).rgb, 0.333), 0.02);
+float3 c = Color * lerp(1.0, g, Contrast) * lerp(1.0, g2, Contrast * 0.55);
+// Slab to slab and cloudy trowel variation: a few per cent.
+float2 slab = floor(float2((p.x - 150.0) / 400.0, (p.y - 225.0) / 450.0));
+c *= 0.97 + 0.06 * n.h(slab + 4.0);
+float cloud = n.fb(p * 0.018 + 2.0);
+c *= 0.93 + 0.14 * cloud;
+// Wear path: the walkway behind the booths, and one strip down each lane, walked dull and a touch paler.
+float lane = abs(frac(p.y / 150.0) - 0.5) * 150.0;
+float path = exp(-pow((p.x + 290.0) / 95.0, 2.0)) + 0.7 * exp(-pow(lane / 30.0, 2.0)) * step(0.0, p.x) * (1.0 - smoothstep(600.0, 1700.0, p.x));
+path = saturate(path) * (0.55 + 0.7 * n.fb(p * 0.03 + 40.0));
+c *= 1.0 + 0.13 * path;
+// Grime: along the walls, unburnt powder and lead dust in front of the firing line.
+float wallD = min(450.0 - abs(p.y), p.x + 600.0);
+float grime = 0.42 * exp(-max(wallD - 2.0, 0.0) / 14.0) * (0.5 + n.v(p * 0.05));
+grime += 0.20 * exp(-pow((p.x - 70.0) / 110.0, 2.0)) * (0.4 + n.fb(p * 0.05));
+grime += 0.16 * smoothstep(1500.0, 2600.0, p.x);
+c = lerp(c, float3(0.055, 0.052, 0.048), saturate(grime));
+// Old oil and rubber stains: soft, brown, a little shiny (never black).
+float2 sc = floor(p / 330.0);
+float2 sq = p - (sc + 0.3 + 0.4 * float2(n.h(sc + 1.0), n.h(sc + 2.0))) * 330.0;
+float sr = length(sq * float2(1.0, 0.75 + 0.5 * n.h(sc + 3.0))) / (14.0 + 26.0 * n.h(sc + 4.0)) + 0.9 * (n.fb(p * 0.07) - 0.5);
+float stain = (1.0 - smoothstep(0.45, 1.05, sr)) * step(n.h(sc + 5.0), 0.55);
+c = lerp(c, c * float3(0.60, 0.55, 0.48), 0.65 * stain);
+// Heel marks: thick where people turn at the line, sparse downrange.
+float busy = exp(-pow((p.x + 170.0) / 190.0, 2.0)) + 0.35;
+float sm = max(n.scuff(p, 55.0, 0.45 * busy, 0.0), max(n.scuff(p + 23.0, 34.0, 0.30 * busy, 17.0), n.scuff(p + 71.0, 120.0, 0.35, 31.0)));
+c = lerp(c, float3(0.045, 0.044, 0.043), 0.50 * sm);
+// The saw cut: dark, packed with dirt.
+float cut = 1.0 - smoothstep(0.10, 0.45 + px * 0.5, jd);
+c = lerp(c, float3(0.045, 0.042, 0.038), 0.85 * cut / (1.0 + px * 0.5));
+c *= 1.0 - 0.12 * exp(-max(jd, 0.0) / 1.8);
+float r = 0.50 + 0.14 * path + 0.10 * (cloud - 0.5) + 0.15 * saturate(grime) - 0.13 * stain + 0.3 * cut + 0.05 * (g - 1.0);
+return float4(max(c, 0.0), saturate(r));
+"""
+
+FLOOR_NORMAL = FLOOR_H + r"""
+float2 t = Texture2DSample(NT, NTSampler, p / 230.0).xy * 2.0 - 1.0;
+float2 g = float2(t.x, -t.y) * -NormalStrength;
+float e = max(0.15, px * 0.75);
+float k = 0.35 / (1.0 + px);
+#define CUT(x) (-k * (1.0 - smoothstep(0.05, 0.7, n.joint(x))))
+float h0 = CUT(p);
+g += float2(CUT(p + float2(e, 0)) - h0, CUT(p + float2(0, e)) - h0) / e;
+#undef CUT
+// Trowelled, not flat: long low waves that bend the tubes' reflections.
+float w0 = n.v(p * 0.02);
+g += 0.10 * float2(n.v((p + float2(6, 0)) * 0.02) - w0, n.v((p + float2(0, 6)) * 0.02) - w0);
+return normalize(float3(-g, 1.0) * sign(VN.z + 0.001));
+"""
+
+# ---- Lay-in acoustic ceiling: 60 cm mineral-fibre tiles in a white T-bar grid.
+CEIL_H = NOISE + r"""
+    float edge(float2 p, out float2 id)
+    {
+        float2 q = p / 60.0 + float2(0.0, 0.5);
+        id = floor(q);
+        float2 f = frac(q) * 60.0;
+        return min(min(f.x, 60.0 - f.x), min(f.y, 60.0 - f.y));
+    }
+    float pits(float2 p, float2 id)
+    {
+        float2 q = h(id + 9.0) > 0.5 ? p.yx : p;
+        q += h(id) * 300.0;
+        float worm = smoothstep(0.66, 0.80, v(float2(q.x * 0.55, q.y * 1.7) + 0.8 * v(q * 0.5)));
+        float pin = smoothstep(0.74, 0.84, v(q * 3.1));
+        return max(worm, 0.7 * pin);
+    }
+    float H(float2 p, float Fine)
+    {
+        float2 id;
+        float d = edge(p, id);
+        float tile = smoothstep(1.2, 1.5, d);
+        // Seen from below: the grid stands proud, the tile sits back behind it, some a little crooked.
+        float z = -0.7 * tile * (1.0 - 0.4 * smoothstep(1.5, 2.6, d));
+        z += tile * 0.010 * dot(frac(p / 60.0 + float2(0.0, 0.5)) - 0.5, float2(h(id + 2.0) - 0.5, h(id + 3.0) - 0.5)) * 60.0;
+        return z - tile * Fine * 0.12 * pits(p, id);
+    }
+};
+FRangeN n;
+float2 p = WP.xy;
+float px = max(length(ddx(p)), length(ddy(p)));
+float Fine = 1.0 - smoothstep(0.20, 0.9, px);
+"""
+
+CEIL_COLOR = CEIL_H + r"""
+float2 id;
+float d = n.edge(p, id);
+float tile = smoothstep(1.2 - 0.3 * px, 1.35 + 0.3 * px, d);
+float3 c = Color * (0.95 + 0.07 * n.h(id + 4.0)) * (0.97 + 0.06 * n.fb(p * 0.05));
+// The pits average out to a slightly darker tile with distance instead of shimmering.
+c *= 1.0 - lerp(0.07, 0.55 * n.pits(p, id), Fine);
+float a = n.h(id + 7.0);
+if (a > 0.955)      // an old leak: pale tan with a thin darker rim, not black
+{
+    float2 q = (frac(p / 60.0 + float2(0.0, 0.5)) - 0.35 - 0.3 * float2(n.h(id + 1.0), n.h(id + 2.0))) * 60.0;
+    float r = length(q) / 17.0 + 0.8 * (n.fb(p * 0.09) - 0.5);
+    float ring = exp(-pow((r - 0.92) / 0.07, 2.0));
+    c *= lerp(1.0, float3(0.80, 0.70, 0.54), 0.45 * (1.0 - smoothstep(0.85, 1.0, r)) + 0.5 * ring);
+}
+else if (a < 0.05) { c *= 1.07; }   // replaced later: whiter than its neighbours
+c = lerp(Color * 1.04, c, tile);
+// The reveal: a thin shadow where the tile drops on to the bar.
+c *= 1.0 - 0.45 * exp(-pow((d - 1.55) / (0.28 + 0.4 * px), 2.0)) / (1.0 + 0.5 * px);
+// Powder smoke settles on the ceiling past the line.
+c *= lerp(1.0, 0.80, smoothstep(-100.0, 500.0, p.x) * (0.7 + 0.6 * n.fb(p * 0.008)));
+return float4(max(c, 0.0), lerp(0.45, 0.95, tile));
+"""
+
+CEIL_NORMAL = CEIL_H + r"""
+float e = max(0.12, px * 0.75);
+float h0 = n.H(p, Fine);
+float2 g = float2(n.H(p + float2(e, 0), Fine) - h0, n.H(p + float2(0, e), Fine) - h0) / e;
+g *= NormalStrength / (1.0 + px * 0.8);
+float s = VN.z < 0.0 ? -1.0 : 1.0;
+return normalize(float3(-g, s));
+"""
+
+
+def custom4(mat, code, inputs, x, y, desc):
+    c = custom(mat, code, inputs, x, y, desc)
+    c.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT4)
+    return c
+
+
+def build_world_master(name, color, normal, textures, scalars, vectors):
+    """A world-space master: color returns rgb + roughness, normal a world normal."""
+    mat = new_material(RANGE, name)
+    mat.set_editor_property("tangent_space_normal", False)
+    src = {"WP": MEL.create_material_expression(mat, unreal.MaterialExpressionWorldPosition, -1400, 300),
+           "VN": MEL.create_material_expression(mat, unreal.MaterialExpressionVertexNormalWS, -1400, 380)}
+    y = -600
+    for k, (path, is_normal) in textures.items():
+        src[k] = tex_param(mat, k, path, -1400, y, normal=is_normal)
+        y += 150
+    y = 450
+    for k, v in scalars.items():
+        src[k] = scalar(mat, k, v, -1150, y)
+        y += 70
+    for k, v in vectors.items():
+        e = MEL.create_material_expression(mat, unreal.MaterialExpressionVectorParameter, -1150, y)
+        e.set_editor_property("parameter_name", k)
+        e.set_editor_property("default_value", unreal.LinearColor(v[0], v[1], v[2], 1.0))
+        e.set_editor_property("group", "Scan")
+        src[k] = e
+        y += 120
+    import re
+    used = lambda code: [k for k in src if re.search(r"\b%s\b" % k, code)]
+    ci = used(color)
+    c = custom4(mat, color, ci, -600, -200, name + "Color")
+    for k in ci:
+        MEL.connect_material_expressions(src[k], "", c, k)
+    ni = used(normal)
+    nn = custom(mat, normal, ni, -600, 300, name + "Normal")
+    for k in ni:
+        MEL.connect_material_expressions(src[k], "", nn, k)
+    rgb = MEL.create_material_expression(mat, unreal.MaterialExpressionComponentMask, -250, -200)
+    for ch in "rgba":
+        rgb.set_editor_property(ch, ch != "a")
+    MEL.connect_material_expressions(c, "", rgb, "")
+    MEL.connect_material_property(rgb, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    MEL.connect_material_property(_mask(mat, c, "a", -50), "", unreal.MaterialProperty.MP_ROUGHNESS)
+    MEL.connect_material_property(nn, "", unreal.MaterialProperty.MP_NORMAL)
+    MEL.recompile_material(mat)
+    EAL.save_loaded_asset(mat)
+    unreal.log(f"SCANNED: built {RANGE}/{name}")
+    return mat
+
+
+def world_instance(master, name, textures=None, **params):
+    path = f"{SCANNED}/{name}"
+    if not EAL.does_directory_exist(SCANNED):
+        EAL.make_directory(SCANNED)
+    if EAL.does_asset_exist(path):
+        EAL.delete_asset(path)   # the old one carries the scan master's parameters
+    mi = tools.create_asset(name, SCANNED, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+    mi.set_editor_property("parent", master)
+    for k, v in (textures or {}).items():
+        if EAL.does_asset_exist(v):
+            MEL.set_material_instance_texture_parameter_value(mi, k, EAL.load_asset(v))
+        else:
+            unreal.log_warning(f"SCANNED: {name}: {v} is not in the project, kept the plain default")
+    for k, v in params.items():
+        MEL.set_material_instance_scalar_parameter_value(mi, k, float(v))
+    EAL.save_loaded_asset(mi)
+    unreal.log(f"SCANNED: built {path}")
+
+
+def ensure_texture(folder, name, src, normal=False):
+    """Imports src as folder/name unless it is there already (Poly Haven CC0, from Jack's packs in Incoming)."""
+    path = f"{folder}/{name}"
+    if EAL.does_asset_exist(path) or not os.path.exists(src):
+        return
+    t = unreal.AssetImportTask()
+    for k, v in (("filename", src), ("destination_path", folder), ("destination_name", name), ("automated", True), ("save", False)):
+        t.set_editor_property(k, v)
+    tools.import_asset_tasks([t])
+    tx = EAL.load_asset(path)
+    if tx and normal:
+        tx.set_editor_property("srgb", False)
+        tx.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_NORMALMAP)
+        tx.set_editor_property("flip_green_channel", False)
+    if tx:
+        EAL.save_loaded_asset(tx)
+
+
+def build_round1():
+    grey = "/Engine/EngineMaterials/DefaultDiffuse"
+    flat = "/Engine/EngineMaterials/FlatNormal"
+    tx = "/Game/Textures4K"
+    wall_m = build_world_master("M_RangeBlockWall", WALL_COLOR, WALL_NORMAL, {"BC": (grey, False)},
+                                {"BandH": 122.0, "Contrast": 0.35, "NormalStrength": 1.0},
+                                {"Upper": (0.56, 0.55, 0.505), "Lower": (0.165, 0.185, 0.20)})
+    world_instance(wall_m, "MI_Scan_Wall", {"BC": f"{tx}/PaintedPlasterWall/T_PaintedPlasterWall_4K_D"})
+    floor_m = build_world_master("M_RangeFloor", FLOOR_COLOR, FLOOR_NORMAL, {"BC": (grey, False), "BC2": (grey, False), "NT": (flat, True)},
+                                 {"Contrast": 0.5, "NormalStrength": 0.5}, {"Color": (0.235, 0.237, 0.235)})
+    sealed = f"{tx}/PH_concrete_floor_worn_001/concrete_floor_worn_001"
+    src = "C:/Dev/LiveFeed/Incoming/Textures/02_Concrete_Plaster/concrete_floor_worn_001/concrete_floor_worn_001"
+    ensure_texture(f"{tx}/PH_concrete_floor_worn_001", "concrete_floor_worn_001_diffuse_4k", src + "_diffuse_4k.jpg")
+    ensure_texture(f"{tx}/PH_concrete_floor_worn_001", "concrete_floor_worn_001_nor_dx_4k", src + "_nor_dx_4k.png", normal=True)
+    world_instance(floor_m, "MI_Scan_Floor", {"BC": f"{sealed}_diffuse_4k", "NT": f"{sealed}_nor_dx_4k",
+                                              "BC2": f"{tx}/BrushedConcrete2/T_BrushedConcrete2_4K_D"})
+    ceil_m = build_world_master("M_RangeCeilingTile", CEIL_COLOR, CEIL_NORMAL, {}, {"NormalStrength": 1.0}, {"Color": (0.66, 0.66, 0.635)})
+    world_instance(ceil_m, "MI_Scan_Ceiling")
+
+
 master = build_master()
-scuffed = scan_textures(f"{MS}/Scuffed_Concrete_Floor_tjciagvn/High/tjciagvn_tier_1/Materials/MI_tjciagvn")
-industrial = scan_textures(f"{MS}/Industrial_Concrete_Floor_sl2qedtp/High/sl2qedtp_tier_1/Materials/MI_sl2qedtp")
-wall = scan_textures(f"{MS}/Painted_Concrete_Wall_ugkkedvlw/High/ugkkedvlw_tier_1/Materials/MI_ugkkedvlw")
 metal = scan_textures(f"{MS}/Metal_Sheet_uhwnbcqew/High/uhwnbcqew_tier_1/Materials/MI_uhwnbcqew")
 gravel = scan_textures(f"{MS}/Gravel_omfrI0/High/omfrI0_tier_1/Materials/MI_omfrI0")
-ceiling = scan_textures("/Game/Ceiling_Voronoi_Tiles_2/Material/MI_Ceiling_Voronoi_Tiles_2")
 painted_metal = scan_textures(f"{MS}/Scratched_Painted_Metal_tduwejdc/High/tduwejdc_tier_1/Materials/MI_tduwejdc")
 
 # Real sizes: Megascans surfaces are scanned 2 x 2 m; the ceiling tile sheet is taken as 1.2 m.
-make_instance(master, "MI_Scan_Floor", scuffed or industrial, industrial or scuffed, TileCm=200, Tile2Cm=200, Mix=1.0,
-              Variation=0.12, Wear=1.0, Saturation=0.3, Tint=(1.05, 1.05, 1.05))
-# 2026-12-09 (Jack's notes: visible repeats on the block walls): more large-scale variation on the walls and floor.
-make_instance(master, "MI_Scan_Wall", wall, None, TileCm=200, Tile2Cm=250, Mix=0.6, Variation=0.12, Blocks=1.0,
-              NormalStrength=0.6, Saturation=0.6)
-make_instance(master, "MI_Scan_Ceiling", ceiling, None, TileCm=120, Tile2Cm=150, Mix=0.5, Variation=0.03, Saturation=0.5)
+# The floor, block walls and ceiling: their own masters since 2026-12-11.
+build_round1()
 make_instance(master, "MI_Scan_Steel", metal, None, TileCm=200, Tile2Cm=230, Mix=0.7, Variation=0.05)
 # The booth shelves: worn, grey-painted steel (they looked like white plastic). The painted-metal download is partial on the
 # laptop (no colour or normal map), so the metal sheet stands in.
-make_instance(master, "MI_Scan_BenchMetal", painted_metal or metal, None, TileCm=120, Tile2Cm=150, Mix=0.6, Variation=0.1, Saturation=0.4,
+# Only if there is none: create_textures4k.py's ribbed rubber mat won over it and is kept under the same name.
+if not EAL.does_asset_exist(f"{SCANNED}/MI_Scan_BenchMetal"):
+    make_instance(master, "MI_Scan_BenchMetal", painted_metal or metal, None, TileCm=120, Tile2Cm=150, Mix=0.6, Variation=0.1, Saturation=0.4,
               MetallicMul=0.0, RoughnessMul=1.1, Tint=(1.6, 1.65, 1.7))   # painted over: not bare metal
 make_instance(master, "MI_Scan_Berm", gravel, None, TileCm=150, Tile2Cm=190, Mix=0.7, Variation=0.05, Tint=(0.22, 0.22, 0.22))
 # The range places the scanned props (ALFRangeManager::DressRange) as instanced meshes; their downloaded base materials
@@ -281,4 +651,4 @@ for p in PROPS:
         MEL.recompile_material(base)
         EAL.save_loaded_asset(base)
         unreal.log(f"SCANNED: {base.get_path_name()} now allows instanced meshes")
-unreal.log("SCANNED: done")
+unreal.log("LIVE FEED: range surfaces done")

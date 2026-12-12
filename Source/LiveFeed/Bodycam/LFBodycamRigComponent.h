@@ -9,6 +9,7 @@ class ALFBodycamCharacter;
 class UCameraComponent;
 class ULFBodycamSettings;
 class UMaterialInstanceDynamic;
+class UTexture;
 
 /** Fired on each footfall: FootSide (-1 left, +1 right) and Intensity (0..~2.6). For footstep audio later. */
 DECLARE_MULTICAST_DELEGATE_TwoParams(FLFOnFootstep, float /*FootSide*/, float /*Intensity*/);
@@ -45,6 +46,9 @@ public:
 	/** Distance to what the camera looks at (cm), as the exposure meter uses it, and the metering mask in use. */
 	float GetMeterViewDistanceCm() const { return MeterViewDistanceCm; }
 	const UTexture2D* GetMeterMask() const { return MeterMask; }
+	/** True when the footage pass burns the overlay text into the picture; the HUD hands it the text's texture. */
+	bool DrawsOverlayInVideo() const;
+	void SetOverlayTexture(UTexture* Texture);
 	void SetMeterViewDistanceForTest(float Cm) { MeterViewDistanceCm = Cm; UpdateMeterMask(); }
 
 	void AddLookDelta(float YawDegrees, float PitchDegrees);
@@ -81,6 +85,10 @@ protected:
 	/** Footage look (sensor noise and low-bitrate compression), after the lens pass. */
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> FootageMID;
+
+	/** Before bloom: gives bare lamps the light that makes their glow and streak. */
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> LampMID;
 
 	/** Centre-weighted metering masks, one per weight step (built on demand), and the one in use. */
 	UPROPERTY(Transient)
@@ -154,6 +162,16 @@ private:
 	float StepJitterTarget = 0.f, StepJitter = 0.f;
 	float StrideRoll = 0.f;          // chest-bone mode extra roll (deg)
 	FVector2D IdleSway = FVector2D::ZeroVector;   // chest-bone mode standing sway (pitch, roll deg)
+	float IdleYaw = 0.f;             // standing: small torso turns (deg)
+	FLFAngularSpring IdleTurnSpring; // X = yaw, Y = roll, relative to the current resting angle
+	FVector2D IdleTurnTarget = FVector2D::ZeroVector;
+	float IdleTurnWait = 1.f;        // seconds to the next small turn
+	float BreathPhase = 0.f;         // radians: the rate changes with exertion
+	float Exertion = 0.f;            // 0 rested, 1 after a long sprint
+	float ShotStress = 0.f;          // 0..1, after firing
+	float StreakCapBlend = 1.f;      // 1 = lamps get their full streak, 0 = the near-surface cap
+	void UpdateIdleSway(float DeltaTime, float AimAlpha);
+	void ApplyStreakCap(FPostProcessSettings& PP) const;
 	float MocapTwist = 0.f;                   // recorded chest yaw at 1x (deg), used in chest-bone mode
 	float SprintStepVar = 1.f;                // this step's sprint-swing strength (random per footfall)
 	float SprintPitch = 0.f;                  // sprint swing layer, pitch deg

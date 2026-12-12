@@ -591,7 +591,7 @@ def cloth(mat, amount_node, x, y, group="Uniform"):
     """Cloth shading: a soft sheen at grazing angles (the fuzz of the fabric), the fuzz colour scaled by amount_node
     (None = everywhere). The "Cloth" amount input isn't reachable from Python, so it stays at its default (full)."""
     mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_CLOTH)
-    fuzz = vector(mat, "FuzzColor", (0.16, 0.18, 0.24), x, y, group)
+    fuzz = vector(mat, "FuzzColor", (0.02, 0.023, 0.032), x, y, group)
     if amount_node is not None:
         m = MEL.create_material_expression(mat, unreal.MaterialExpressionMultiply, x + 200, y)
         MEL.connect_material_expressions(fuzz, "", m, "A")
@@ -620,7 +620,7 @@ def build_uniform():
     mask = vi
     col = MEL.create_material_expression(mat, unreal.MaterialExpressionLinearInterpolate, -200, 0)
     navy = MEL.create_material_expression(mat, unreal.MaterialExpressionMultiply, -350, -100)
-    MEL.connect_material_expressions(vector(mat, "Color", (0.07, 0.085, 0.13), -500, -100, "Uniform"), "", navy, "A")
+    MEL.connect_material_expressions(vector(mat, "Color", (0.022, 0.026, 0.038), -500, -100, "Uniform"), "", navy, "A")
     MEL.connect_material_expressions(fab_c, "", navy, "B")
     MEL.connect_material_expressions(navy, "", col, "A")
     MEL.connect_material_expressions(vector(mat, "SkinColor", (0.42, 0.27, 0.19), -500, 50, "Uniform"), "", col, "B")
@@ -927,30 +927,62 @@ folder(WEAPON)
 # and ring cracks), Metal = a bright metallic ring (sheet metal, lead splash on steel). Radii are fractions of the half
 # size. The decal's Y axis lies along the bullet's path, so a stretched decal (ricochet) streaks the right way.
 
+# 2026-12-11 (R0-36, R0-42): the torn or chipped surround is now a picture decal of its own (M_ImpactMark, placed by
+# ULFImpactDebrisSubsystem). This one draws only the hole: near black, ragged, with a grey bullet wipe; no pale ring.
+# Glass keeps its crushed rim and gets uneven cracks: random directions and lengths, broken rings.
 DECAL_HLSL = r"""
+struct FMarkN
+{
+    float h(float2 p) { p = frac(p * float2(0.1031, 0.1130)); p += dot(p, p.yx + 33.33); return frac((p.x + p.y) * p.x); }
+    float v(float2 p)
+    {
+        float2 i = floor(p), f = frac(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return lerp(lerp(h(i), h(i + float2(1, 0)), f.x), lerp(h(i + float2(0, 1)), h(i + float2(1, 1)), f.x), f.y);
+    }
+};
+FMarkN n;
 float2 c = (UV - 0.5) * 2.0;
 float r = length(c);
 float a = atan2(c.y, c.x);
-float bins = 9.0;
-float k = floor((a / 6.2831853 + 0.5) * bins);
-float h1 = frac(sin(k * 12.9898 + Seed * 78.233) * 43758.5453);
-float h2 = frac(sin((k + 1.0) * 12.9898 + Seed * 78.233) * 43758.5453);
-float f = frac((a / 6.2831853 + 0.5) * bins);
-float jag = 1.0 + Jag * (lerp(h1, h2, f * f * (3.0 - 2.0 * f)) - 0.5);
-float hole = 1.0 - smoothstep(Hole * jag - 0.03, Hole * jag + 0.03, r);
-float rim = (1.0 - smoothstep(Rim * jag * 0.85, Rim * jag, r)) * (1.0 - hole);
-float op = max(hole, rim * RimOpacity);
-float3 col = lerp(RimColor, HoleColor, hole);
+float2 s = float2(Seed * 3.17, Seed * 1.31) + 20.0;
+float w = (n.v(c * 3.0 + s) - 0.5) + 0.6 * (n.v(c * 8.0 + s) - 0.5);
+float jag = 1.0 + 1.3 * Jag * w;
+float soft = 0.04;
+float hole = 1.0 - smoothstep(Hole * jag - soft, Hole * jag + soft, r);
+float4 res;
 if (Cracks > 0.0)
 {
-    float spokes = pow(abs(cos(a * 3.5 + Seed)), 300.0) + pow(abs(cos(a * 5.5 + Seed * 1.7)), 300.0);
-    float radial = saturate(spokes) * saturate(1.0 - r) * step(Rim, r);
-    float ring = exp(-pow((r - 0.55) * 40.0, 2.0)) * 0.7;
-    float cr = saturate(radial + ring) * Cracks;
-    col = lerp(col, RimColor, cr * (1.0 - hole));
-    op = max(op, cr * 0.8);
+    float rim = (1.0 - smoothstep(Rim * jag * 0.8, Rim * jag * 1.25, r)) * (1.0 - hole);
+    float cr = 0.0;
+    for (int i = 0; i < 11; i++)
+    {
+        float k1 = n.h(float2(i, Seed)), k2 = n.h(float2(i + 40.0, Seed));
+        float dir = (i + 0.9 * (k1 - 0.5)) * 0.5712;
+        float off = a - dir;
+        off = abs(off - 6.2831853 * round(off / 6.2831853)) * r + 0.05 * (n.v(float2(r * 7.0, i * 9.0 + Seed)) - 0.5) * r * 3.0 - 0.0;
+        float len = 0.30 + 0.68 * k2 * k2;
+        cr = max(cr, (1.0 - smoothstep(0.004, 0.016, abs(off))) * (1.0 - smoothstep(len * 0.7, len, r)));
+    }
+    float rr = r + 0.09 * (n.v(c * 4.0 + s) - 0.5);
+    float seg = step(0.45, n.v(float2(a * 2.2 + 30.0, floor(rr * 5.0) * 7.0 + Seed)));
+    float ring = (1.0 - smoothstep(0.004, 0.014, abs(frac(rr * 5.0) - 0.5) / 5.0)) * seg * step(Rim, r) * (1.0 - smoothstep(0.45, 0.75, r));
+    cr = saturate(cr + 0.7 * ring) * Cracks * (1.0 - hole);
+    float op = max(max(hole, rim * RimOpacity * (0.6 + 0.5 * n.v(c * 22.0 + s))), cr * 0.75);
+    res = float4(lerp(RimColor, HoleColor, hole), op);
 }
-return float4(col, op * step(r, 1.0));
+else if (Hole > 0.0)
+{
+    float wipe = (1.0 - smoothstep(Hole * 1.0, Hole * 1.9 * jag, r)) * 0.55;
+    res = float4(lerp(float3(0.05, 0.05, 0.05), min(HoleColor, 0.02), hole), max(hole, wipe));
+}
+else
+{
+    // A graze or a splash on steel: a thin grey smear with a dark heart, not a disc.
+    float body = 1.0 - smoothstep(Rim * 0.35, Rim * (0.75 + 0.9 * w), r);
+    res = float4(lerp(float3(0.05, 0.05, 0.052), RimColor * 0.35, smoothstep(0.0, Rim * 0.6, r)), body * RimOpacity * (0.35 + 0.6 * n.v(c * 14.0 + s)));
+}
+return float4(res.rgb, res.a * (1.0 - smoothstep(0.85, 1.0, r)));
 """
 
 

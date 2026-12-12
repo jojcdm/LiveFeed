@@ -5,7 +5,7 @@
 // lf.PlaytestFrameSeconds (logged "CAPTURE shot N = name" so Scripts/tools can rename them) and a perf line per
 // second. Off (0) by default; nothing runs in normal play.
 #include "Bodycam/LFBodycamCharacter.h"
-#include "AudioMixerBlueprintLibrary.h"
+#include "Audio/LFMixRecorder.h"
 #include "Range/LFTestSuspect.h"
 #include "EngineUtils.h"
 #include "Engine/World.h"
@@ -19,7 +19,9 @@ static TAutoConsoleVariable<float> CVarLFPlaytestFrame(TEXT("lf.PlaytestFrameSec
 	TEXT("Seconds between playtest screenshots."));
 
 static TAutoConsoleVariable<int32> CVarLFPlaytestAudio(TEXT("lf.PlaytestAudio"), 0,
-	TEXT("1 = record the main mix of the whole playtest to Saved/BouncedWavFiles/lf_playtest.wav."));
+	TEXT("1 = record the main mix of the whole playtest to Saved/BouncedWavFiles/lf_playtest.wav (non-realtime output only: ")
+	TEXT("see FLFMixRecorder), 2 = the same with a 1 kHz beep every 5 s, to check the recorder."));
+static TSharedPtr<FLFMixRecorder, ESPMode::ThreadSafe> GLFPlaytestRecorder;
 static TAutoConsoleVariable<int32> CVarLFPlaytestShots(TEXT("lf.PlaytestShots"), 1,
 	TEXT("0 = play the route without screenshots (the real-time performance pass)."));
 
@@ -52,7 +54,8 @@ namespace LFPlaytest
 	bool IsClip(const TCHAR* Name)
 	{
 		static const TSet<FString> Clips = { TEXT("walkin"), TEXT("hip_string"), TEXT("reload_empty"), TEXT("fast_turn"), TEXT("sprint"), TEXT("stop"),
-			TEXT("lean_left"), TEXT("suspect_shoot"), TEXT("suspect_down"), TEXT("walkway_walk"), TEXT("room_suspect_shoot"), TEXT("room_suspect_down") };
+			TEXT("lean_left"), TEXT("suspect_shoot"), TEXT("suspect_down"), TEXT("walkway_walk"), TEXT("room_suspect_shoot"), TEXT("room_suspect_down"),
+			TEXT("lot_idle"), TEXT("range_idle") };
 		return Clips.Contains(Name);
 	}
 	FStep Wait(const TCHAR* N, float Sec) { return FStep{ N, EAct::Wait, Sec }; }
@@ -108,6 +111,9 @@ namespace LFPlaytest
 			Flag(TEXT("stand"), EAct::Crouch, false, 1.0f),
 			Look(TEXT("look_down"), 1.5f, -70.f),
 			Look(TEXT("look_level"), 0.8f, 0.f),
+			At(TEXT("behind_booths"), FVector(-250.f, -75.f, 100.f), FRotator(0.f, 180.f, 0.f)),
+			Wait(TEXT("range_idle"), 4.0f),
+			Turn(TEXT("behind_scan"), 2.0f, FRotator(0.f, 120.f, 0.f)),
 			FStep{ TEXT("end"), EAct::Quit, 0.5f },
 		};
 		return Steps;
@@ -163,6 +169,20 @@ namespace LFPlaytest
 			Wait(TEXT("tex_dumpster"), 0.6f),
 			At(TEXT("tex_wall"), FVector(700.f, -260.f, 100.f), FRotator(-5.f, 90.f, 0.f)),
 			Wait(TEXT("tex_wall"), 0.6f),
+			// 2026-12-11 (realism loop): new steps go at the end, so the older step numbers (and the before/after pairs) hold.
+			At(TEXT("bath_in"), FVector(2150.f, -260.f, 400.f), FRotator(-12.f, -20.f, 0.f)),
+			Flag(TEXT("bath_light"), EAct::Light, true, 1.0f),
+			Turn(TEXT("bath_scan"), 1.5f, FRotator(0.f, -60.f, 0.f)),
+			Flag(TEXT("bath_aim"), EAct::Aim, true, 0.6f),
+			Fire(TEXT("bath_shoot_tile"), 3),
+			Flag(TEXT("bath_aim_off"), EAct::Aim, false, 0.5f),
+			At(TEXT("car_side"), FVector(60.f, -900.f, 100.f), FRotator(-12.f, 15.f, 0.f)),
+			Flag(TEXT("car_side_aim"), EAct::Aim, true, 0.8f),
+			Fire(TEXT("car_side_shoot"), 4),
+			Flag(TEXT("car_side_holes"), EAct::Aim, false, 1.0f),
+			At(TEXT("lot_out"), FVector(900.f, -1500.f, 100.f), FRotator(0.f, -100.f, 0.f)),   // away from the motel, at what lies beyond the lot
+			Wait(TEXT("lot_idle"), 4.0f),
+			Turn(TEXT("lot_out_scan"), 2.0f, FRotator(0.f, 160.f, 0.f)),
 			FStep{ TEXT("end"), EAct::Quit, 0.5f },
 		};
 		return Steps;
@@ -185,7 +205,11 @@ void ALFBodycamCharacter::TickPlaytest(float DeltaSeconds)
 	const TArray<FStep>& Steps = Mode == 2 ? Motel() : Range();
 	if (PlaytestTime == 0.f && CVarLFPlaytestAudio.GetValueOnGameThread() > 0)
 	{
-		UAudioMixerBlueprintLibrary::StartRecordingOutput(this, 0.f);
+		GLFPlaytestRecorder = FLFMixRecorder::Start(GetWorld());
+	}
+	if (CVarLFPlaytestAudio.GetValueOnGameThread() == 2 && FMath::FloorToInt(PlaytestTime / 5.f) != FMath::FloorToInt((PlaytestTime + DeltaSeconds) / 5.f))
+	{
+		FLFMixRecorder::PlayBeep(GetWorld(), PlaytestTime);
 	}
 	PlaytestTime += DeltaSeconds;
 	PlaytestStepTime += DeltaSeconds;
@@ -300,10 +324,13 @@ void ALFBodycamCharacter::TickPlaytest(float DeltaSeconds)
 		{
 			if (CVarLFPlaytestAudio.GetValueOnGameThread() > 0 && !bPlaytestAudioSaved)
 			{
-				bPlaytestAudioSaved = true;   // the writer is asynchronous: give it a few seconds before quitting
-				UAudioMixerBlueprintLibrary::StopRecordingOutput(this, EAudioRecordingExportType::WavFile, TEXT("lf_playtest"), TEXT(""));
+				bPlaytestAudioSaved = true;
+				if (GLFPlaytestRecorder)
+				{
+					GLFPlaytestRecorder->Stop(GetWorld(), FPaths::ProjectSavedDir() / TEXT("BouncedWavFiles/lf_playtest.wav"), PlaytestTime);
+					GLFPlaytestRecorder.Reset();
+				}
 			}
-			if (CVarLFPlaytestAudio.GetValueOnGameThread() > 0 && PlaytestStepTime < S.Seconds + 6.f) { break; }
 			if (bPlaytestSightSaved) { bSightView = bPlaytestSightWas; }
 			GLog->Flush();
 			PC->ConsoleCommand(TEXT("quit"));

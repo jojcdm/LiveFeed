@@ -246,19 +246,31 @@ NORMAL = PROJECT + r"""
 float2 nA = Texture2DSample(NA, NASampler, uvA).xy * 2.0 - 1.0;
 float2 nB = Texture2DSample(NB, NBSampler, uvB).xy * 2.0 - 1.0;
 float3 n = float3(lerp(nA, nB, mixB) * NormalStrength * (1.0 - puddle), 0.0);
-// Rain on the puddles: one ring per 24 cm cell, each on its own clock.
+// Rain on the puddles: three layers of cells of different size and turn. Every drop lands at a new spot with its own
+// size and clock; two rings run out from it and die, so they overlap and never line up.
 if (puddle > 0.0 && Rain > 0.0)
 {
-    const float cell = 24.0;
-    float2 g = WP.xy / cell;
-    float2 id = floor(g);
-    float2 f = frac(g) - 0.5 + (float2(M.h2(id + 3.1), M.h2(id + 7.7)) - 0.5) * 0.5;
-    float ph = frac(Time * 0.85 + M.h2(id));
-    float d = length(f) * cell;
-    float r = ph * cell * 0.42;
-    float ring = exp(-pow((d - r) / 1.1, 2.0)) * (1.0 - ph) * puddle * Rain;
-    float2 dir = f / max(length(f), 1e-3);
-    n.xy += float2(dir.x, -dir.y) * ring * 0.9;   // world XY -> this projection's T (x) and B (-y)
+    float2 add = 0.0;
+    for (int L = 0; L < 3; L++)
+    {
+        float cell = L == 0 ? 15.0 : (L == 1 ? 23.0 : 37.0);
+        float an = 0.6 + L * 1.1;
+        float2x2 rot = float2x2(cos(an), -sin(an), sin(an), cos(an));
+        float2 g = mul(rot, WP.xy) / cell + L * 11.3;
+        float2 id = floor(g);
+        float tt = Time * lerp(0.7, 1.5, M.h2(id + 5.2)) + M.h2(id) * 17.0;
+        float k = floor(tt), ph = tt - k;
+        float2 o = float2(M.h2(id + k * 1.37 + 3.1), M.h2(id + k * 2.11 + 7.7)) * 0.5 - 0.25;
+        float sz = lerp(0.2, 0.75, M.h2(id + k * 0.71 + 9.4));
+        float2 f = frac(g) - 0.5 - o;
+        float d = length(f) * cell;
+        float r = ph * cell * 0.5 * sz + 0.3;
+        float w = lerp(0.35, 0.9, ph);
+        float ring = (exp(-pow((d - r) / w, 2.0)) - 0.6 * exp(-pow((d - r * 0.62) / w, 2.0))) * pow(1.0 - ph, 1.6);
+        ring *= smoothstep(0.5, 0.36, max(abs(frac(g).x - 0.5), abs(frac(g).y - 0.5))) * step(0.3, M.h2(id + k * 3.3));
+        add += mul(f / max(length(f), 1e-3), rot) * ring;
+    }
+    n.xy += float2(add.x, -add.y) * puddle * Rain * 0.55;   // world XY -> this projection's T (x) and B (-y)
 }
 n.z = sqrt(saturate(1.0 - dot(n.xy, n.xy)));
 return normalize(T * n.x + B * n.y + Nw * max(n.z, 0.05));
@@ -415,17 +427,84 @@ def build_glow():
     return mat
 
 
+GLASS_HLSL = r"""
+// A motel window from outside at night: the glass reflects the lot (the surface stays smooth and dark), and behind it, by
+// parallax, curtains with folds and a gap, or a bent blind, and a dim room past them. Everything is worked out from the
+// pane's centre, so each window differs. Returns the colour seen through the glass; a lit room also glows.
+struct W { float h(float2 c) { return frac(sin(dot(c, float2(127.1, 311.7))) * 43758.5453); }
+ float n(float2 p) { float2 i = floor(p), f = frac(p); f = f*f*(3-2*f);
+  return lerp(lerp(h(i), h(i+float2(1,0)), f.x), lerp(h(i+float2(0,1)), h(i+float2(1,1)), f.x), f.y); } };
+W w;
+float3 N3 = normalize(float3(VN.xy, 0.0));
+float3 R = cross(float3(0, 0, 1), N3);
+float3 V = normalize(WP - Cam);
+float3 rel = WP - Obj;
+float seed = w.h(floor(Obj.xy * 0.05) + floor(Obj.z * 0.01) * 7.0);
+float into = max(-dot(V, N3), 0.08);
+float2 p = float2(dot(rel, R), rel.z);
+float2 dir = float2(dot(V, R), V.z) / into;
+float2 c = p + dir * 9.0;                                   // the curtain hangs 9 cm behind the pane
+float gapAt = lerp(-45.0, 45.0, w.h(float2(seed, 3.0)));
+float gapW = lerp(1.5, 15.0, pow(w.h(float2(seed, 5.0)), 2.0)) * lerp(0.6, 1.5, saturate(0.5 - c.y / 120.0));
+bool blind = seed > 0.62;
+float3 cloth = lerp(float3(0.30, 0.24, 0.17), float3(0.20, 0.23, 0.20), w.h(float2(seed, 9.0)));
+float cover, shade;
+if (blind)
+{
+    float tilt = 2.0 * (w.h(float2(floor((c.y + 60.0) / 4.0), seed)) - 0.5);
+    float missing = step(0.93, w.h(float2(floor((c.y + 60.0) / 4.0), seed + 2.0)));
+    float y = frac((c.y + c.x * 0.006 * tilt + 60.0) / 4.0);
+    cover = smoothstep(0.02, 0.10, y) * smoothstep(0.80, 0.70, y) * (1.0 - missing);
+    shade = 0.45 + 0.75 * y;
+    cloth = float3(0.34, 0.32, 0.27);
+}
+else
+{
+    float f = c.x * 0.42 + 2.2 * w.n(float2(c.x * 0.07, c.y * 0.012) + seed * 9.0);
+    shade = 0.42 + 0.58 * pow(0.5 + 0.5 * sin(f), 0.8) * (0.8 + 0.4 * w.n(float2(c.x * 0.5, c.y * 0.02)));
+    cover = smoothstep(gapW, gapW + 1.5, abs(c.x - gapAt));
+}
+// The room: a box 360 wide, 250 high, 420 deep; its back wall, floor and one bright thing on the far side.
+float tx = ((dir.x > 0 ? 180.0 : -180.0) - p.x) / (abs(dir.x) < 1e-3 ? 1e-3 : dir.x);
+float tz = ((dir.y > 0 ? 95.0 : -150.0) - p.y) / (abs(dir.y) < 1e-3 ? 1e-3 : dir.y);
+float t = min(min(tx, tz), 420.0);
+float2 q = p + dir * t;
+float lamp = exp(-dot(q - float2(95, -40), q - float2(95, -40)) / 9000.0) * (t / 420.0);
+float3 room = float3(0.10, 0.085, 0.065) * lerp(1.0, 0.35, t / 420.0);
+float3 glowRoom = float3(1.0, 0.60, 0.28) * (0.10 + 1.6 * lamp) + float3(1.0, 0.75, 0.45) * 5.0 * step(length((q - float2(95, -30)) / float2(16, 12)), 1.0) * step(419.0, t);
+float through = lerp(0.35, 1.15, shade) * (0.55 + 0.6 * exp(-dot(c - float2(60, -25), c - float2(60, -25)) / 5000.0));
+float dirt = w.n(p * 0.05 + seed * 30.0) * 0.5 + w.n(float2(p.x * 0.3, p.y * 0.02)) * 0.5;
+Glow3 = lerp(glowRoom, CurtainColor * through * (blind ? 0.55 : 0.8), cover) * CurtainGlow;
+Rough = lerp(0.04, 0.22, smoothstep(0.45, 0.8, dirt));
+return lerp(room, cloth * shade, cover) * lerp(0.55, 0.7, dirt) + 0.012 * dirt;
+"""
+
+
 def build_glass():
-    # Window glass at night: dark, glossy (Lumen reflects the lot), a curtain glow behind it (CurtainGlow).
     path = f"{MOTEL}/M_MotelGlass"
     mat = new_material(MOTEL, "M_MotelGlass")
-    MEL.connect_material_property(vector(mat, "Base", (0.02, 0.022, 0.025, 1), -500, -100), "", unreal.MaterialProperty.MP_BASE_COLOR)
-    MEL.connect_material_property(scalar(mat, "Roughness", 0.06, -500, 0), "", unreal.MaterialProperty.MP_ROUGHNESS)
-    MEL.connect_material_property(scalar(mat, "Specular", 0.6, -500, 60), "", unreal.MaterialProperty.MP_SPECULAR)
-    g = MEL.create_material_expression(mat, unreal.MaterialExpressionMultiply, -250, 150)
-    MEL.connect_material_expressions(vector(mat, "CurtainColor", (1.0, 0.62, 0.32, 1), -500, 120), "", g, "A")
-    MEL.connect_material_expressions(scalar(mat, "CurtainGlow", 0.0, -500, 220), "", g, "B")
-    MEL.connect_material_property(g, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    c = custom(mat, GLASS_HLSL, ["WP", "VN", "Cam", "Obj", "CurtainColor", "CurtainGlow"], -500, 0, "WindowBehindGlass")
+    outs = []
+    for n, t in (("Glow3", unreal.CustomMaterialOutputType.CMOT_FLOAT3), ("Rough", unreal.CustomMaterialOutputType.CMOT_FLOAT1)):
+        o = unreal.CustomOutput()
+        o.set_editor_property("output_name", n)
+        o.set_editor_property("output_type", t)
+        outs.append(o)
+    c.set_editor_property("additional_outputs", outs)
+    for n, e in (("WP", MEL.create_material_expression(mat, unreal.MaterialExpressionWorldPosition, -900, -300)),
+                 ("VN", MEL.create_material_expression(mat, unreal.MaterialExpressionVertexNormalWS, -900, -240)),
+                 ("Cam", MEL.create_material_expression(mat, unreal.MaterialExpressionCameraPositionWS, -900, -180)),
+                 ("Obj", MEL.create_material_expression(mat, unreal.MaterialExpressionObjectPositionWS, -900, -120)),
+                 ("CurtainColor", vector(mat, "CurtainColor", (1.0, 0.62, 0.32, 1), -900, 0)),
+                 ("CurtainGlow", scalar(mat, "CurtainGlow", 0.0, -900, 80))):
+        if not MEL.connect_material_expressions(e, "", c, n):
+            raise RuntimeError("MOTEL: M_MotelGlass: no link for " + n)
+    if not (MEL.connect_material_property(c, "return", unreal.MaterialProperty.MP_BASE_COLOR) or MEL.connect_material_property(c, "", unreal.MaterialProperty.MP_BASE_COLOR)):
+        raise RuntimeError("MOTEL: M_MotelGlass: no colour output")
+    for n, p in (("Glow3", unreal.MaterialProperty.MP_EMISSIVE_COLOR), ("Rough", unreal.MaterialProperty.MP_ROUGHNESS)):
+        if not MEL.connect_material_property(c, n, p):
+            raise RuntimeError("MOTEL: M_MotelGlass: no output " + n)
+    MEL.connect_material_property(scalar(mat, "Specular", 0.6, -500, 260), "", unreal.MaterialProperty.MP_SPECULAR)
     finish(mat, path)
     return mat
 
@@ -488,62 +567,154 @@ def build_crt():
     return mat
 
 
+# Rain (2026-12-11): each instance is a 1 cm square somewhere in a box; the vertex shader wraps it round the camera, lets
+# it fall and stretches it into a streak that faces the lens, never thinner than a pixel and a bit (thinner ones are drawn
+# wider and fainter). Drawn after motion blur, so temporal anti-aliasing can't average the streaks away.
 RAIN_WPO = r"""
-// Each streak starts at the box floor and is lifted to its place in a falling loop: no CPU work per frame.
-float f = frac(Rnd * 7.13 - Time * Speed / max(H, 1.0));
-return float3(Slant * f * H, 0.0, f * H);
+float3 V = float3(Wind.x, Wind.y, -1.0);
+float sp = Speed * lerp(0.8, 1.2, frac(Rnd * 17.31));
+V.xy += 0.02 * float2(sin(Rnd * 91.0), cos(Rnd * 57.0));
+float3 P = WP + V * sp * frac(Time / 512.0) * 512.0;
+P = Cam + (frac((P - Cam) / Box + 0.5) - 0.5) * Box;
+float3 F = normalize(V);
+float3 R = normalize(cross(F, P - Cam) + float3(1e-4, 0, 0));
+float d = length(P - Cam);
+float w = max(Width, d * 0.0021);
+return P + R * (UV.x - 0.5) * w * 2.0 + F * (UV.y - 0.5) * Len * lerp(0.7, 1.25, frac(Rnd * 7.7)) - WP;
 """
 
-RAIN_OPACITY = r"""
-// A thin streak: soft across, a fading tail; hidden under the roofs (Rect = xmin, ymin, xmax, ymax, Z = its underside
-// top), faded near the lens and far off.
-// The engine plane's U runs along the streak (its X, stood upright), V across.
-float across = saturate(1.0 - abs(UV.y * 2.0 - 1.0));
-float along = saturate(UV.x) * saturate((1.0 - UV.x) * 6.0);
-float a = across * across * along;
-// Shelter roofs: Lo = (xmin, ymin, top z), Hi = (xmax, ymax, unused).
-float3 Lo[4] = { L0, L1, L2, L3 };
-float3 Hi[4] = { H0, H1, H2, H3 };
-for (int i = 0; i < 4; i++)
+# Light on a drop: what reaches it, times a strong forward lobe (a drop between you and a lamp flares, one lit from your
+# side barely shows). Shared by the streaks and the splashes.
+RAIN_LIGHT = r"""
+float4 LP[8] = { LP0, LP1, LP2, LP3, LP4, LP5, LP6, LP7 };
+float4 LD[8] = { LD0, LD1, LD2, LD3, LD4, LD5, LD6, LD7 };
+float3 LC[8] = { LC0.rgb, LC1.rgb, LC2.rgb, LC3.rgb, LC4.rgb, LC5.rgb, LC6.rgb, LC7.rgb };
+float3 ToCam = normalize(Cam - WP);
+float3 E = Ambient.rgb;
+for (int i = 0; i < 8; i++)
 {
-    if (WP.x > Lo[i].x && WP.x < Hi[i].x && WP.y > Lo[i].y && WP.y < Hi[i].y && WP.z < Lo[i].z) a = 0.0;
+    if (LP[i].w <= 0.0) continue;
+    float3 d = WP - LP[i].xyz;
+    float r2 = max(dot(d, d), 900.0);
+    float3 n = d / sqrt(r2);
+    float cone = LD[i].w > 0.5 ? smoothstep(0.08, 0.45, dot(n, LD[i].xyz)) : 1.0;
+    float f = saturate(dot(n, ToCam));
+    E += LC[i] * (LP[i].w * 1e4 / r2) * cone * (0.10 + 0.30 * f * f + 2.2 * pow(f, 14.0)) * saturate(1.0 - r2 / 1.2e7);
+}
+if (BP.w > 0.0)
+{
+    float3 d = WP - BP.xyz;
+    float r2 = max(dot(d, d), 2500.0);
+    float c = dot(d / sqrt(r2), BD.xyz);
+    E += float3(0.95, 0.98, 1.0) * (BP.w * 1e4 / r2) * smoothstep(BD.w, lerp(BD.w, 1.0, 0.75), c) * 0.10;
+}
+"""
+
+SHELTER = r"""
+float3 Lo[8] = { L0, L1, L2, L3, L4, L5, L6, L7 };
+float3 Hi[8] = { H0, H1, H2, H3, H4, H5, H6, H7 };
+for (int k = 0; k < 8; k++)
+{
+    if (WP.x > Lo[k].x && WP.x < Hi[k].x && WP.y > Lo[k].y && WP.y < Hi[k].y && WP.z < Lo[k].z) a = 0.0;
+}
+"""
+
+RAIN_COLOR = r"""
+float x = abs(UV.x * 2.0 - 1.0);
+float a = exp(-x * x * 5.0) * smoothstep(0.0, 0.25, UV.y) * smoothstep(1.0, 0.6, UV.y);
+float d = length(WP - Cam);
+a *= Width / max(Width, d * 0.0021);                                   // wider than the drop: fainter
+a *= smoothstep(NearFade, NearFade * 1.6 + 30.0, d) * smoothstep(FarFade, FarFade * 0.6, d);
+a *= lerp(0.35, 1.0, frac(Rnd * 5.3));
+""" + SHELTER + r"""
+if (a < 0.002) return 0.0;
+""" + RAIN_LIGHT + r"""
+return E * a * Gain;
+"""
+
+# A drop landing: for ~0.16 s a low crown of beads and a flash of wet, 3-7 cm, then it starts again somewhere else.
+SPLASH_WPO = r"""
+float t = Time * 1.9 + Rnd * 61.0;
+float n = floor(t);
+float2 h = frac(sin(float2(n * 12.9898 + Rnd * 311.7, n * 78.233 + Rnd * 173.3)) * 43758.5453);
+float3 P = float3(WP.xy + h * Box.xy, GroundZ);
+P.xy = Cam.xy + (frac((P.xy - Cam.xy) / Box.xy + 0.5) - 0.5) * Box.xy;
+float3 R = normalize(cross(float3(0, 0, 1), P - Cam) + float3(1e-4, 0, 0));
+float s = lerp(2.2, 5.5, frac(Rnd * 7.7 + n * 0.37));
+return P + R * (UV.x - 0.5) * 2.0 * s + float3(0, 0, 1) * (1.0 - UV.y) * 1.5 * s - WP;
+"""
+
+SPLASH_COLOR = r"""
+float t = frac(Time * 1.9 + Rnd * 61.0) / 0.32;
+if (t > 1.0) return 0.0;
+float2 q = float2(UV.x * 2.0 - 1.0, (1.0 - UV.y) * 1.5);
+float a = exp(-(q.x * q.x * 5.0 + q.y * q.y * 90.0)) * (1.0 - t) * 0.8;
+for (int j = 0; j < 6; j++)
+{
+    float g = frac(Rnd * (13.7 + j * 5.1) + j * 0.29);
+    float vx = (j - 2.5) * 0.36 + (g - 0.5) * 0.3, vy = 2.0 + 1.6 * g;
+    float2 b = float2(vx * t, max(vy * t - 3.4 * t * t, 0.0));
+    float2 e = (q - b) / float2(0.055, 0.11);
+    a += exp(-dot(e, e)) * (1.0 - t * 0.6);
 }
 float d = length(WP - Cam);
-a *= saturate((d - 40.0) / 120.0) * saturate((2200.0 - d) / 800.0);
-return a * Opacity;
+a *= smoothstep(40.0, 110.0, d) * smoothstep(0.5 * Box.x, 0.25 * Box.x, d);
+""" + SHELTER + r"""
+if (a < 0.004) return 0.0;
+""" + RAIN_LIGHT + r"""
+return E * a * Gain;
 """
+
+
+def rain_material(name, wpo_code, color_code, scalars, gain):
+    path = f"{MOTEL}/{name}"
+    if EAL.does_asset_exist(path):
+        EAL.delete_asset(path)   # emptying the old one left its opacity node behind, and the material no longer compiled
+    mat = new_material(MOTEL, name)
+    mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_ADDITIVE)
+    mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    mat.set_editor_property("two_sided", True)
+    mat.set_editor_property("used_with_instanced_static_meshes", True)
+    for v in ("MTP_AFTER_MOTION_BLUR", "MTP_AFTER_DOF"):
+        if hasattr(unreal.MaterialTranslucencyPass, v):
+            mat.set_editor_property("translucency_pass", getattr(unreal.MaterialTranslucencyPass, v))
+            break
+    node = lambda cls, y: MEL.create_material_expression(mat, cls, -900, y)
+    base = {"UV": node(unreal.MaterialExpressionTextureCoordinate, -300), "Time": node(unreal.MaterialExpressionTime, -240),
+            "Cam": node(unreal.MaterialExpressionCameraPositionWS, -180), "Rnd": node(unreal.MaterialExpressionPerInstanceRandom, -120)}
+    wp_vs = node(unreal.MaterialExpressionWorldPosition, -60)
+    wp_vs.set_editor_property("world_position_shader_offset", unreal.WorldPositionIncludedOffsets.WPT_EXCLUDE_ALL_SHADER_OFFSETS)
+    wp_ps = node(unreal.MaterialExpressionWorldPosition, 0)
+    par = {"Box": vector(mat, "Box", (900, 900, 700, 0), -1100, 60), "Wind": vector(mat, "Wind", (0.10, -0.05, 0, 0), -1100, 120)}
+    for i, (k, n, v) in enumerate(scalars + [("Gain", "Gain", gain)]):
+        par[k] = scalar(mat, n, v, -1100, 180 + 60 * i)
+    lit = {"Ambient": vector(mat, "Ambient", (0.5, 0.42, 0.36, 0), -1300, 0), "BP": rgba(mat, vector(mat, "BeamPos", (0, 0, 0, 0), -1300, 60), -1150, 60),
+           "BD": rgba(mat, vector(mat, "BeamDir", (1, 0, 0, 1), -1300, 120), -1150, 120)}
+    for i in range(8):
+        lit[f"LP{i}"] = rgba(mat, vector(mat, f"LampPos{i}", (0, 0, 0, 0), -1500, 60 * i), -1350, 60 * i)
+        lit[f"LD{i}"] = rgba(mat, vector(mat, f"LampDir{i}", (0, 0, -1, 0), -1700, 60 * i), -1550, 60 * i)
+        lit[f"LC{i}"] = vector(mat, f"LampColor{i}", (1, 1, 1, 1), -1900, 60 * i)
+        lit[f"L{i}"] = vector(mat, f"ShelterLo{i}", (0, 0, -100000, 0), -2100, 60 * i)
+        lit[f"H{i}"] = vector(mat, f"ShelterHi{i}", (0, 0, 0, 0), -2300, 60 * i)
+
+    def wire(code, src, desc, y):
+        import re
+        names = [n for n in src if re.search(r"\b%s\b" % n, code)]
+        c = custom(mat, code, names, -400, y, desc)
+        for n in names:
+            if not MEL.connect_material_expressions(src[n], "", c, n):
+                raise RuntimeError(f"MOTEL: {name}: no link for {n}")
+        return c
+    MEL.connect_material_property(wire(wpo_code, dict(base, WP=wp_vs, **par), "Move", 400), "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
+    MEL.connect_material_property(wire(color_code, dict(base, WP=wp_ps, **par, **lit), "Light", 0), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    finish(mat, path)
+    return mat
 
 
 def build_rain():
-    path = f"{MOTEL}/M_MotelRain"
-    mat = new_material(MOTEL, "M_MotelRain")
-    mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
-    mat.set_editor_property("translucency_lighting_mode", unreal.TranslucencyLightingMode.TLM_VOLUMETRIC_NON_DIRECTIONAL)
-    mat.set_editor_property("two_sided", True)
-    mat.set_editor_property("used_with_instanced_static_meshes", True)
-    tm = MEL.create_material_expression(mat, unreal.MaterialExpressionTime, -900, 400)
-    rnd = MEL.create_material_expression(mat, unreal.MaterialExpressionPerInstanceRandom, -900, 470)
-    wpo = custom(mat, RAIN_WPO, ["Time", "Rnd", "H", "Speed", "Slant"], -500, 450, "RainFall")
-    MEL.connect_material_expressions(tm, "", wpo, "Time")
-    MEL.connect_material_expressions(rnd, "", wpo, "Rnd")
-    MEL.connect_material_expressions(scalar(mat, "BoxHeight", 1200.0, -900, 540), "", wpo, "H")
-    MEL.connect_material_expressions(scalar(mat, "Speed", 900.0, -900, 610), "", wpo, "Speed")
-    MEL.connect_material_expressions(scalar(mat, "Slant", 0.08, -900, 680), "", wpo, "Slant")
-    MEL.connect_material_property(wpo, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
-    ins = ["UV", "WP", "Cam", "Opacity", "L0", "L1", "L2", "L3", "H0", "H1", "H2", "H3"]
-    op = custom(mat, RAIN_OPACITY, ins, -500, 0, "RainShape", unreal.CustomMaterialOutputType.CMOT_FLOAT1)
-    MEL.connect_material_expressions(MEL.create_material_expression(mat, unreal.MaterialExpressionTextureCoordinate, -900, -200), "", op, "UV")
-    MEL.connect_material_expressions(MEL.create_material_expression(mat, unreal.MaterialExpressionWorldPosition, -900, -130), "", op, "WP")
-    MEL.connect_material_expressions(MEL.create_material_expression(mat, unreal.MaterialExpressionCameraPositionWS, -900, -60), "", op, "Cam")
-    MEL.connect_material_expressions(scalar(mat, "Opacity", 0.22, -900, 0), "", op, "Opacity")
-    for i in range(4):
-        MEL.connect_material_expressions(vector(mat, f"ShelterLo{i}", (0, 0, -100000, 0), -1100, 60 + 70 * i), "", op, f"L{i}")
-        MEL.connect_material_expressions(vector(mat, f"ShelterHi{i}", (0, 0, 0, 0), -900, 60 + 70 * i), "", op, f"H{i}")
-    MEL.connect_material_property(op, "", unreal.MaterialProperty.MP_OPACITY)
-    MEL.connect_material_property(vector(mat, "Color", (0.55, 0.6, 0.66, 1), -500, -200), "", unreal.MaterialProperty.MP_BASE_COLOR)
-    MEL.connect_material_property(scalar(mat, "Roughness", 0.2, -500, -120), "", unreal.MaterialProperty.MP_ROUGHNESS)
-    finish(mat, path)
-    return mat
+    rain_material("M_MotelSplash", SPLASH_WPO, SPLASH_COLOR, [("GroundZ", "GroundZ", 0.5)], 0.06)
+    return rain_material("M_MotelRain", RAIN_WPO, RAIN_COLOR, [("Width", "WidthCm", 0.22), ("Len", "LengthCm", 20.0), ("Speed", "Speed", 820.0),
+                         ("NearFade", "NearFade", 25.0), ("FarFade", "FarFade", 450.0)], 0.05)
 
 
 # ---------------------------------------------------------------------------------------------------------------

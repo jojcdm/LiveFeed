@@ -34,14 +34,18 @@ foreach ($lv in $levels) {
   foreach ($g in (Get-ChildItem $frames -Filter *.png | Group-Object { $_.BaseName -replace '_\d{3}$', '' } | Where-Object { $_.Count -gt 20 })) {
     & $ff -y -loglevel error -framerate 30 -i (Join-Path $frames "$($g.Name)_%03d.png") -c:v libx264 -crf 18 -pix_fmt yuv420p (Join-Path $clips "$($g.Name).mp4")
   }
-  # 2. Audio, in real time (the recorder runs on the wall clock), through the engine's non-realtime output so nothing plays out of the
-  # speakers. An offscreen window counts as unfocused, which mutes the game, hence the volume multiplier.
+  # 2. Audio, through the engine's non-realtime output: it never opens a sound device, so nothing can reach the speakers, and
+  # FLFMixRecorder (Source/LiveFeed/Audio) refuses to record, and mutes the game, on any other output. An offscreen window counts
+  # as unfocused, which mutes the game, hence the volume multiplier. LF_AUDIO_MODE=2 adds a test beep every 5 s.
+  # That output renders one fixed time step of sound per game tick (1/30 s, whatever -FPS says), so the game must run at a
+  # fixed 30 fps: at 60 the wav came out twice as long as the run.
   if ($Skip -notmatch "audio") {
     $wav = Join-Path $root "Saved\BouncedWavFiles\lf_playtest.wav"
     $startA = Get-Date
-    Invoke-Game $map "rr_${lv}_audio.log" "-ini:Engine:[Audio]:AudioMixerModuleName=NonRealtimeAudioRenderer,[Audio]:UnfocusedVolumeMultiplier=1.0" "t.MaxFPS 60, lf.PlaytestShots 0, lf.PlaytestAudio 1, lf.Playtest $mode"
+    $audioMode = if ($env:LF_AUDIO_MODE) { [int]$env:LF_AUDIO_MODE } else { 1 }
+    Invoke-Game $map "rr_${lv}_audio.log" "-UseFixedTimeStep -FPS=30 -ini:Engine:[Audio]:AudioMixerModuleName=NonRealtimeAudioRenderer,[Audio]:UnfocusedVolumeMultiplier=1.0" "t.MaxFPS 30, lf.PlaytestShots 0, lf.PlaytestAudio $audioMode, lf.Playtest $mode"
     if ((Test-Path $wav) -and (Get-Item $wav).LastWriteTime -gt $startA) { Move-Item $wav (Join-Path $dest "audio.wav") -Force } else { Write-Output "$lv : no audio file" }
-    Select-String -Path (Join-Path $root "Saved\Logs\rr_${lv}_audio.log") -Pattern "CAPTURE (step|impact)" | ForEach-Object { $_.Line } | Set-Content (Join-Path $dest "audio_log.txt")
+    Select-String -Path (Join-Path $root "Saved\Logs\rr_${lv}_audio.log") -Pattern "CAPTURE (step|impact|audio|beep|sound)" | ForEach-Object { $_.Line } | Set-Content (Join-Path $dest "audio_log.txt")
   }
   # 3. Real time, uncapped, no screenshots: frame rate and hitches.
   if ($Skip -notmatch "perf") {

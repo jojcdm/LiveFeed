@@ -5,7 +5,7 @@
 // - Hit reaction: the part that was hit (the head and neck, one arm, one leg, or the upper body) goes physical for a
 //   moment. Physical animation motors pull it back towards the idle pose while the bullet's push swings it, then it
 //   blends back to animation. The pelvis stays animated, so the body stays up.
-// - Death: full ragdoll, pushed by the last bullet. ALFRangeManager::ResetTargets (the reset key) stands it up again.
+// - Death: full ragdoll, pushed by the last bullet; he crumples once and stays down (Suspect/LFSuspectFall.h). ALFRangeManager::ResetTargets (the reset key) stands it up again.
 // - Look: a MetaHuman (MH_Officer: body, clothes, face and hair) in the mannequin's pose. The mannequin keeps the
 //   animation, physics bodies and hits and is hidden. Without the MetaHuman assets (they are not in git) the
 //   mannequin shows.
@@ -14,6 +14,9 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Pawn.h"
+#include "Suspect/LFSuspectFall.h"
+#include "Suspect/LFSuspectMind.h"
+#include "Suspect/LFSuspectWounds.h"
 #include "LFTestSuspect.generated.h"
 
 class UPhysicalAnimationComponent;
@@ -41,6 +44,25 @@ public:
 
 	UPROPERTY(EditAnywhere, Category="Suspect", meta=(ClampMin="1", ClampMax="1000"))
 	float MaxHealth = 100.f;
+
+	/** Which man and outfit: 0 = officer MetaHuman in a charcoal hoodie, 1 = a second man in faded olive and black,
+	 *  2 = the first in grey and navy. -1 = by his place among the level's suspects, so no two are alike. */
+	UPROPERTY(EditAnywhere, Category="Suspect|Look", meta=(ClampMin="-1", ClampMax="2"))
+	int32 Outfit = -1;
+
+	/** The clothes and the hands and ankles that go with them (Scripts/suspect_wardrobe.py, create_suspect_assets.py),
+	 *  each shown in the mannequin's pose. Missing = the MetaHuman's own body and underwear, as before. */
+	UPROPERTY(EditAnywhere, Category="Suspect|Look")
+	TSoftObjectPtr<USkeletalMesh> DressedBodyMesh;
+
+	UPROPERTY(EditAnywhere, Category="Suspect|Look")
+	TSoftObjectPtr<USkeletalMesh> TopMesh;
+
+	UPROPERTY(EditAnywhere, Category="Suspect|Look")
+	TSoftObjectPtr<USkeletalMesh> LegsMesh;
+
+	UPROPERTY(EditAnywhere, Category="Suspect|Look")
+	TSoftObjectPtr<USkeletalMesh> FeetMesh;
 
 	/** The MetaHuman shown in the mannequin's pose. Empty or missing = show the mannequin. */
 	UPROPERTY(EditAnywhere, Category="Suspect|Look")
@@ -88,7 +110,7 @@ public:
 
 	/** The killing shot's push on the ragdoll (velocity change of the body hit, cm/s). */
 	UPROPERTY(EditAnywhere, Category="Suspect|Death", meta=(ClampMin="0", ClampMax="3000"))
-	float DeathKickCmS = 320.f;
+	float DeathKickCmS = 140.f;   // 320 -> 140 (realism R0-04): a 9 mm does not throw a man
 
 	virtual float TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
 	virtual void Tick(float DeltaSeconds) override;
@@ -104,6 +126,9 @@ public:
 	ELFHitRegion GetLastHitRegion() const { return LastRegion; }
 	USkeletalMeshComponent* GetBody() const { return Body; }
 	int32 GetTickCount() const { return NumTicks; }
+	const FLFSuspectFall& GetFall() const { return Fall; }
+	const FLFSuspectWounds& GetWounds() const { return Wounds; }
+	const FLFSuspectMind& GetMind() const { return Mind; }
 
 	/** Which part a bone belongs to, and the bone the reaction goes physical from. */
 	ELFHitRegion RegionOf(FName Bone, FName& OutRoot) const;
@@ -120,6 +145,10 @@ protected:
 
 	UFUNCTION(NetMulticast, Unreliable)
 	void MulticastHitReact(FName Bone, FVector_NetQuantize Point, FVector_NetQuantizeNormal Dir);
+
+	/** The mark a bullet leaves, alive or dead. */
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastWound(FName Bone, FVector_NetQuantize Point, FVector_NetQuantizeNormal Dir);
 
 	UFUNCTION(NetMulticast, Reliable)
 	void MulticastDie(FName Bone, FVector_NetQuantize Point, FVector_NetQuantizeNormal Dir);
@@ -154,6 +183,12 @@ private:
 
 	bool bMetaHuman = false;
 	void SetupMetaHuman();
+	int32 PickOutfit() const;
+	ULFMetaHumanPoseComponent* Wear(FName Name, USkeletalMesh* Mesh, const TCHAR* Material);
+	void AddHair(const TCHAR* Groom, const TCHAR* Binding);
+	/** Hoodie, trousers, shoes. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<ULFMetaHumanPoseComponent>> Garments;
 	/** The MetaHuman blueprint actor that draws the suspect (follows the hidden posed meshes). */
 	TWeakObjectPtr<AActor> MetaHumanLook;
 
@@ -164,6 +199,16 @@ private:
 	bool bDead = false;
 
 	bool bRagdoll = false;
+	FLFSuspectFall Fall;
+	FLFSuspectMind Mind;
+	FLFSuspectWounds Wounds;
+	FLFSuspectSenses Senses;
+	float NextLook = 0.f;
+	/** What he can see of the nearest officer: where he is, whether his weapon light is in his face, whether the gun is on him. */
+	void Sense();
+	void StartMind();
+	void PoseFace(const FReferenceSkeleton& Skeleton, TArray<FTransform>& Pose) const;
+	bool bFallLogged = false;
 	FName ReactRoot = NAME_None;
 	float ReactAge = 0.f;
 	int32 NumTicks = 0;

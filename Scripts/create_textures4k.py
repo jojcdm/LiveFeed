@@ -283,8 +283,9 @@ world(SCANMASTER, A, "MI_Scan_Steel", "MetalPlate02", TileCm=200, Tile2Cm=240, M
 if EAL.does_asset_exist(f"{A}/MI_Scan_BenchMetal"):
     EAL.delete_asset(f"{A}/MI_Scan_BenchMetal")
 prop(A, "MI_Scan_BaffleSheet", "CorrugatedIron", tint=(0.24, 0.25, 0.28), TileU=1.8, TileV=1.8, RoughnessMul=1.25)
+# 2026-12-11 (R0-52): 0.2 -> 0.36, a third of the frame was plain black.
 # Tinted to dark charcoal (playtest round 4): untinted the panel scan is beige, which every muzzle flash revealed.
-prop(A, "MI_Scan_DividerFace", "AcousticBoothPanel", tint=(0.2, 0.2, 0.22), TileU=3.6, TileV=3.6, RoughnessMul=1.35)
+prop(A, "MI_Scan_DividerFace", "AcousticBoothPanel", tint=(0.36, 0.36, 0.37), TileU=3.6, TileV=3.6, RoughnessMul=1.35)
 prop(A, "MI_Scan_BoothMat", "RubberBenchMat", TileU=1.0, TileV=1.0)
 decal(A, "MI_Decal_MuzzleSoot", "Decal_MuzzleSoot", Opacity=0.6)
 decal(A, "MI_Decal_BulletSpall", "Decal_BulletSpall", Opacity=1.0)
@@ -372,14 +373,14 @@ unreal.log("TEX4K: done")
 # ---- Kept after the side-by-sides (Saved/TextureAB, 2026-12-09): copied into the range's usual scanned folder, so the
 # range uses them without -RangeSet. The rest of the 4K candidates (walls, floor, counter, baffles) lost to the
 # current surfaces. ----
-KEEP = [(A, "MI_Scan_DividerFace"), (A, "MI_Scan_BaffleSheet"), (A, "MI_Decal_MuzzleSoot"), (A, "MI_Decal_BulletSpall"), (A, "MI_Decal_FiringLineTape"),
+KEEP = [(A, "MI_Scan_DividerFace"), (A, "MI_Scan_BaffleSheet"), (A, "MI_Decal_MuzzleSoot"), (A, "MI_Decal_FiringLineTape"),
         # Set C (2026-12-09): the ribbed rubber bench mat on the shelf tops won over the plain painted top. The pitted
         # floor showed its repeat at 280 cm, the dark worn wood read worse on the stands than the pale lumber, and the
         # plaster ceiling made no visible difference behind the baffles: those keep the current surfaces.
-        (C, "MI_Scan_BenchMetal"),
-        # Set D (2026-12-10, Jack's Poly Haven packs): concrete_floor_02 won on the range floor (sealed, scuffed and
-        # stained like a used range; the old floor read near white under the strips). metal_plate was never framed.
-        (D, "MI_Scan_Floor")]
+        (C, "MI_Scan_BenchMetal")]
+# (2026-12-11, realism round 1: the floor is no longer copied from set D, whose brown and cream mottle read as camouflage.
+# MI_Scan_Floor, _Wall and _Ceiling come from create_scanned_surfaces.py. The bullet-spall decal is out of use: its
+# pale rings were the "flower clusters" on the trap.)
 folder("/Game/LiveFeed/Range/Scanned")
 for src, k in KEEP:
     dst = f"/Game/LiveFeed/Range/Scanned/{k}"

@@ -114,6 +114,7 @@ private:
 	bool bStar = false;
 
 	FCapturedFrame Frames[2];
+	uint64 FlashFrame = 0;       // engine frame of the shot
 	float Age = -1.f;            // seconds since the shot; <0 = idle
 	int32 ShownFrame = -1;
 	float PeakLumens = 0.f;

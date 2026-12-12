@@ -18,8 +18,10 @@
 #include "Weapon/LFGunSmoke.h"
 #include "LFImpactDebris.generated.h"
 
+class UDecalComponent;
 class UInstancedStaticMeshComponent;
 class UMaterialInstanceDynamic;
+class UMaterialInterface;
 
 /** How a debris piece looks (one instanced mesh each). */
 enum class ELFDebrisLook : uint8
@@ -158,6 +160,9 @@ private:
 /** A hook for impact sounds (ricochet whine, paper snap): fires on every client for every impact it shows. */
 DECLARE_MULTICAST_DELEGATE_FourParams(FLFOnImpactFX, const FVector& /*Pos*/, const FVector& /*Normal*/, ELFImpactSurface, float /*EnergyJ*/);
 
+/** What a hit leaves round its hole: rows of the mark atlas (M_ImpactMark, Scripts/create_impact_marks.py). */
+enum class ELFImpactMark : uint8 { DrywallEntry, DrywallExit, Concrete, Wood, SheetMetal, Rubber, Steel, Dust };
+
 /** Per-world debris. Nothing on a dedicated server. */
 UCLASS()
 class LIVEFEED_API ULFImpactDebrisSubsystem : public UWorldSubsystem
@@ -174,12 +179,29 @@ public:
 	/** Removes every piece (range reset). */
 	void Clear();
 
+	/** Puts one mark on a surface (a random one of its four pictures, turned and sized at random, ~WidthCm across).
+	 *  Outer, if given, owns the decal (set dressing: not counted, never recycled); otherwise the oldest of MaxMarks goes first. */
+	UDecalComponent* AddMark(ELFImpactMark Mark, const FVector& Pos, const FVector& Normal, float WidthCm, FRandomStream& Rand,
+		AActor* Outer = nullptr);
+
+	int32 MaxMarks = 160;
+
 	const FLFDebrisSim* GetSim() const;
 
 	FLFOnImpactFX OnImpactFX;
 
 private:
+	/** The marks one impact leaves: the torn or chipped surround, and on walls the dust that ran down below it. */
+	void MarkImpact(const FVector& Pos, const FVector& Normal, const FVector& Dir, ELFImpactSurface Surface);
+
 	ALFImpactDebrisActor* GetActor();
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInterface> MarkMaterial;
+
+	bool bMarkLoaded = false;
+	TArray<TWeakObjectPtr<UDecalComponent>> Marks;
+	FRandomStream MarkRandom{ 2611 };
 
 	UPROPERTY(Transient)
 	TObjectPtr<ALFImpactDebrisActor> Actor;

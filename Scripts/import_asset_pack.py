@@ -93,6 +93,8 @@ def main():
     n_wav = 0
     base = f"{ROOT}/Import/Audio"
     for cat in sorted(os.listdir(base)):
+        if cat in ("Shots", "Weapon", "Steps", "Body", "Beds", "Radio"):
+            continue   # synthesised: Scripts/import_synth_audio.py (the beds need their loop settings)
         for f in sorted(os.listdir(f"{base}/{cat}")):
             if not f.lower().endswith(".wav"):
                 continue

@@ -33,6 +33,9 @@ public:
 	 *  this one bone for bone. Null removes it. */
 	void SetOutfit(USkeletalMesh* OutfitMesh);
 	USkeletalMeshComponent* GetOutfit() const { return Outfit; }
+	/** The officer's long-sleeved duty uniform and boots: another follower on the same skeleton, with its own
+	 *  materials (SetAllMaterials leaves it alone). Null does nothing. */
+	void SetUniform(USkeletalMesh* UniformMesh);
 	/** This body and its outfit. */
 	void SetAllMaterials(UMaterialInterface* Material);
 	/** This body only (not the outfit): a material with WristL/R and DirL/R parameters (the gloves' cuffs), set from
@@ -48,6 +51,9 @@ public:
 	int32 GetHandBoneCount() const { return HandBones.Num(); }
 
 	/** Copies the pose now from the given component-space source pose (source component space). Public for tests. */
+	/** Optional: changes the copied component-space pose before it is shown (the test suspect's eyes and lids).
+	 *  Unset for the player. */
+	TFunction<void(const FReferenceSkeleton& Skeleton, TArray<FTransform>& Pose)> AfterCopy;
 	void CopyPose(TArray<FTransform>& Pose, const TArray<FTransform>& SourcePose, const FTransform& SourceToThis);
 
 protected:
@@ -59,6 +65,8 @@ private:
 	TWeakObjectPtr<USkeletalMeshComponent> Source;
 	UPROPERTY(Transient)
 	TObjectPtr<USkeletalMeshComponent> Outfit;
+	UPROPERTY(Transient)
+	TObjectPtr<USkeletalMeshComponent> Uniform;
 	TWeakObjectPtr<USkinnedAsset> CachedMesh;
 	TWeakObjectPtr<USkinnedAsset> CachedSourceMesh;
 

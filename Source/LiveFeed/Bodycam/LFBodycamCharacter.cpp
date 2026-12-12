@@ -10,6 +10,7 @@
 #include "Weapon/LFImpactDebris.h"
 #include "Weapon/LFBallistics.h"
 #include "Weapon/LFMuzzleFlashComponent.h"
+#include "Weapon/LFGunMeshComponent.h"
 #include "Weapon/LFWeaponDynamicsComponent.h"
 #include "Weapon/LFWeaponProfile.h"
 #include "Weapon/LFHoldMotion.h"
@@ -250,6 +251,8 @@ void ALFBodycamCharacter::BeginPlay()
 		MetaHumanBody->SetOutfit(S->MetaHumanOutfitMesh.LoadSynchronous());
 		if (IsArmed())
 		{
+			// Long creased sleeves, trousers and boots (Scripts/create_uniform_mesh.py), over the body and its shirt.
+			MetaHumanBody->SetUniform(LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/LiveFeed/Bodycam/Uniform/SKM_DutyUniform.SKM_DutyUniform"), nullptr, LOAD_NoWarn | LOAD_Quiet));
 			MetaHumanBody->SetAllMaterials(S->UniformMaterial.LoadSynchronous());
 			// Black tactical gloves. The mannequin's hands (made for the pose and the grip) are drawn gloved; the
 			// MetaHuman's own bulkier hands are hidden. Without the hands material, the MetaHuman's own are gloved.
@@ -831,9 +834,20 @@ void ALFBodycamCharacter::TickFlashlightNearField()
 			case ELFBallisticMaterial::Flesh:      FlashlightHitAlbedo = 0.35f; break;
 			default:                               FlashlightHitAlbedo = 0.4f; break;   // concrete, block, plaster
 			}
-			const float D2 = FMath::Square(FMath::Max(Hit.Distance, 1.f));
-			Scale = D2 / (D2 + Near * Near);
 		}
+		// The beam is wide: something near it but off its axis (a person's shoulder, a car's flank) is lit almost as hard,
+		// so the nearest thing within 10 degrees counts, not only what the middle ray meets.
+		float NearestCm = FlashlightHitCm;
+		const FVector Fwd = Flashlight->GetForwardVector(), Rt = Flashlight->GetRightVector(), Up = Flashlight->GetUpVector();
+		for (const FVector& Off : { Rt, -Rt, Up, -Up })
+		{
+			if (GetWorld()->LineTraceSingleByChannel(Hit, From, From + (Fwd + Off * 0.176f).GetSafeNormal() * MaxCm, ECC_Visibility, Params))
+			{
+				NearestCm = FMath::Min(NearestCm, Hit.Distance * 1.1f);
+			}
+		}
+		const float D2 = FMath::Square(FMath::Max(NearestCm, 1.f));
+		Scale = D2 / (D2 + Near * Near);
 	}
 	// Bounce: a lit patch's intensity stays about constant with distance, so its light at the hands falls as 1/d^2.
 	// FlashlightBounceCd is the value for a surface 2 m away; beyond the trace (6 x near field) it is ignored.
@@ -843,7 +857,9 @@ void ALFBodycamCharacter::TickFlashlightNearField()
 	FlashlightBounce->SetIntensity(BounceCd * FlashlightNearScale);
 	if (!FMath::IsNearlyEqual(Scale, FlashlightNearScale, 0.002f))
 	{
-		FlashlightNearScale = Scale;
+		// Eased, so sweeping the beam off a near edge doesn't step the light.
+		FlashlightNearScale = FMath::FInterpTo(FlashlightNearScale, Scale, GetWorld()->GetDeltaSeconds(), 14.f);
+		Scale = FlashlightNearScale;
 		Flashlight->SetIntensity(FlashlightMainCd * Scale);
 		FlashlightSpill->SetIntensity(FlashlightSpillCd * Scale);
 	}
@@ -1496,6 +1512,16 @@ void ALFBodycamCharacter::SetupPistol()
 		PistolMesh->SetMaterial(0, GunMat);
 	}
 	PistolMesh->SetRelativeTransform(GetPistolMeshRelative());
+	if (GetNetMode() != NM_DedicatedServer)
+	{
+		if (!PistolVisual)
+		{
+			PistolVisual = NewObject<ULFGunMeshComponent>(this, TEXT("PistolVisual"));
+			PistolVisual->SetupAttachment(PistolMesh);
+			PistolVisual->RegisterComponent();
+		}
+		PistolVisual->Follow(PistolMesh);
+	}
 	// The gun sits a little low in the hand (web high under the beavertail); GetHandgunIK moves the hand to match.
 	WeaponMount->SetRelativeLocation(S->PistolInHandOffsetCm);
 	if (!bExternalLocomotion)
@@ -2339,6 +2365,14 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 		Support = S->MagPouch;
 		if (bLF9 && HandMagazine)
 		{
+			// The magazine is slapped home (SeatU in UpdateReloadMagazines): the gun jumps up for an eighth of a second.
+			const float SinceSeat = (U - 0.70f) * D;
+			if (SinceSeat > 0.f && SinceSeat < 0.12f)
+			{
+				const float Jolt = FMath::Sin(PI * FMath::Sqrt(SinceSeat / 0.12f));
+				Out.Loc.Z += 1.2f * Jolt;
+				Out.Rot = (FRotator(3.f * Jolt, 0.f, 0.f).Quaternion() * Out.Rot).GetNormalized();
+			}
 			// The support hand leaves the gun at the magazine release, fetches the new magazine and carries it into the
 			// well (UpdateReloadMagazines, once the gun's place is known), then goes back onto the gun.
 			OnGun = FMath::Clamp(1.f - Phase(U, 0.12f, 0.24f) + Phase(U, 0.72f, 0.84f), 0.f, 1.f);
@@ -2410,6 +2444,10 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 	}
 	bHandgunPoseValid = true;
 	PistolMesh->SetVisibility(bGunVisible);
+	if (PistolVisual)
+	{
+		PistolVisual->SetVisibility(bGunVisible);
+	}
 }
 
 bool ALFBodycamCharacter::GetHandgunIK(FTransform& OutGrip, FVector& OutSupportHand, float& OutSupportOnGun) const

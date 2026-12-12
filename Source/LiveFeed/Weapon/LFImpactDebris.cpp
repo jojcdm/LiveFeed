@@ -1,5 +1,6 @@
 #include "Weapon/LFImpactDebris.h"
 
+#include "Components/DecalComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Camera/PlayerCameraManager.h"
@@ -7,6 +8,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "Misc/PackageName.h"
 #include "UObject/ConstructorHelpers.h"
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -540,6 +542,7 @@ void ULFImpactDebrisSubsystem::EmitImpact(const FVector& Pos, const FVector& Nor
 	ELFImpactSurface Surface, float EnergyJ, bool bInkFace)
 {
 	OnImpactFX.Broadcast(Pos, Normal, Surface, EnergyJ);
+	MarkImpact(Pos, Normal, Dir, Surface);
 	ALFImpactDebrisActor* A = GetActor();
 	if (!A)
 	{
@@ -558,8 +561,142 @@ void ULFImpactDebrisSubsystem::EmitImpact(const FVector& Pos, const FVector& Nor
 	A->UpdateInstances();   // on screen in the impact's own frame
 }
 
+UDecalComponent* ULFImpactDebrisSubsystem::AddMark(ELFImpactMark Mark, const FVector& Pos, const FVector& Normal, float WidthCm,
+	FRandomStream& Rand, AActor* Outer)
+{
+	UWorld* World = GetWorld();
+	if (!World || World->GetNetMode() == NM_DedicatedServer)
+	{
+		return nullptr;
+	}
+	if (!bMarkLoaded)
+	{
+		bMarkLoaded = true;
+		if (FPackageName::DoesPackageExist(TEXT("/Game/LiveFeed/Range/M_ImpactMark")))
+		{
+			MarkMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/LiveFeed/Range/M_ImpactMark.M_ImpactMark"));
+		}
+	}
+	AActor* Owner = Outer ? Outer : GetActor();
+	if (!MarkMaterial || !Owner)
+	{
+		return nullptr;
+	}
+	const FVector N = Normal.GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector);
+	const bool bWall = FMath::Abs(N.Z) < 0.7f;
+	// Upright on a wall (the picture's top is the decal's +Z), then turned at random. Dust only ever runs down; wood splinters
+	// along its grain, which on doors, posts and headboards is upright or level, hardly ever between.
+	FRotator Rot = FRotationMatrix::MakeFromXZ(-N, bWall ? FVector::UpVector : FVector::ForwardVector).Rotator();
+	float Roll = Rand.FRandRange(0.f, 360.f);
+	if (Mark == ELFImpactMark::Dust)
+	{
+		Roll = Rand.FRandRange(-4.f, 4.f);
+	}
+	else if (Mark == ELFImpactMark::Wood)
+	{
+		Roll = Rand.FRandRange(-7.f, 7.f) + (Rand.FRand() < 0.6f ? 90.f : 0.f);
+	}
+	Rot = (Rot.Quaternion() * FQuat(FVector::ForwardVector, FMath::DegreesToRadians(Roll))).Rotator();
+	UDecalComponent* D = NewObject<UDecalComponent>(Owner);
+	D->SetDecalMaterial(MarkMaterial);
+	const float Half = WidthCm * 0.5f;
+	D->DecalSize = FVector(2.5f, Half * Rand.FRandRange(0.85f, 1.15f), Half * (Mark == ELFImpactMark::Dust ? 2.3f : Rand.FRandRange(0.85f, 1.15f)));
+	D->SortOrder = -1;   // under the hole itself (M_ImpactDecal)
+	D->SetFadeScreenSize(0.0005f);
+	D->SetUsingAbsoluteLocation(true);
+	D->SetUsingAbsoluteRotation(true);
+	D->SetUsingAbsoluteScale(true);
+	D->SetWorldLocationAndRotation(Pos, Rot);
+	D->RegisterComponent();
+	if (UMaterialInstanceDynamic* M = D->CreateDynamicMaterialInstance())
+	{
+		M->SetScalarParameterValue(TEXT("CellU"), float(Rand.RandRange(0, 3)));
+		M->SetScalarParameterValue(TEXT("CellV"), float(Mark));
+		if (Mark == ELFImpactMark::Steel || Mark == ELFImpactMark::SheetMetal)
+		{
+			M->SetScalarParameterValue(TEXT("Rough"), 0.6f);
+			M->SetScalarParameterValue(TEXT("Metal"), Mark == ELFImpactMark::Steel ? 0.6f : 0.f);
+		}
+	}
+	if (Outer)
+	{
+		Outer->AddInstanceComponent(D);
+	}
+	else
+	{
+		Marks.Add(D);
+		while (Marks.Num() > MaxMarks)
+		{
+			if (UDecalComponent* Old = Marks[0].Get())
+			{
+				Old->DestroyComponent();
+			}
+			Marks.RemoveAt(0);
+		}
+	}
+	return D;
+}
+
+void ULFImpactDebrisSubsystem::MarkImpact(const FVector& Pos, const FVector& Normal, const FVector& Dir, ELFImpactSurface Surface)
+{
+	const FVector N = Normal.GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector);
+	// On the way in the bullet meets the face's normal head on; on the way out it goes along with it.
+	const bool bExit = FVector::DotProduct(Dir, N) > 0.0;
+	FRandomStream& R = MarkRandom;
+	FLinearColor Dust(0.f, 0.f, 0.f);
+	float DustOpacity = 0.f, Width = 0.f;
+	switch (Surface)
+	{
+	case ELFImpactSurface::Drywall:
+		Width = bExit ? R.FRandRange(11.f, 15.f) : R.FRandRange(7.f, 9.5f);
+		AddMark(bExit ? ELFImpactMark::DrywallExit : ELFImpactMark::DrywallEntry, Pos, N, Width, R);
+		Dust = FLinearColor(0.60f, 0.59f, 0.56f); DustOpacity = 0.55f;
+		break;
+	case ELFImpactSurface::Dust:
+	case ELFImpactSurface::Concrete:
+		Width = R.FRandRange(7.f, 11.f);
+		AddMark(ELFImpactMark::Concrete, Pos, N, Width, R);
+		Dust = FLinearColor(0.36f, 0.35f, 0.33f); DustOpacity = 0.45f;
+		break;
+	case ELFImpactSurface::Wood:
+		Width = bExit ? R.FRandRange(9.f, 12.f) : R.FRandRange(5.f, 7.f);
+		AddMark(ELFImpactMark::Wood, Pos, N, Width, R);
+		break;
+	case ELFImpactSurface::SheetMetal:
+		AddMark(ELFImpactMark::SheetMetal, Pos, N, R.FRandRange(3.6f, 5.f), R);
+		break;
+	case ELFImpactSurface::Rubber:
+		AddMark(ELFImpactMark::Rubber, Pos, N, R.FRandRange(3.f, 5.5f), R);
+		break;
+	case ELFImpactSurface::Steel:
+		AddMark(ELFImpactMark::Steel, Pos, N, R.FRandRange(5.f, 9.f), R);
+		break;
+	default:
+		break;   // paper tears its own holes, glass is drawn by the hole decal, people by the hit reaction
+	}
+	if (DustOpacity > 0.f && FMath::Abs(N.Z) < 0.4f)
+	{
+		const float W = Width * R.FRandRange(0.7f, 1.1f);
+		// The run starts at the hole: the picture's top tenth.
+		UDecalComponent* D = AddMark(ELFImpactMark::Dust, Pos - FVector(0.f, 0.f, W * 0.95f), N, W, R);
+		if (UMaterialInstanceDynamic* M = D ? Cast<UMaterialInstanceDynamic>(D->GetDecalMaterial()) : nullptr)
+		{
+			M->SetVectorParameterValue(TEXT("Tint"), Dust);
+			M->SetScalarParameterValue(TEXT("Opacity"), DustOpacity * R.FRandRange(0.6f, 1.f));
+		}
+	}
+}
+
 void ULFImpactDebrisSubsystem::Clear()
 {
+	for (const TWeakObjectPtr<UDecalComponent>& M : Marks)
+	{
+		if (UDecalComponent* D = M.Get())
+		{
+			D->DestroyComponent();
+		}
+	}
+	Marks.Reset();
 	if (Actor)
 	{
 		Actor->GetSim().Clear();
