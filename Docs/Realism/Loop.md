@@ -1,0 +1,15 @@
+# Realism loop: how a round works
+
+Each round: the bot plays both levels (`Scripts/realism_round.ps1`), a fresh tester compares the captures with real footage and writes `Round_<N>_Findings.md`, a set of fixers each take one area, then everything is rebuilt and played again. Scores, fixes and commits per round are in `Log.md`.
+
+## Rules for fixers
+
+1. **Goal:** a viewer should take a frame, a clip or the sound for real department bodycam footage. Real footage is the authority (`References.md`, `BWC_REFERENCE.md`, `Saved/Playtest/RealismRefs/real_bwc`). Don't copy any other game's assets, maps, UI or look.
+2. **Jack's decided look stays:** crisp high shutter with near-zero motion blur, no foreground depth of field, strong fisheye (K1 0.48), chromatic aberration at the edges only, cool desaturated grade, crushed blacks, grain. No lifted black level. Keep the tested values (exposure bias, aim cant 13.5 degrees with 45% in sight view, SightViewFOV 98, muzzle light level, walk 1.5 steps/s, sprint 3.75 steps/s) unless the footage proves one wrong, and then say so in your report. The overlay never imitates a real maker's name or logo.
+3. **Own your files.** Edit only the files listed for your area. Where a shared file has to change (`LFBodycamSettings.h`, `LFBodycamCharacter.*`), make small local edits with a fresh read just before each one, and never reformat or revert what you didn't write.
+4. **One Unreal at a time.** Always go through `Scripts/lf_tool.sh` from Git Bash (`build`, `py <script>`, `capture <name> <range|motel>`). It waits for the others. Never start, stop or kill Unreal or a build in any other way. Keep each use short, batch your changes, and expect to wait. If the build fails in a file you don't own, wait two minutes and try again.
+5. **Assets are made by scripts** in `Scripts/`, so they can be rebuilt. `DA_Bodycam` stores overrides: changing a default in `LFBodycamSettings.h` does nothing if the asset already stores that property. Check the asset's value with a short Python script and set it there too.
+6. **No downloads, purchases or sign-ins.** Use what's on the disk (project content, engine content, `Content/Textures4K`, `Content/Fab`, `Content/Audio`, `Content/MetaHumans`, `Content/CitySampleVehicles`) or make it procedurally. List anything that would really need a file from Jack.
+7. **No git.** Don't commit, stash, switch branch, reset or push. The lead commits. Don't delete or overwrite files that git doesn't track, other than ones you made yourself.
+8. **Check your own work** in a capture before you report it: open the frames, compare with round N-1 and the real footage. If a change looks worse, take it out. Name captures `wip_<area>` and delete your own older ones.
+9. **Performance:** stay above 60 fps at 1280x720 in both levels on this laptop (RTX 4080 mobile).
