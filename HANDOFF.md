@@ -1,6 +1,16 @@
-﻿# LIVE FEED: project handoff
+# LIVE FEED: project handoff
 
 This file is for anyone (person or AI agent) picking up the project.
+
+## Start here (2026-12-12): the realism pass
+
+- **Work on the branch `realism-loop`** (https://github.com/jojcdm/LiveFeed/tree/realism-loop), not `main`: the newest work is only there. It uses Git LFS: `git lfs install`, then `git clone -b realism-loop https://github.com/jojcdm/LiveFeed.git`.
+- **Goal:** a viewer should take the game for real police bodycam footage.
+- **Read in this order:** `Docs/Realism/Log.md` (what was done, known flaws, where the next round starts), `Docs/Realism/Loop.md` (rules and Jack's decided look), `Docs/Realism/Round_0_Findings.md` (59 flaws, 34/100), `Docs/Realism/References.md`. Before/after pictures: `Docs/Realism/shots`.
+- **Not in the repo** (licences and size, see `.gitignore`): MetaHumans, Fab/Megascans scans, the 4K textures, City Sample cars, the Game Animation Sample and the captures in `Saved/`. A clone can be read and edited anywhere, but it only looks right, and can only be judged, on Jack's PC in `C:\Dev\LiveFeed`.
+- **Test on Jack's PC:** `Scripts/lf_tool.sh build`, then `Scripts/realism_round.ps1 -Round N` (the bot plays both levels), then `Scripts/realism_sheets.py N`. Search the game logs for "Failed to compile" after any material change.
+- **One agent at a time in `C:\Dev\LiveFeed`.** An agent elsewhere should push its own branch made from `realism-loop`.
+- The sections below are from 2026-12-08 and partly out of date (the git remote, the start map).
 
 Last updated 2026-12-08.
 
