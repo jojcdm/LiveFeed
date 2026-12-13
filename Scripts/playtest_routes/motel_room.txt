@@ -1,0 +1,39 @@
+# Room 205: aiming, the suspect and everything that can be hit, then the weapon light on and off.
+spawn wait 3
+look at 1660 -90 400 -30 -5 1
+light_off light 0 1.5
+light_on light 1 1.5
+door205 at 1460 -90 400 0 -6 0.6
+*door_walk walk 2.2
+*sus_aim aim 1 2.5
+sus_on suspect 120 0.6
+*sus_one fire 1 1
+*sus_react wait 1.5
+sus_on2 suspect 118 0.4
+*sus_more fire 4 3
+*sus_fall wait 4
+*sus_walk walk 1.2
+sus_look look -50 1
+reload1 reload 3
+pillow_at see 1850 -220 400 1910 -50 365 0.6
+*pillow_shot fire 2 2
+*pillow_after wait 1
+lamp_at see 1900 -200 400 2025 -37 410 0.6
+*lamp_shot fire 2 2
+*lamp_after wait 1
+tv_at see 1920 -180 400 1936 -361 422 0.6
+*tv_shot fire 2 2
+*tv_after wait 1
+paper_at see 1860 -120 400 1830 -13 450 0.6
+*paper_shot fire 2 2
+paper_holes see 1840 -80 400 1830 -13 450 1
+reload2 reload 3
+mirror_at see 2140 -270 400 2140 -380 455 0.6
+*mirror_shot fire 2 2
+*mirror_after wait 1
+toilet_at see 2240 -240 400 2253 -353 340 0.6
+*toilet_shot fire 2 2
+toilet_after wait 1
+curtain_at see 2200 -290 400 2308 -311 420 0.6
+*curtain_shot fire 2 2
+*curtain_after wait 1

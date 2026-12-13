@@ -142,7 +142,9 @@ struct LIVEFEED_API FLFBullet
 
 	TWeakObjectPtr<AActor> Shooter;
 	TWeakObjectPtr<AController> Instigator;
-	TArray<TWeakObjectPtr<AActor>> Damaged;   // one damage event per actor per bullet (paper + backer = one hole)
+	/** One damage event per thing per bullet (paper + backer = one hole), but one per part of a body: a bullet that goes
+	 *  through a raised hand still does all its harm to the chest behind it. The name is None for anything but a body. */
+	TArray<TPair<TWeakObjectPtr<AActor>, FName>> Damaged;
 	TArray<TWeakObjectPtr<UPrimitiveComponent>> Ignored;
 	TFunction<void(const FLFBulletEvent&)> OnEvent;
 

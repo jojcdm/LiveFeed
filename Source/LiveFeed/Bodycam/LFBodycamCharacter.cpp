@@ -2261,7 +2261,19 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 			const FVector End = CamLoc + Fwd * 5000.f;
 			FHitResult Hit;
 			FCollisionQueryParams Params(SCENE_QUERY_STAT(LFAimPoint), false, this);
-			AimPoint = GetWorld()->LineTraceSingleByChannel(Hit, CamLoc, End, ECC_Visibility, Params) ? Hit.ImpactPoint : End;
+			// A trace that starts inside a shape hits at the camera itself and would turn the gun round into the lens, and a point
+			// nearer than the sights would swing it wide: the gun always aims at least a metre past its own sights.
+			const bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, CamLoc, End, ECC_Visibility, Params) && !Hit.bStartPenetrating;
+#if !UE_BUILD_SHIPPING
+			// Some part of the level is solid where the player stands (room 205's walls, 2026-12-13): say which, shots fail there.
+			static double LastInside = -10.0;
+			if (Hit.bStartPenetrating && FMath::Abs(GetWorld()->GetTimeSeconds() - LastInside) > 1.0)
+			{
+				LastInside = GetWorld()->GetTimeSeconds();
+				UE_LOG(LogTemp, Warning, TEXT("LIVE FEED: camera inside %s at %s"), Hit.GetActor() ? *Hit.GetActor()->GetActorNameOrLabel() : TEXT("?"), *CamLoc.ToCompactString());
+			}
+#endif
+			AimPoint = bHit ? CamLoc + Fwd * FMath::Max(double(Hit.Distance), double(SightDistance) + 100.0) : End;
 		}
 		const float AngScale = FMath::Clamp(S->LagAngularScale, 0.05f, 1.f);
 		FVector Barrel = S->AimSpringStiffness > 0.f

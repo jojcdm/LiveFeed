@@ -1,5 +1,6 @@
 #include "Weapon/LFBallistics.h"
 
+#include "Components/SkinnedMeshComponent.h"
 #include "Components/DecalComponent.h"
 #include "Materials/MaterialInstance.h"
 #include "Components/PrimitiveComponent.h"
@@ -323,6 +324,29 @@ TStatId ULFBallisticsSubsystem::GetStatId() const
 	RETURN_QUICK_DECLARE_CYCLE_STAT(ULFBallisticsSubsystem, STATGROUP_Tickables);
 }
 
+/** Which part of a body was hit: the bone that starts the arm, leg or head, "trunk" for the rest, None for anything without bones. */
+static FName LFBodyPart(const FHitResult& Hit)
+{
+	const USkinnedMeshComponent* Body = Cast<USkinnedMeshComponent>(Hit.GetComponent());
+	if (!Body || Hit.BoneName.IsNone())
+	{
+		return NAME_None;
+	}
+	for (FName B = Hit.BoneName; B != NAME_None; B = Body->GetParentBone(B))
+	{
+		const FString S = B.ToString();
+		if (S.StartsWith(TEXT("upperarm")) || S.StartsWith(TEXT("thigh")))
+		{
+			return B;
+		}
+		if (S == TEXT("head") || S.StartsWith(TEXT("neck")))
+		{
+			return TEXT("head");
+		}
+	}
+	return TEXT("trunk");
+}
+
 void ULFBallisticsSubsystem::StepAll(float Dt)
 {
 	for (int32 i = 0; i < Bullets.Num();)
@@ -339,9 +363,10 @@ void ULFBallisticsSubsystem::StepAll(float Dt)
 			if (E.Kind == ELFBulletEventKind::Enter || E.Kind == ELFBulletEventKind::Ricochet)
 			{
 				AActor* Victim = E.Hit.GetActor();
-				if (Victim && !Bullets[i].Damaged.ContainsByPredicate([Victim](const TWeakObjectPtr<AActor>& W) { return W.Get() == Victim; }))
+				const FName Part = LFBodyPart(E.Hit);
+				if (Victim && !Bullets[i].Damaged.ContainsByPredicate([Victim, Part](const TPair<TWeakObjectPtr<AActor>, FName>& W) { return W.Key.Get() == Victim && W.Value == Part; }))
 				{
-					Bullets[i].Damaged.Add(Victim);
+					Bullets[i].Damaged.Emplace(Victim, Part);
 					const float Dmg = FMath::Max(E.EnergyJ * FLFBallisticMaterialProps::Get(E.Material).DamagePerJoule, 0.01f);
 					UGameplayStatics::ApplyPointDamage(Victim, Dmg, E.Dir, E.Hit, Bullets[i].Instigator.Get(), Bullets[i].Shooter.Get(), nullptr);
 				}
