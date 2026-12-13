@@ -33,6 +33,10 @@ enum class ELFBallisticMaterial : uint8
 	Flesh,
 	Rubber,
 	Paper,
+	Ceramic,   // tiles, toilet, sink, tub
+	Fabric,    // bedding, curtains, carpet, lamp shades
+	Plastic,
+	Water,     // wet ground: the bullet meets the asphalt under a film of water
 	Count UMETA(Hidden)
 };
 

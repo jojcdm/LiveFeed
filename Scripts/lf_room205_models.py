@@ -19,9 +19,10 @@ CHASE = (684.0, 155.0)                            # tub alcove: the tub's front 
 
 
 def cell(k, n=4):
-    """A cell of the 4 x 4 labels sheet as a quad's UVs (v down)."""
+    """A cell of the 4 x 4 labels sheet as a quad's UVs (v down). Corners run from +X to -X, and +X is on the right of someone facing
+    the thing (Unreal is left-handed), so U starts at the cell's right edge (E2-04: print was mirrored)."""
     u, v, e = (k % n) / n, (k // n) / n, 0.004
-    return ((u + e, v + 1 / n - e), (u + 1 / n - e, v + 1 / n - e), (u + 1 / n - e, v + e), (u + e, v + e))
+    return ((u + 1 / n - e, v + 1 / n - e), (u + e, v + 1 / n - e), (u + e, v + e), (u + 1 / n - e, v + e))
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -240,7 +241,7 @@ def Room_PeelFlaps(m):
 # ---------------------------------------------------------------------------------------------------------------
 # Curtains
 # ---------------------------------------------------------------------------------------------------------------
-def drape(m, slot, y0, y1, ztop, zbot, depth, pleat, seed, droop=None, flare=1.0, dirt=0.5, x0=0.0, cols=9, rows=34):
+def drape(m, slot, y0, y1, ztop, zbot, depth, pleat, seed, droop=None, flare=1.0, dirt=0.5, x0=0.0, cols=16, rows=44):
     """Pinch-pleated cloth hanging in the y-z plane, its folds opening and wandering on the way down."""
     R, ns = RNG(seed), Noise3(seed)
     W = y1 - y0
@@ -257,7 +258,7 @@ def drape(m, slot, y0, y1, ztop, zbot, depth, pleat, seed, droop=None, flare=1.0
         wander = q(5, vv * 1.7, 0) * 1.3 * vv
         f = np.sin(ph + wander)
         sharp = np.sign(f) * np.abs(f) ** (1.6 - 0.9 * vv)                       # pinched at the top, rounder below
-        x = x0 + depth * amp * (0.55 + 0.55 * vv * flare) * sharp + q(3, vv * 2, 5) * 3 * vv
+        x = x0 + depth * amp * (0.55 + 0.25 * vv * flare) * sharp + q(3, vv * 2, 5) * 3 * vv
         y = y0 + W * t + np.cos(ph + wander) * pleat * 0.16 * (0.3 + vv) + q(2, vv * 1.3, 9) * 5 * vv
         z = np.full(n, ztop + (zbot - ztop) * vv)
         if droop:                                                                # a corner off its hooks
@@ -267,6 +268,7 @@ def drape(m, slot, y0, y1, ztop, zbot, depth, pleat, seed, droop=None, flare=1.0
             x = x + 4 * g
         P[r] = np.stack([x, y, z + q(6, 0, 1) * 2 * vv], -1)
         C[r, :, 0] = np.clip(0.55 * smooth(0.1, -1.0, sharp), 0, 0.55)           # the folds' valleys
+        C[r, :, 0] = np.clip(C[r, :, 0] + 0.35 * (abs((ztop - zbot) * (1 - vv) - 9.0) < 2.0), 0, 0.7)    # the hem's seam, 9 cm up
         C[r, :, 1] = np.clip(dirt * (smooth(0.75, 1.0, vv) + 0.35 * (q(4, vv * 3, 2) + 0.5)), 0, 1)
     s = np.concatenate([[0], np.linalg.norm(np.diff(P[0], axis=0), axis=1).cumsum()]) * 1.5 / 100
     m.grid(P, slot, uv=np.stack(np.meshgrid(s, v * (ztop - zbot) / 100), -1), C=C, both=True)

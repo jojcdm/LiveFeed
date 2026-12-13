@@ -56,6 +56,7 @@ public:
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 	virtual void PawnClientRestart() override;
 	virtual void Landed(const FHitResult& Hit) override;
+	virtual void MoveBlockedBy(const FHitResult& Impact) override;
 	virtual void OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
 	virtual void OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
@@ -128,6 +129,11 @@ public:
 
 	/** Muzzle position and barrel direction right now (the bullet's real start point and heading). */
 	void GetMuzzle(FVector& OutOrigin, FVector& OutDirection) const;
+
+	/** He is standing in or stepping over a body this tick: he goes slowly (P2-08). Called every tick while it lasts. */
+	void WadeThroughBody();
+	/** On a flight of stairs: two steps up or down within a moment (P2-12). */
+	bool IsOnStairs() const;
 
 	/** Ejection port position and the direction cases and port smoke leave it. */
 	void GetEjectionPort(FVector& OutPos, FVector& OutDirection) const;
@@ -372,6 +378,9 @@ private:
 	/** Full-body locomotion: feed our walk/sprint/crouch state to the sample Blueprint's CharacterInputState, keep its own
 	 *  input mapping and cameras out, and keep the body facing the aim. */
 	void SyncExternalLocomotion();
+	/** The gait speeds for the ground under him: full, or the pace of stairs or of wading through a body. */
+	void UpdateGroundPace();
+	float WadeUntil = -10.f, StairsUntil = -10.f, LastRiserAt = -10.f, LastFloorZ = 0.f, PaceCap = 0.f;
 	struct FExternalWishes
 	{
 		FStructProperty* State = nullptr;
@@ -439,6 +448,9 @@ private:
 	bool bLaserOn = false;   // local only: other players don't see this player's laser yet
 	int32 ShotCount = 0;
 	double LastShotTime = -1.0;
+	double LastBumpTime = -10.0;   // last time he ran into something hard
+	double PendingShotUntil = -10.0;   // a trigger pull waiting for the barrel to come onto the view
+	float PressOutAlpha = 0.f;     // 1 = trigger held against a wall: the muzzle comes down to where the bullet can go
 	float LastSplit = 0.f;
 	double LastSmokeShotTime = -100.0;
 	float WispAccumulator = 0.f;

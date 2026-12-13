@@ -38,6 +38,10 @@ const FLFBallisticMaterialProps& FLFBallisticMaterialProps::Get(ELFBallisticMate
 		{   10.5f, 0.f,  35.f,   0.f, 0.f,   0.f,  3.f,  0.15f, true  },  // Flesh: ~65 cm (gel) to stop; one part at a time
 		{   25.f, 0.f,   0.f,    0.f, 0.f,   0.f,  6.f,  0.05f, false },  // Rubber berm/baffle: ~27 cm to stop
 		{    1.f, 0.05f, 0.f,    0.f, 0.f,   0.f,  0.f,  0.05f, false },  // Paper/cardboard
+		{  420.f, 0.8f,  0.f,    8.f, 0.40f, 5.f,  4.f,  0.05f, false },  // Ceramic: a tile or a toilet wall breaks and costs ~a third
+		{    4.f, 0.2f,  0.f,    0.f, 0.f,   0.f,  0.5f, 0.05f, false },  // Fabric: two layers of cloth, nothing to speak of
+		{   60.f, 0.3f,  0.f,    4.f, 0.40f, 4.f,  2.f,  0.05f, false },  // Plastic: a 3 mm housing
+		{ 4000.f, 0.f,   0.f,   15.f, 0.55f, 3.f,  0.f,  0.05f, false },  // Water: a film on asphalt, so as concrete
 	};
 	static_assert(UE_ARRAY_COUNT(Table) == int32(ELFBallisticMaterial::Count), "one row per material");
 	return Table[FMath::Clamp(int32(M), 0, int32(ELFBallisticMaterial::Count) - 1)];
@@ -507,6 +511,39 @@ namespace LFBallistics
 		return false;
 	}
 
+	/** Names that say more than the tag on the whole object: a TV is tagged glass, but only its screen is; the room's shell
+	 *  holds carpet, tile and drywall in one mesh. */
+	bool FromFace(const FString& Name, ELFBallisticMaterial& Out)
+	{
+		struct FKey { const TCHAR* Word; ELFBallisticMaterial Mat; };
+		static const FKey Keys[] = {
+			{ TEXT("Porcelain"), ELFBallisticMaterial::Ceramic },   { TEXT("BathTile"), ELFBallisticMaterial::Ceramic },
+			{ TEXT("BathFloor"), ELFBallisticMaterial::Ceramic },   { TEXT("ToiletWater"), ELFBallisticMaterial::Water },
+			{ TEXT("MirrorGlass"), ELFBallisticMaterial::Glass },   { TEXT("GlassCrt"), ELFBallisticMaterial::Glass },
+			{ TEXT("GlassBulb"), ELFBallisticMaterial::Glass },     { TEXT("GlassTube"), ELFBallisticMaterial::Glass },
+			{ TEXT("Wallpaper"), ELFBallisticMaterial::Drywall },   { TEXT("WallInt"), ELFBallisticMaterial::Drywall },
+			{ TEXT("MotelTube"), ELFBallisticMaterial::Glass },     { TEXT("Motel_Soda"), ELFBallisticMaterial::SheetMetal },
+			{ TEXT("PaperBedspread"), ELFBallisticMaterial::Fabric }, { TEXT("PaperSheet"), ELFBallisticMaterial::Fabric },
+			{ TEXT("PaperPillow"), ELFBallisticMaterial::Fabric },  { TEXT("PaperTicking"), ELFBallisticMaterial::Fabric },
+			{ TEXT("PaperCurtain"), ELFBallisticMaterial::Fabric }, { TEXT("PaperShowerVinyl"), ELFBallisticMaterial::Fabric },
+			{ TEXT("PaperTowel"), ELFBallisticMaterial::Fabric },   { TEXT("PaperCloth"), ELFBallisticMaterial::Fabric },
+			{ TEXT("PaperDenim"), ELFBallisticMaterial::Fabric },   { TEXT("PaperCarpet"), ELFBallisticMaterial::Fabric },
+			{ TEXT("PaperCanvas"), ELFBallisticMaterial::Fabric },  { TEXT("PaperFoam"), ELFBallisticMaterial::Fabric },
+			{ TEXT("PaperLampShade"), ELFBallisticMaterial::Fabric }, { TEXT("PaperShadeTrim"), ELFBallisticMaterial::Fabric },
+			{ TEXT("Plastic"), ELFBallisticMaterial::Plastic },     { TEXT("Rubber"), ELFBallisticMaterial::Rubber },
+			{ TEXT("tire"), ELFBallisticMaterial::Rubber },         { TEXT("Tyre"), ELFBallisticMaterial::Rubber },
+		};
+		for (const FKey& K : Keys)
+		{
+			if (Name.Contains(K.Word))
+			{
+				Out = K.Mat;
+				return true;
+			}
+		}
+		return false;
+	}
+
 	bool FromTags(const TArray<FName>& Tags, ELFBallisticMaterial& Out)
 	{
 		const UEnum* Enum = StaticEnum<ELFBallisticMaterial>();
@@ -536,19 +573,27 @@ ELFBallisticMaterial ULFBallisticsSubsystem::Classify(const FHitResult& Hit)
 	ELFBallisticMaterial M = ELFBallisticMaterial::Concrete;
 	const UPrimitiveComponent* Comp = Hit.GetComponent();
 	const AActor* Actor = Hit.GetActor();
+	const UMaterialInterface* Mat = nullptr;
+	if (Comp && Hit.FaceIndex >= 0)
+	{
+		int32 Section = 0;
+		Mat = Comp->GetMaterialFromCollisionFaceIndex(Hit.FaceIndex, Section);
+		for (const UMaterialInterface* It = Mat; It; )
+		{
+			if (LFBallistics::FromFace(It->GetName(), M))
+			{
+				return M;
+			}
+			const UMaterialInstance* MI = Cast<UMaterialInstance>(It);
+			It = MI ? MI->Parent.Get() : nullptr;
+		}
+	}
 	if ((Comp && LFBallistics::FromTags(Comp->ComponentTags, M)) || (Actor && LFBallistics::FromTags(Actor->Tags, M)))
 	{
 		return M;
 	}
-
-	const UMaterialInterface* Mat = nullptr;
 	if (Comp)
 	{
-		if (Hit.FaceIndex >= 0)
-		{
-			int32 Section = 0;
-			Mat = Comp->GetMaterialFromCollisionFaceIndex(Hit.FaceIndex, Section);
-		}
 		if (!Mat)
 		{
 			Mat = Comp->GetMaterial(0);
@@ -628,19 +673,19 @@ void ULFBallisticsSubsystem::SpawnImpactDecal(const FVector& Pos, const FVector&
 	switch (Mat)
 	{
 	case ELFBallisticMaterial::Concrete:
-		L = { 3.2f, 0.18f, 0.75f, FLinearColor(0.10f, 0.10f, 0.09f), FLinearColor(0.62f, 0.60f, 0.56f), 0.8f, 0.5f, 0.f, 0.f };
+		L = { 4.6f, 0.2f, 0.75f, FLinearColor(0.07f, 0.07f, 0.065f), FLinearColor(0.62f, 0.60f, 0.56f), 0.8f, 0.5f, 0.f, 0.f };
 		break;
 	case ELFBallisticMaterial::Drywall:
 		L = { bExit ? 4.5f : 2.2f, 0.38f, 0.8f, FLinearColor(0.02f, 0.02f, 0.02f), FLinearColor(0.90f, 0.90f, 0.88f), 0.9f, bExit ? 0.6f : 0.35f, 0.f, 0.f };
 		break;
 	case ELFBallisticMaterial::Wood:
-		L = { bExit ? 3.f : 1.8f, 0.42f, 0.75f, FLinearColor(0.05f, 0.03f, 0.02f), FLinearColor(0.62f, 0.47f, 0.30f), 0.85f, bExit ? 0.7f : 0.4f, 0.f, 0.f };
+		L = { bExit ? 3.4f : 2.5f, 0.42f, 0.75f, FLinearColor(0.02f, 0.013f, 0.01f), FLinearColor(0.62f, 0.47f, 0.30f), 0.85f, bExit ? 0.7f : 0.4f, 0.f, 0.f };
 		break;
 	case ELFBallisticMaterial::Glass:
-		L = { bExit ? 6.f : 9.f, 0.06f, 0.14f, FLinearColor(0.02f, 0.02f, 0.02f), FLinearColor(0.90f, 0.92f, 0.95f), 0.85f, 0.3f, 1.f, 0.f };
+		L = { bExit ? 12.f : 24.f, 0.022f, 0.06f, FLinearColor(0.02f, 0.02f, 0.02f), FLinearColor(0.90f, 0.92f, 0.95f), 0.85f, 0.3f, 1.f, 0.f };
 		break;
 	case ELFBallisticMaterial::SheetMetal:
-		L = { bExit ? 1.8f : 1.5f, 0.4f, 0.62f, FLinearColor(0.02f, 0.02f, 0.02f), FLinearColor(0.75f, 0.75f, 0.76f), 0.9f, bExit ? 0.5f : 0.1f, 0.f, 1.f };
+		L = { bExit ? 3.4f : 3.f, 0.42f, 0.66f, FLinearColor(0.02f, 0.02f, 0.02f), FLinearColor(0.75f, 0.75f, 0.76f), 0.9f, bExit ? 0.5f : 0.1f, 0.f, 0.f };   // not metallic: the mirror-like hole threw the weapon light back and read as paint
 		break;
 	case ELFBallisticMaterial::Steel:
 		L = { 2.4f, 0.f, 0.7f, FLinearColor(0.2f, 0.2f, 0.2f), FLinearColor(0.70f, 0.70f, 0.72f), 0.9f, 0.6f, 0.f, 1.f };
@@ -648,8 +693,22 @@ void ULFBallisticsSubsystem::SpawnImpactDecal(const FVector& Pos, const FVector&
 	case ELFBallisticMaterial::Rubber:
 		L = { 1.f, 0.45f, 0.6f, FLinearColor(0.01f, 0.01f, 0.01f), FLinearColor(0.05f, 0.05f, 0.05f), 0.5f, 0.3f, 0.f, 0.f };
 		break;
+	case ELFBallisticMaterial::Ceramic:
+		L = { 7.f, 0.16f, 0.42f, FLinearColor(0.03f, 0.03f, 0.03f), FLinearColor(0.80f, 0.78f, 0.74f), 0.95f, 0.8f, 0.6f, 0.f };
+		break;
+	case ELFBallisticMaterial::Fabric:
+		L = { 1.6f, 0.42f, 0.62f, FLinearColor(0.012f, 0.012f, 0.012f), FLinearColor(0.10f, 0.09f, 0.085f), 0.5f, 0.6f, 0.f, 0.f };
+		break;
+	case ELFBallisticMaterial::Plastic:
+		L = { bExit ? 2.6f : 2.f, 0.42f, 0.6f, FLinearColor(0.01f, 0.01f, 0.01f), FLinearColor(0.55f, 0.55f, 0.53f), 0.6f, 0.45f, 0.f, 0.f };
+		break;
+	case ELFBallisticMaterial::Paper:
+		L = { 1.5f, 0.55f, 0.75f, FLinearColor(0.015f, 0.015f, 0.015f), FLinearColor(0.16f, 0.16f, 0.15f), 0.6f, 0.35f, 0.f, 0.f };
+		break;
+	case ELFBallisticMaterial::Water:
+		return;   // the puddle closes over it
 	default:
-		return;   // paper makes its own holes; people are handled by the hit reaction
+		return;   // people are handled by the hit reaction
 	}
 	float Stretch = 1.f;
 	if (Kind == ELFBulletEventKind::Ricochet)
@@ -669,6 +728,7 @@ void ULFBallisticsSubsystem::SpawnImpactDecal(const FVector& Pos, const FVector&
 		return;
 	}
 	Decal->SetFadeScreenSize(0.0005f);
+	Decal->SetSortOrder(2);   // over the chipped paint round it
 	if (UMaterialInstanceDynamic* MID = Decal->CreateDynamicMaterialInstance())
 	{
 		MID->SetScalarParameterValue(TEXT("Hole"), L.Hole);

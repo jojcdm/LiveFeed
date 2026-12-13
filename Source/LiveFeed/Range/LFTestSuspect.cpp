@@ -1,6 +1,7 @@
 #include "Range/LFTestSuspect.h"
 
 #include "Animation/AnimationAsset.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/DamageEvents.h"
 #include "Engine/SkeletalMesh.h"
@@ -13,7 +14,9 @@
 #include "Animation/AnimSequenceBase.h"
 #include "Bodycam/LFBodycamCharacter.h"
 #include "Components/SpotLightComponent.h"
+#include "Suspect/LFBlood.h"
 #include "Suspect/LFSuspectAnim.h"
+#include "Weapon/LFImpactDebris.h"
 #include "GroomAsset.h"
 #include "GroomBindingAsset.h"
 #include "GroomComponent.h"
@@ -39,13 +42,28 @@ ALFTestSuspect::ALFTestSuspect()
 	{
 		IdleAnim = IdleFinder.Object;
 	}
-	// Bullets (Visibility) hit the physics-asset bodies, so a hit knows its bone. The player can't walk through it.
+	// Bullets (Visibility) hit the physics-asset bodies, so a hit knows its bone. The officer and his lens meet the capsule
+	// instead (P2-01, P2-02): the officer's own capsule ignored the bodies alive, and threw them about dead (P2-07).
 	Body->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	Body->SetCollisionObjectType(ECC_PhysicsBody);
 	Body->SetCollisionResponseToAllChannels(ECR_Block);
 	Body->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+	Body->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
 	Body->SetGenerateOverlapEvents(false);
 	Body->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+
+	Blocker = CreateDefaultSubobject<UCapsuleComponent>(TEXT("Blocker"));
+	Blocker->SetupAttachment(Body);
+	Blocker->InitCapsuleSize(30.f, 88.f);
+	Blocker->SetRelativeLocation(FVector(0.f, 0.f, 90.f));
+	Blocker->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	Blocker->SetCollisionObjectType(ECC_WorldDynamic);   // the officer Blueprint's capsule ignores pawns, but not things like doors
+	Blocker->SetCollisionResponseToAllChannels(ECR_Ignore);
+	Blocker->SetCollisionResponseToChannel(ECC_Pawn, ECR_Block);
+	Blocker->SetCollisionResponseToChannel(ECC_Camera, ECR_Block);
+	Blocker->SetGenerateOverlapEvents(false);
+	Blocker->SetCanEverAffectNavigation(false);
+	Blocker->CanCharacterStepUpOn = ECB_No;
 
 	PhysicalAnimation = CreateDefaultSubobject<UPhysicalAnimationComponent>(TEXT("PhysicalAnimation"));
 
@@ -203,6 +221,7 @@ void ALFTestSuspect::SetupMetaHuman()
 		for (UGroomComponent* H : Hairs)
 		{
 			H->SetUseCards(true);
+			H->SetReceivesDecals(false);   // a decal blackens the whole head of hair
 		}
 		TArray<USkeletalMeshComponent*> Meshes;
 		Look->GetComponents(Meshes);
@@ -246,6 +265,10 @@ void ALFTestSuspect::EndPlay(const EEndPlayReason::Type Reason)
 	{
 		Look->Destroy();
 	}
+	if (ULFImpactDebrisSubsystem* Impacts = GetWorld() ? GetWorld()->GetSubsystem<ULFImpactDebrisSubsystem>() : nullptr)
+	{
+		Impacts->OnImpactFX.Remove(ImpactHandle);
+	}
 	Super::EndPlay(Reason);
 }
 
@@ -261,11 +284,27 @@ void ALFTestSuspect::BeginPlay()
 	{
 		MetaHumanFace->AfterCopy = [this](const FReferenceSkeleton& Skeleton, TArray<FTransform>& Pose) { PoseFace(Skeleton, Pose); };
 	}
+	Spot = GetActorLocation();
+	if (ULFImpactDebrisSubsystem* Impacts = GetWorld()->GetSubsystem<ULFImpactDebrisSubsystem>())
+	{
+		ImpactHandle = Impacts->OnImpactFX.AddUObject(this, &ALFTestSuspect::OnImpact);
+	}
+	FHitResult Floor;
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(LFSuspectFloor), false, this);
+	if (GetWorld()->LineTraceSingleByChannel(Floor, Spot + FVector(0.f, 0.f, 40.f), FVector(Spot) - FVector(0.f, 0.f, 60.f), ECC_Pawn, Q))
+	{
+		FloorGap = float(Spot.Z - Floor.ImpactPoint.Z);
+	}
+	if (ULFBloodSubsystem* World = GetWorld()->GetSubsystem<ULFBloodSubsystem>())
+	{
+		World->GetActor();
+	}
 	StartMind();
 }
 
 void ALFTestSuspect::StartMind()
 {
+	Gait.Start(Body->GetComponentTransform());
 	const int32 Seed = int32(GetTypeHash(HomeTransform.GetLocation().ToString()) & 0x7fffffff);
 	Mind.Start(Seed);
 	Body->SetAnimInstanceClass(ULFSuspectAnimInstance::StaticClass());
@@ -335,7 +374,7 @@ void ALFTestSuspect::Sense()
 void ALFTestSuspect::PoseFace(const FReferenceSkeleton& Skeleton, TArray<FTransform>& Pose) const
 {
 	// The lids are joints at the centre of each eye: turning them about it closes the eye. Dead: half shut, the eyes still.
-	const float Lids = bDead ? FMath::Min(Fall.GetAge() * 1.2f, 0.42f) : Mind.Lids;
+	const float Lids = bDead ? FMath::Min(Fall.GetAge() * 1.2f, 0.15f + 0.55f * float(GetTypeHash(GetFName()) % 100) * 0.01f) : Mind.Lids;
 	const int32 Head = Skeleton.FindBoneIndex(TEXT("head"));
 	if (!Pose.IsValidIndex(Head))
 	{
@@ -397,6 +436,8 @@ void ALFTestSuspect::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLi
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(ALFTestSuspect, Health);
 	DOREPLIFETIME(ALFTestSuspect, bDead);
+	DOREPLIFETIME(ALFTestSuspect, Blood);
+	DOREPLIFETIME(ALFTestSuspect, Spot);
 }
 
 ELFHitRegion ALFTestSuspect::RegionOf(FName Bone, FName& OutRoot) const
@@ -441,12 +482,57 @@ FName ALFTestSuspect::FirstBody(std::initializer_list<const TCHAR*> Bones) const
 	return *Bones.begin();
 }
 
+ELFWoundPlace ALFTestSuspect::PlaceOf(FName Bone, const FVector& Point) const
+{
+	FName Root;
+	switch (RegionOf(Bone, Root))
+	{
+	case ELFHitRegion::Head: return ELFWoundPlace::Head;
+	case ELFHitRegion::Arm:  return ELFWoundPlace::Arm;
+	case ELFHitRegion::Leg:  return ELFWoundPlace::Leg;
+	default: break;
+	}
+	const FString S = Bone.ToString();
+	// How far off his middle, measured on the part itself, so that it holds when he is bent over.
+	const FTransform B = Body->GetBoneTransform(Bone);
+	const double Off = FMath::Abs((Point - B.GetLocation()) | Body->GetForwardVector());
+	if (S.StartsWith(TEXT("clavicle")))
+	{
+		return ELFWoundPlace::Shoulder;
+	}
+	if (S == TEXT("pelvis"))
+	{
+		return Off > 9.0 ? ELFWoundPlace::Leg : ELFWoundPlace::Gut;   // the hip joint carries the leg
+	}
+	if (S == TEXT("spine_01") || S == TEXT("spine_02"))
+	{
+		return ELFWoundPlace::Gut;
+	}
+	return Off > 12.0 ? ELFWoundPlace::Shoulder : ELFWoundPlace::Chest;
+}
+
 float ALFTestSuspect::TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
 {
-	if (HasAuthority() && DamageAmount > 0.f && DamageEvent.IsOfType(FPointDamageEvent::ClassID))
+	FName Bone = NAME_None;
+	FVector Point = GetActorLocation() + FVector(0.f, 0.f, 120.f);
+	FVector Dir = DamageCauser ? (GetActorLocation() - DamageCauser->GetActorLocation()).GetSafeNormal2D() : FVector::ForwardVector;
+	const bool bBullet = DamageEvent.IsOfType(FPointDamageEvent::ClassID);
+	if (bBullet)
 	{
 		const FPointDamageEvent& P = static_cast<const FPointDamageEvent&>(DamageEvent);
-		MulticastWound(P.HitInfo.BoneName, P.HitInfo.ImpactPoint, P.ShotDirection.GetSafeNormal());
+		Bone = P.HitInfo.BoneName;
+		Point = P.HitInfo.ImpactPoint;
+		Dir = P.ShotDirection.GetSafeNormal();
+	}
+	const ELFWoundPlace Place = PlaceOf(Bone, Point);
+	// The same on every machine and every run for the same hit: did it cut an artery, did it meet the spine?
+	const int32 Luck = int32(GetTypeHash(Point.ToCompactString()) % 100);
+	const FString S = Bone.ToString();
+	const bool bNeck = S.StartsWith(TEXT("neck"));
+	const bool bArtery = bNeck ? Luck < 70 : Place == ELFWoundPlace::Leg ? Luck < 35 && (S.StartsWith(TEXT("thigh")) || S == TEXT("pelvis")) : (Place == ELFWoundPlace::Arm && S.StartsWith(TEXT("upperarm"))) || Place == ELFWoundPlace::Shoulder ? Luck < 22 : Place == ELFWoundPlace::Gut && Luck < 10;
+	if (HasAuthority() && DamageAmount > 0.f && bBullet)
+	{
+		MulticastWound(Bone, Point, Dir, uint8(Place), bArtery);
 	}
 	if (bDead || !HasAuthority() || DamageAmount <= 0.f)
 	{
@@ -455,55 +541,136 @@ float ALFTestSuspect::TakeDamage(float DamageAmount, const FDamageEvent& DamageE
 	// The pawn's own TakeDamage asks the game mode first (none in tests); health is kept here.
 	Super::TakeDamage(DamageAmount, DamageEvent, EventInstigator, DamageCauser);
 
-	FName Bone = NAME_None;
-	FVector Point = GetActorLocation() + FVector(0.f, 0.f, 120.f);
-	FVector Dir = DamageCauser ? (GetActorLocation() - DamageCauser->GetActorLocation()).GetSafeNormal2D() : FVector::ForwardVector;
-	if (DamageEvent.IsOfType(FPointDamageEvent::ClassID))
-	{
-		const FPointDamageEvent& P = static_cast<const FPointDamageEvent&>(DamageEvent);
-		Bone = P.HitInfo.BoneName;
-		Point = P.HitInfo.ImpactPoint;
-		Dir = P.ShotDirection.GetSafeNormal();
-	}
 	FName Root;
 	LastRegion = RegionOf(Bone, Root);
 	const float Mult = LastRegion == ELFHitRegion::Head ? HeadDamageMultiplier
 		: (LastRegion == ELFHitRegion::Arm || LastRegion == ELFHitRegion::Leg) ? LimbDamageMultiplier : 1.f;
 	const float Dealt = DamageAmount * Mult;
 	Health = FMath::Max(Health - Dealt, 0.f);
-	UE_LOG(LogTemp, Log, TEXT("LIVE FEED: suspect hit in %s (%s) for %.0f, health %.0f"),
-		*StaticEnum<ELFHitRegion>()->GetNameStringByValue(int64(LastRegion)), *Bone.ToString(), Dealt, Health);
+	// How fast it empties him, in shares of what he has to lose a second. A lung or the liver: ten seconds; a calf: minutes.
+	const float Rate = Place == ELFWoundPlace::Chest ? 0.075f : Place == ELFWoundPlace::Head ? 0.12f : Place == ELFWoundPlace::Gut ? 0.034f : Place == ELFWoundPlace::Shoulder ? 0.018f : 0.013f;
+	BleedPerSecond += (Rate + (bArtery ? 0.045f : 0.f)) * FMath::Clamp(Dealt / 18.f, 0.2f, 1.4f);
+	UE_LOG(LogTemp, Log, TEXT("LIVE FEED: suspect hit in %s (%s) for %.0f, health %.0f, place %d%s"),
+		*StaticEnum<ELFHitRegion>()->GetNameStringByValue(int64(LastRegion)), *Bone.ToString(), Dealt, Health, int32(Place), bArtery ? TEXT(", artery") : TEXT(""));
 	if (Health <= 0.f)
 	{
-		bDead = true;
-		MulticastDie(Bone, Point, Dir);
+		const bool bSpine = (Place == ELFWoundPlace::Chest || Place == ELFWoundPlace::Gut) && Luck < 35
+			&& FMath::Abs((Point - Body->GetBoneLocation(Bone)) | Body->GetForwardVector()) < 4.0;
+		Die(Bone, Point, Dir, Place == ELFWoundPlace::Head ? ELFFallCause::Head : bSpine ? ELFFallCause::Spine : Place == ELFWoundPlace::Gut ? ELFFallCause::Gut
+			: Place == ELFWoundPlace::Arm || Place == ELFWoundPlace::Leg ? ELFFallCause::Faint : ELFFallCause::Chest);
 	}
 	else
 	{
-		MulticastHitReact(Bone, Point, Dir);
-		Mind.Hurt(Body->GetComponentTransform().InverseTransformPosition(Point));
+		MulticastHitReact(Bone, Point, Dir, uint8(Place));
 	}
 	return Dealt;
 }
 
-void ALFTestSuspect::MulticastHitReact_Implementation(FName Bone, FVector_NetQuantize Point, FVector_NetQuantizeNormal Dir)
+void ALFTestSuspect::Die(FName Bone, const FVector& Point, const FVector& Dir, ELFFallCause Cause)
 {
+	Health = 0.f;
+	bDead = true;
+	MulticastDie(Bone, Point, Dir, uint8(Cause));
+}
+
+void ALFTestSuspect::MulticastHitReact_Implementation(FName Bone, FVector_NetQuantize Point, FVector_NetQuantizeNormal Dir, uint8 InPlace)
+{
+	const ELFWoundPlace Place = ELFWoundPlace(FMath::Min<uint8>(InPlace, uint8(ELFWoundPlace::Leg)));
 	StartReaction(Bone, FVector(Point), FVector(Dir));
+	const FTransform Me = Body->GetComponentTransform();
+	Mind.Hurt(Me.InverseTransformPosition(FVector(Point)), Place, Me.InverseTransformVectorNoScale(FVector(Dir)));
+	// The steps he has to take: a bullet hardly pushes, but a man who is hit throws himself away from it.
+	const float Shove = Place == ELFWoundPlace::Chest ? 105.f : Place == ELFWoundPlace::Shoulder ? 85.f : Place == ELFWoundPlace::Gut ? 60.f : Place == ELFWoundPlace::Arm ? 50.f : 35.f;
+	const FVector Flat = FVector(Dir.X, Dir.Y, 0.f).GetSafeNormal();
+	const float Aside = FMath::Clamp(float((FVector(Point) - GetActorLocation()) | Body->GetForwardVector()) / 15.f, -1.f, 1.f);
+	Gait.Push(Flat * Shove - Body->GetForwardVector() * (Aside * Shove * 0.35f));
 }
 
-void ALFTestSuspect::MulticastWound_Implementation(FName Bone, FVector_NetQuantize Point, FVector_NetQuantizeNormal Dir)
+void ALFTestSuspect::MulticastWound_Implementation(FName Bone, FVector_NetQuantize Point, FVector_NetQuantizeNormal Dir, uint8 InPlace, bool bArtery)
 {
-	FName Root;
-	const ELFHitRegion Part = RegionOf(Bone, Root);
-	const bool bTrunk = Part == ELFHitRegion::Torso;
-	// A fixed spread per place, so it is the same on every machine: 5-8 cm on the trunk, less on an arm or a leg.
-	const float Vary = float(GetTypeHash(FVector(Point).ToString()) % 100) * 0.01f;
-	Wounds.Add(*Body, Bone, FVector(Point), FVector(Dir), bTrunk, (bTrunk ? 5.f : 3.2f) + 3.f * Vary);
+	const ELFWoundPlace Place = ELFWoundPlace(FMath::Min<uint8>(InPlace, uint8(ELFWoundPlace::Leg)));
+	const FVector P(Point), D = FVector(Dir).GetSafeNormal();
+	if (bRagdoll)
+	{
+		Fall.Hit(*Body, Bone, P, D);
+	}
+	const double Now = GetWorld()->GetTimeSeconds();
+	const bool bTrunk = Place != ELFWoundPlace::Arm && Place != ELFWoundPlace::Leg;
+	if (bTrunk && Now - LastWoundTime < 0.03 && FMath::PointDistToLine(P, LastWoundDir, LastWoundAt) < 4.0)
+	{
+		return;   // the same bullet, further in
+	}
+	if (bTrunk)
+	{
+		LastWoundTime = Now;
+		LastWoundAt = P;
+		LastWoundDir = D;
+	}
+	FLFWoundHit W;
+	W.Bone = Bone;
+	W.Point = P;
+	W.Dir = D;
+	W.Place = Place;
+	W.bArtery = bArtery;
+	// Where it comes out: look back along its path from behind him. A limb ends where that limb ends; the trunk is one.
+	FHitResult Back;
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(LFWoundExit), false);
+	const float Deep = bTrunk ? 48.f : 22.f;
+	if (Body->LineTraceComponent(Back, P + D * Deep, P + D, Q) && !Back.bStartPenetrating)
+	{
+		W.bExit = true;
+		W.Exit = Back.ImpactPoint;
+		W.ExitBone = Back.BoneName != NAME_None ? Back.BoneName : Bone;
+		const ELFHitRegion Other = [&]() { FName R; return RegionOf(W.ExitBone, R); }();
+		if (bTrunk && Place != ELFWoundPlace::Head && Other == ELFHitRegion::Arm)
+		{
+			W.ExitBone = Bone;   // an arm behind him is not his back
+			W.Exit = P + D * 24.f;
+		}
+	}
+	Wounds.Add(*Body, W);
 }
 
-void ALFTestSuspect::MulticastDie_Implementation(FName Bone, FVector_NetQuantize Point, FVector_NetQuantizeNormal Dir)
+void ALFTestSuspect::MulticastDie_Implementation(FName Bone, FVector_NetQuantize Point, FVector_NetQuantizeNormal Dir, uint8 InCause)
 {
-	GoRagdoll(Bone, FVector(Point), FVector(Dir));
+	GoRagdoll(Bone, FVector(Point), FVector(Dir), ELFFallCause(FMath::Min<uint8>(InCause, uint8(ELFFallCause::Faint))));
+}
+
+void ALFTestSuspect::OnImpact(const FVector& Pos, const FVector& Normal, ELFImpactSurface Surface, float EnergyJ)
+{
+	if (bDead || Surface == ELFImpactSurface::Flesh)
+	{
+		return;
+	}
+	const ALFBodycamCharacter* Officer = nullptr;
+	double Best = FMath::Square(3000.0);
+	for (TActorIterator<ALFBodycamCharacter> It(GetWorld()); It; ++It)
+	{
+		const double D = FVector::DistSquared(It->GetActorLocation(), GetActorLocation());
+		if (D < Best)
+		{
+			Best = D;
+			Officer = *It;
+		}
+	}
+	HearShot(Officer ? Officer->GetActorLocation() + FVector(0.f, 0.f, 45.f) : Pos, Pos);
+}
+
+void ALFTestSuspect::HearShot(const FVector& From, const FVector& To)
+{
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (bDead || Now - LastScare < 0.05)
+	{
+		return;
+	}
+	LastScare = float(Now);
+	const FVector Feet = GetActorLocation();
+	FVector A, B;
+	FMath::SegmentDistToSegmentSafe(From, To, Feet, Feet + FVector(0.f, 0.f, 175.f), A, B);
+	const float Past = float(FVector::Dist(A, B)), Away = float(FVector::Dist(From, Feet));
+	const float Near = Past < 150.f ? 1.f - 0.3f * Past / 150.f : 0.f;                        // it went past him or struck at his feet
+	const float Loud = Away < 2000.f ? 0.30f + 0.40f * (1.f - Away / 2000.f) : 0.f;           // it only went off
+	Mind.Scare(FMath::Max(Near, Loud));
 }
 
 void ALFTestSuspect::MulticastRevive_Implementation()
@@ -515,7 +682,7 @@ void ALFTestSuspect::OnRep_Dead()
 {
 	if (bDead && !bRagdoll)
 	{
-		GoRagdoll(NAME_None, GetActorLocation(), -GetActorRightVector());
+		GoRagdoll(NAME_None, GetActorLocation(), -GetActorRightVector(), ELFFallCause::Chest);
 	}
 }
 
@@ -526,6 +693,9 @@ void ALFTestSuspect::Revive()
 		return;
 	}
 	Health = MaxHealth;
+	Blood = 1.f;
+	BleedPerSecond = 0.f;
+	Spot = HomeTransform.GetLocation();
 	bDead = false;
 	LastRegion = ELFHitRegion::None;
 	MulticastRevive();
@@ -598,15 +768,25 @@ void ALFTestSuspect::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	++NumTicks;
-	Wounds.Tick(*Body, DeltaSeconds, bRagdoll ? Fall.GetAge() : 0.f);
+	Wounds.Tick(*Body, DeltaSeconds, bRagdoll ? Fall.GetAge() : 0.f, !bRagdoll || Fall.GetAge() < 1.6f);
+	if (HasAuthority() && !bDead && BleedPerSecond > 0.f)
+	{
+		Blood = FMath::Max(Blood - BleedPerSecond * DeltaSeconds, 0.f);
+		if (Blood <= 0.2f)
+		{
+			UE_LOG(LogTemp, Log, TEXT("LIVE FEED: CAPTURE suspect %s bled out"), *GetName());
+			Die(TEXT("pelvis"), Body->GetBoneLocation(TEXT("pelvis")), -Body->GetRightVector(), ELFFallCause::Faint);
+		}
+	}
+	Bump(DeltaSeconds);
 	if (bRagdoll)
 	{
 		Fall.Tick(*Body, DeltaSeconds);
 		if (Fall.IsSettled() && !bFallLogged)
 		{
 			bFallLogged = true;
-			UE_LOG(LogTemp, Log, TEXT("LIVE FEED: CAPTURE suspect at rest after %.1f s, head %.0f cm up, rose %.1f cm on the way down"),
-				Fall.GetAge(), Fall.GetHeadHeight(), Fall.GetHeadRise());
+			UE_LOG(LogTemp, Log, TEXT("LIVE FEED: CAPTURE suspect at rest after %.1f s (down at %.2f s, cause %d), head %.0f cm up, rose %.1f cm on the way down"),
+				Fall.GetAge(), Fall.GetDownTime(), int32(Fall.GetCause()), Fall.GetHeadHeight(), Fall.GetHeadRise());
 		}
 	}
 	if (!bRagdoll)
@@ -617,6 +797,8 @@ void ALFTestSuspect::Tick(float DeltaSeconds)
 			NextLook = 0.05f;
 			Sense();
 		}
+		Walk(DeltaSeconds);
+		Mind.SetWeak(FMath::Clamp((1.f - Blood) / 0.8f, 0.f, 1.f));
 		const ELFSuspectMood Before = Mind.GetMood();
 		Mind.Tick(DeltaSeconds, Senses);
 		if (Mind.GetMood() != Before)
@@ -645,7 +827,76 @@ void ALFTestSuspect::Tick(float DeltaSeconds)
 	Body->SetAllBodiesBelowPhysicsBlendWeight(ReactRoot, W, false, true);
 }
 
-void ALFTestSuspect::GoRagdoll(FName Bone, const FVector& Point, const FVector& Dir)
+void ALFTestSuspect::Walk(float Dt)
+{
+	const FTransform Me = Body->GetComponentTransform();
+	FVector Step = Gait.Tick(Dt, Me, Me.TransformVectorNoScale(Mind.GetWish()), Mind.GetLegHurt(0), Mind.GetLegHurt(1));
+	Mind.SetFeet(Gait.GetFoot(0), Gait.GetFoot(1), Gait.GetHips());
+	FVector At = GetActorLocation();
+	if (!HasAuthority() && !FVector(Spot).IsZero())
+	{
+		Step += (FVector(Spot) - At) * FMath::Min(Dt * 5.f, 1.f);   // the server says where he is; his feet are worked out here
+	}
+	if (Step.SizeSquared() < 1.e-6)
+	{
+		return;
+	}
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(LFSuspectWalk), false, this);
+	FHitResult H;
+	const FVector Mid(0.f, 0.f, 102.f);   // the lowest 20 cm are steps, kerbs and litter
+	if (GetWorld()->SweepSingleByChannel(H, At + Mid, At + Mid + Step, FQuat::Identity, ECC_Pawn, FCollisionShape::MakeCapsule(27.f, 80.f), Q))
+	{
+		if (!H.bStartPenetrating)
+		{
+			Gait.Blocked(H.ImpactNormal);
+			Step = FVector::VectorPlaneProject(Step, FVector(H.ImpactNormal.X, H.ImpactNormal.Y, 0.f).GetSafeNormal()) * 0.5f;
+		}
+		else if ((Step | (At + Mid - H.ImpactPoint)) < 0.0)
+		{
+			Step = FVector::ZeroVector;
+		}
+	}
+	const FVector To = At + FVector(Step.X, Step.Y, 0.f);
+	if (!GetWorld()->LineTraceSingleByChannel(H, To + FVector(0.f, 0.f, 40.f), To - FVector(0.f, 0.f, 40.f), ECC_Pawn, Q) || FVector::Dist2D(To, HomeTransform.GetLocation()) > 450.0)
+	{
+		Gait.Blocked(-Step.GetSafeNormal());   // an edge, or far enough
+		return;
+	}
+	At = FVector(To.X, To.Y, FMath::FInterpTo(At.Z, H.ImpactPoint.Z + FloorGap, Dt, 12.f));
+	SetActorLocation(At, false, nullptr, ETeleportType::None);
+	if (HasAuthority())
+	{
+		Spot = At;
+	}
+}
+
+void ALFTestSuspect::Bump(float Dt)
+{
+	for (TActorIterator<ALFBodycamCharacter> It(GetWorld()); It; ++It)
+	{
+		const FVector Vel = It->GetVelocity(), At = It->GetActorLocation();
+		if (bRagdoll)
+		{
+			if (Fall.Boots(*Body, At - FVector(0.f, 0.f, It->GetSimpleCollisionHalfHeight()), Vel))
+			{
+				It->WadeThroughBody();
+			}
+			continue;
+		}
+		// Alive: chest to chest. He is pushed a step back and starts; the officer is stopped by the capsule.
+		const FVector To = (GetActorLocation() - At) * FVector(1.f, 1.f, 0.f);
+		const float Now = GetWorld()->GetTimeSeconds();
+		if (To.Size() < 74.f && FMath::Abs(At.Z - 92.f - GetActorLocation().Z) < 80.f && Now - LastBump > 0.7f && It->GetLastMovementInputVector().SizeSquared() + Vel.SizeSquared2D() > 1.f && ((Vel + It->GetLastMovementInputVector() * 50.f) | To) > 0.0)
+		{
+			LastBump = Now;
+			Gait.Push(To.GetSafeNormal() * 62.f);
+			Mind.Startle(0.55f);
+			UE_LOG(LogTemp, Log, TEXT("LIVE FEED: CAPTURE officer bumps into %s, %.0f cm apart"), *GetName(), To.Size());
+		}
+	}
+}
+
+void ALFTestSuspect::GoRagdoll(FName Bone, const FVector& Point, const FVector& Dir, ELFFallCause Cause)
 {
 	if (bRagdoll)
 	{
@@ -659,7 +910,8 @@ void ALFTestSuspect::GoRagdoll(FName Bone, const FVector& Point, const FVector& 
 	Body->SetAllBodiesPhysicsBlendWeight(1.f);
 	Body->WakeAllRigidBodies();
 	bFallLogged = false;
-	Fall.Begin(*Body, Dir, GetTypeHash(HomeTransform.GetLocation().ToString()) + NumTicks);
+	Blocker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Fall.Begin(*Body, Dir, GetTypeHash(HomeTransform.GetLocation().ToString()) + NumTicks, Cause, Gait.GetVelocity());
 	Kick(Bone, Point, Dir, DeathKickCmS);
 }
 
@@ -673,9 +925,15 @@ void ALFTestSuspect::StandUp()
 		PhysicalAnimation->SetSkeletalMeshComponent(Body);
 	}
 	bRagdoll = false;
+	if (ULFBloodSubsystem* World = GetWorld()->GetSubsystem<ULFBloodSubsystem>())
+	{
+		World->Clear();
+	}
+	Blocker->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 	Body->SetSimulatePhysics(false);
 	Body->SetAllBodiesPhysicsBlendWeight(0.f);
 	SetActorTransform(HomeTransform, false, nullptr, ETeleportType::ResetPhysics);
 	Body->SetWorldTransform(HomeTransform, false, nullptr, ETeleportType::ResetPhysics);
+	Mind = FLFSuspectMind();
 	StartMind();
 }

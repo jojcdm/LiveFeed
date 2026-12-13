@@ -10,6 +10,9 @@
 #include "GameFramework/WorldSettings.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/AutomationTest.h"
+#include "PhysicsEngine/BodyInstance.h"
+#include "PhysicsEngine/BodySetup.h"
+#include "PhysicsEngine/ConstraintInstance.h"
 #include "Range/LFTestSuspect.h"
 
 FString ULFSuspectLab::DropTest(FName Bone, float Seconds, int32 Variant, bool bOldWay)
@@ -61,10 +64,33 @@ FString ULFSuspectLab::DropTest(FName Bone, float Seconds, int32 Variant, bool b
 	{
 		FHitResult H(S, Body, Body->GetBoneLocation(Bone), FVector::ForwardVector);
 		H.BoneName = Bone;
-		UGameplayStatics::ApplyPointDamage(S, 1000.f, -FVector::ForwardVector, H, nullptr, nullptr, nullptr);
+		if (Variant >= 10)   // hit but not killed: he sinks to a knee and goes down from there when he faints
+		{
+			UGameplayStatics::ApplyPointDamage(S, 20.f + (Variant % 10) * 4.f, -FVector::ForwardVector, H, nullptr, nullptr, nullptr);
+			for (int32 i = 0; i < 1800 && !S->IsDead(); ++i)
+			{
+				Step(1.f / 60.f);
+			}
+		}
+		else
+		{
+			UGameplayStatics::ApplyPointDamage(S, 1000.f, -FVector::ForwardVector, H, nullptr, nullptr, nullptr);
+		}
 	}
 	static const TCHAR* Parts[] = { TEXT("head"), TEXT("neck_01"), TEXT("spine_03"), TEXT("pelvis"), TEXT("upperarm_l"), TEXT("lowerarm_l"), TEXT("hand_l"),
 		TEXT("upperarm_r"), TEXT("lowerarm_r"), TEXT("hand_r"), TEXT("thigh_l"), TEXT("calf_l"), TEXT("foot_l"), TEXT("thigh_r"), TEXT("calf_r"), TEXT("foot_r") };
+	if (Seconds <= 0.f)   // only what the physics asset is made of
+	{
+		for (const FBodyInstance* BI : Body->Bodies)
+		{
+			Out += FString::Printf(TEXT("body %s %.1f kg box %s\n"), BI->BodySetup.IsValid() ? *BI->BodySetup->BoneName.ToString() : TEXT("?"), BI->GetBodyMass(), *BI->GetBodyBoundsLocal().GetExtent().ToCompactString());
+		}
+		for (const FConstraintInstance* C : Body->Constraints)
+		{
+			Out += FString::Printf(TEXT("joint %s<-%s s1 %d %.0f s2 %d %.0f tw %d %.0f | child x %s y %s\n"), *C->ConstraintBone1.ToString(), *C->ConstraintBone2.ToString(), int32(C->GetAngularSwing1Motion()), C->GetAngularSwing1Limit(),
+				int32(C->GetAngularSwing2Motion()), C->GetAngularSwing2Limit(), int32(C->GetAngularTwistMotion()), C->GetAngularTwistLimit(), *C->PriAxis1.ToCompactString(), *C->SecAxis1.ToCompactString());
+		}
+	}
 	float Low = 1.e6f, Rise = 0.f;
 	for (int32 i = 0; i <= FMath::RoundToInt(Seconds * 60.f); ++i)
 	{
@@ -84,8 +110,24 @@ FString ULFSuspectLab::DropTest(FName Bone, float Seconds, int32 Variant, bool b
 		}
 		Step(1.f / 60.f);
 	}
-	Out = FString::Printf(TEXT("old %d variant %d: head rose %.1f cm, ends %.0f cm up; settled %d at %.1f s\n"), bOldWay ? 1 : 0, Variant, Rise,
-		Body->GetBodyInstance(TEXT("head"))->GetUnrealWorldTransform().GetLocation().Z, S->GetFall().IsSettled() ? 1 : 0, S->GetFall().GetAge()) + Out;
+	// A shot into the dead man, down into the shin: how far does it jump?
+	const float EndHead = float(Body->GetBodyInstance(TEXT("head"))->GetUnrealWorldTransform().GetLocation().Z), EndPelvis = float(Body->GetBodyInstance(TEXT("pelvis"))->GetUnrealWorldTransform().GetLocation().Z);
+	float Jump = 0.f;
+	if (const FBodyInstance* Shin = bOldWay ? nullptr : Body->GetBodyInstance(TEXT("calf_l")))
+	{
+		const FVector Was = Shin->GetUnrealWorldTransform().GetLocation();
+		FHitResult H(S, Body, Was, FVector::UpVector);
+		H.BoneName = TEXT("calf_l");
+		UGameplayStatics::ApplyPointDamage(S, 30.f, FVector(-0.6f, 0.f, -0.8f), H, nullptr, nullptr, nullptr);
+		for (int32 i = 0; i < 24; ++i)
+		{
+			Step(1.f / 60.f);
+			Jump = FMath::Max(Jump, float(FVector::Dist(Was, Shin->GetUnrealWorldTransform().GetLocation())));
+		}
+	}
+	Out = FString::Printf(TEXT("old %d variant %d: head rose %.1f cm, ends %.0f cm up; settled %d at %.1f s; down %.2f s; pelvis %.0f chest %.0f cm; cause %d; shot moves his shin %.1f cm\n"), bOldWay ? 1 : 0, Variant, Rise,
+		EndHead, S->GetFall().IsSettled() ? 1 : 0, S->GetFall().GetAge(), S->GetFall().GetDownTime(),
+		EndPelvis, Body->GetBodyInstance(TEXT("spine_03")) ? Body->GetBodyInstance(TEXT("spine_03"))->GetUnrealWorldTransform().GetLocation().Z : 0.0, int32(S->GetFall().GetCause()), Jump) + Out;
 	GEngine->DestroyWorldContext(World);
 	World->DestroyWorld(false);
 #endif

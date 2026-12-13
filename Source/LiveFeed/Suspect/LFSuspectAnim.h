@@ -8,6 +8,7 @@
 #include "CoreMinimal.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimInstanceProxy.h"
+#include "Suspect/LFSuspectGait.h"
 #include "LFSuspectAnim.generated.h"
 
 class UAnimSequenceBase;
@@ -21,6 +22,7 @@ struct FLFSuspectArm
 	FVector Palm = FVector::ForwardVector;   // where the palm faces
 	FVector Elbow = FVector::ZeroVector;     // the side the elbow bends to (a point)
 	float Open = 0.f;                        // fingers straightened
+	float Hang = 0.f;                        // 0..1: no muscle in it: it hangs straight down from the shoulder
 };
 
 struct FLFSuspectPose
@@ -35,6 +37,11 @@ struct FLFSuspectPose
 	FVector Hips = FVector::ZeroVector;   // cm, moved with the feet left where they are
 	float RootLift = 0.f;     // cm, the soles of the shoes
 	FLFSuspectArm ArmL, ArmR;
+	FLFSuspectFoot Feet[2];   // left, right: steps (LFSuspectGait)
+	float Kneel = 0.f;        // 0..1, down on one knee
+	int32 KneelSide = 0;      // the knee on the floor: 0 = left
+	float LegSlack = 0.f;     // 0..1: the heel of SlackSide comes up, the knee falls forward: no weight on that leg
+	int32 SlackSide = 0;
 };
 
 USTRUCT()

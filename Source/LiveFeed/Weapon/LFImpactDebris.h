@@ -36,6 +36,10 @@ enum class ELFDebrisLook : uint8
 	Glass,      // glossy glitter
 	Paint,      // car paint flakes
 	Spark,      // hot steel / lead (emissive)
+	Ceramic,    // white glazed shards
+	Lint,       // fibres and down
+	Plastic,    // flakes of a housing
+	Water,      // drops
 	Count
 };
 
@@ -174,7 +178,10 @@ public:
 
 	/** Throws the pieces for one impact (finds the floor below itself). bInkFace: a hit on the printed silhouette. */
 	void EmitImpact(const FVector& Pos, const FVector& Normal, const FVector& Dir, ELFImpactSurface Surface, float EnergyJ,
-		bool bInkFace = false);
+		bool bInkFace = false, bool bMarks = true);
+
+	/** Grains of powder that leave the muzzle still burning: 0-6 short sparks, gone within two frames. */
+	void EmitMuzzleSparks(const FVector& Muzzle, const FVector& Bore);
 
 	/** Removes every piece (range reset). */
 	void Clear();

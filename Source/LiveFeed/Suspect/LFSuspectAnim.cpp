@@ -138,10 +138,30 @@ void FLFSuspectAnimProxy::Layer(const FLFSuspectPose& P, TArray<FTransform>& Loc
 		// The loaded hip rides up as the weight goes onto that leg.
 		H.SetRotation(FQuat(Ahead, FMath::DegreesToRadians(FMath::Clamp(P.Hips.X * -0.7f, -4.f, 4.f))) * H.GetRotation());
 		C.Set(Pelvis, H);
+		// Kneeling: the hips come down until that knee is on the floor, with the foot behind on its toes and the other foot ahead.
+		const float K = FMath::Clamp(P.Kneel, 0.f, 1.f);
+		if (K > 0.f)
+		{
+			FTransform Low = C.CS[Pelvis];
+			const float Drop = FMath::Max(float(Low.GetLocation().Z) - 51.f, 0.f);
+			Low.AddToTranslation(FVector(0.f, 0.f, -Drop * K));
+			C.Set(Pelvis, Low);
+		}
 		for (int32 s = 0; s < 2; ++s)
 		{
-			Feet[s].AddToTranslation(FVector(0.f, 0.f, P.RootLift));
-			const FVector Pole = Knees[s] + Ahead * 60.f + P.Hips;
+			const bool bDown = s == P.KneelSide;
+			const float Slack = s == P.SlackSide ? P.LegSlack * (1.f - K) : 0.f;
+			FVector Off = P.Feet[s].Offset * (1.f - 0.6f * K) + FVector(0.f, 0.f, P.RootLift);
+			Off += bDown ? FVector(0.f, -36.f, -1.f) * K : FVector(s == 0 ? 3.f : -3.f, 25.f, 0.f) * K;
+			Off += FVector(0.f, 5.f, 4.5f) * Slack;
+			Feet[s].AddToTranslation(Off);
+			const float Heel = P.Feet[s].Pitch * (1.f - K) + (bDown ? 1.15f * K : 0.f) + 0.42f * Slack;
+			Feet[s].SetRotation(FQuat(Left, -Heel) * Feet[s].GetRotation());
+			if (Heel > 0.f)
+			{
+				Feet[s].AddToTranslation(FVector(0.f, 0.f, 11.f * FMath::Sin(Heel)));   // it turns about the ball of the foot, not the ankle
+			}
+			const FVector Pole = FMath::Lerp(Knees[s] + Ahead * 60.f + P.Hips, FVector(Knees[s].X, bDown ? 40.f : 90.f, bDown ? -10.f : 70.f), K);
 			Limb(C, Thigh[s], Calf[s], Foot[s], Pole, Feet[s]);
 		}
 	}
@@ -176,8 +196,8 @@ void FLFSuspectAnimProxy::Layer(const FLFSuspectPose& P, TArray<FTransform>& Loc
 	// 4. Arms.
 	for (int32 s = 0; s < 2; ++s)
 	{
-		const FLFSuspectArm& A = s == 0 ? P.ArmL : P.ArmR;
-		if (A.Weight < 0.002f)
+		FLFSuspectArm A = s == 0 ? P.ArmL : P.ArmR;
+		if (A.Weight < 0.002f && A.Hang < 0.002f)
 		{
 			continue;
 		}
@@ -189,8 +209,20 @@ void FLFSuspectAnimProxy::Layer(const FLFSuspectPose& P, TArray<FTransform>& Loc
 		{
 			continue;
 		}
-		const float W = A.Weight;
 		const float Side = s == 0 ? 1.f : -1.f;   // its left is +X
+		if (A.Hang > 0.f)
+		{
+			const FVector At = C.CS[Upper].GetLocation();
+			const double Len = FVector::Dist(At, C.CS[Fore].GetLocation()) + FVector::Dist(C.CS[Fore].GetLocation(), C.CS[Hand].GetLocation());
+			const float K = A.Hang;
+			A.Hand = FMath::Lerp(A.Hand, At + FVector(Side * 3.f, 4.f, -Len * 0.975), K);
+			A.Fingers = FMath::Lerp(A.Fingers, FVector(0.f, 0.12f, -1.f), K);
+			A.Palm = FMath::Lerp(A.Palm, FVector(-Side, -0.35f, 0.f), K);
+			A.Elbow = FMath::Lerp(A.Elbow, At + FVector(Side * 20.f, -40.f, -30.f), K);
+			A.Open *= 1.f - 0.5f * K;
+			A.Weight = FMath::Max(A.Weight, K);
+		}
+		const float W = A.Weight;
 		const FTransform Rest = C.CS[Hand];
 		const FVector RestElbow = C.CS[Fore].GetLocation();
 		// Fingers straighten towards the reference hand.

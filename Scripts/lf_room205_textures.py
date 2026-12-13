@@ -194,41 +194,51 @@ for c in range(16):
 save("CeilingTile", at)
 normal("CeilingTile", hm, 2.0)
 
-# Bedspread: faded 80s floral on dark olive, 90 cm repeat, quilted in onion waves.
-y, x = np.mgrid[0:S, 0:S].astype(np.float32) / S
-bs = mix(lin([0.20, 0.205, 0.145]), lin([0.27, 0.25, 0.18]), noise(S, S, 200, 41, 4))
+# Bedspread (redone 2026-12-13, E2-10: its lens-shaped quilting read as blisters): a faded 80s floral print on thin polyester,
+# 90 cm repeat, 2048 px. The print is bent and bled like a worn screen print; the quilting is one thin stitched diamond line, 15 cm,
+# and the normal map holds only that line's shallow channel, the weave and the pilling.
+Q = 2048
+y, x = np.mgrid[0:Q, 0:Q].astype(np.float32) / Q
+bs = mix(lin([0.215, 0.215, 0.160]), lin([0.265, 0.250, 0.190]), noise(Q, Q, 400, 41, 4))
 R = np.random.RandomState(42)
-im = Image.new("RGBA", (3 * S, 3 * S), (0, 0, 0, 0))
+im = Image.new("RGBA", (3 * S, 3 * S), (60, 58, 42, 0))
 d = ImageDraw.Draw(im)
-pal = [(150, 92, 84), (132, 70, 74), (168, 140, 108), (96, 104, 124), (158, 120, 96)]
-leaf = [(96, 108, 76), (70, 86, 64), (118, 118, 84)]
-items = [(R.rand() * S, R.rand() * S, R.uniform(0, 6.28), R.uniform(0.6, 1.35), R.randint(0, 5), R.randint(0, 3), k) for k in range(54)]
-for k, (cx, cy, a0, sc, pc, lc, idx) in enumerate(items):
+pal = [(142, 96, 88), (122, 76, 76), (158, 136, 108), (98, 104, 118), (146, 116, 96)]
+leaf = [(92, 100, 74), (74, 84, 64), (108, 108, 82)]
+for k in range(64):
+    cx, cy, a0, sc, pc, lc = R.rand() * S, R.rand() * S, R.uniform(0, 6.28), R.uniform(0.35, 1.0), R.randint(0, 5), R.randint(0, 3)
+    petals = [(a0 + j * 2 * math.pi / (7 - g) + g * 0.6 + R.normal(0, 0.12), g, R.uniform(0.85, 1.15), R.uniform(0.82, 1.12)) for g in range(4) for j in range(7 - g)]
+    stems = [(a0 + j * 1.6 + R.uniform(-0.4, 0.4), R.uniform(70, 120), (lc + j) % 3) for j in range(4)]
     for ox in range(3):
         for oy in range(3):
             X, Y = cx + ox * S, cy + oy * S
-            for j in range(5):                      # leaves
-                a = a0 + j * 1.257 + 0.5
-                L, Wd = 92 * sc, 20 * sc
-                tip = (X + L * math.cos(a), Y + L * math.sin(a))
+            for a, L, c in stems:
+                L, Wd = L * sc, 15 * sc
                 nx, ny = -math.sin(a) * Wd, math.cos(a) * Wd
-                mx, my = X + 0.55 * L * math.cos(a), Y + 0.55 * L * math.sin(a)
-                d.polygon([(X, Y), (mx + nx, my + ny), tip, (mx - nx, my - ny)], fill=leaf[(lc + j) % 3] + (255,))
-            for ring, rad in ((0, 46), (1, 33), (2, 20), (3, 9)):     # petals
-                n = 7 - ring
-                for j in range(n):
-                    a = a0 + j * 2 * math.pi / n + ring * 0.6
-                    px, py, pr = X + rad * 0.72 * sc * math.cos(a), Y + rad * 0.72 * sc * math.sin(a), rad * 0.62 * sc
-                    f_ = 0.72 + 0.13 * ring + 0.06 * (j % 2)
-                    d.ellipse([px - pr, py - pr, px + pr, py + pr], fill=tuple(int(v_ * f_) for v_ in pal[pc]) + (255,))
-fl = np.asarray(im.crop((S, S, 2 * S, 2 * S)), np.float32) / 255
-bs = mix(bs, fl[..., :3] ** 1.15, cv2.GaussianBlur(fl[..., 3], (0, 0), 1.5) * 0.88)
-yb = y * 8 + 0.32 * np.sin(x * 2 * math.pi * 4) * np.where((y * 8).astype(int) % 2, 1, -1)
-q = np.abs(yb % 1 - 0.5) * 2                        # 1 at the stitch
-bs = mix(bs.mean(-1, keepdims=True) * lin([1.08, 1.0, 0.86]), bs, np.full((S, S), 0.72))
-bs *= (1 - 0.35 * step(0.93, 1.0, q))[..., None] * (0.85 + 0.3 * noise(S, S, 90, 44, 4))[..., None]
-save("Bedspread", np.clip(bs * 1.15, 0, 1))
-normal("Bedspread", 12 * (1 - q ** 5) + 0.5 * noise(S, S, 5, 45, 1) + 4 * noise(S, S, 50, 46, 2), 0.75)
+                pt = lambda t, w: (X + t * L * math.cos(a) + nx * w, Y + t * L * math.sin(a) + ny * w)
+                d.polygon([pt(0, 0), pt(0.35, 0.8), pt(0.6, 1), pt(0.85, 0.6), pt(1.05, 0), pt(0.85, -0.6), pt(0.6, -1), pt(0.35, -0.8)], fill=leaf[c] + (255,))
+                d.line([pt(0, 0), pt(0.95, 0)], fill=tuple(int(v_ * 0.8) for v_ in leaf[c]) + (255,), width=2)
+            for a, g, f_, rr in petals:
+                rad = (46, 33, 20, 9)[g]
+                px, py, pr = X + rad * 0.72 * sc * math.cos(a), Y + rad * 0.72 * sc * math.sin(a), rad * 0.6 * sc * rr
+                d.ellipse([px - pr, py - pr, px + pr, py + pr], fill=tuple(int(v_ * (0.74 + 0.12 * g) * f_) for v_ in pal[pc]) + (255,), outline=tuple(int(v_ * 0.62) for v_ in pal[pc]) + (255,))
+fl = cv2.resize(np.asarray(im.crop((S, S, 2 * S, 2 * S)), np.float32) / 255, (Q, Q), interpolation=cv2.INTER_CUBIC)
+gx, gy = np.meshgrid(np.arange(Q, dtype=np.float32), np.arange(Q, dtype=np.float32))     # bend the drawn circles out of shape
+gx += (noise(Q, Q, 90, 47, 3) - 0.5) * 60
+gy += (noise(Q, Q, 90, 48, 3) - 0.5) * 60
+fl = cv2.GaussianBlur(cv2.remap(fl, gx, gy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP), (0, 0), 2.2)
+fade = 0.78 - 0.30 * noise(Q, Q, 240, 49, 4)
+bs = mix(bs, fl[..., :3] * (0.82 + 0.36 * noise(Q, Q, 26, 50, 3))[..., None], np.clip(fl[..., 3], 0, 1) * fade)
+wob = 0.012 * (noise(Q, Q, 300, 55, 2) - 0.5)
+a_, b_ = ((x + y + wob) * 6) % 1, ((x - y + wob) * 6) % 1
+line = np.minimum(np.minimum(a_, 1 - a_), np.minimum(b_, 1 - b_)) / 6 * Q / math.sqrt(2)  # px from the nearest stitch line
+run = ((x - y) * 6 * 34 % 1 < 0.62) | (np.minimum(a_, 1 - a_) > np.minimum(b_, 1 - b_))
+bs *= (1 - 0.22 * np.exp(-(line / 5.0) ** 2) - 0.10 * np.exp(-(line / 22.0) ** 2))[..., None]
+thread = np.sin(gx * math.pi / 2) * np.sin(gy * math.pi / 2)
+pill = step(0.70, 0.82, noise(Q, Q, 13, 56, 2))
+bs *= (0.95 + 0.04 * thread + 0.10 * (noise(Q, Q, 6, 57, 2) - 0.5) + 0.10 * pill)[..., None] * (0.86 + 0.28 * noise(Q, Q, 180, 44, 4))[..., None]
+save("Bedspread", np.clip(bs * 1.12, 0, 1))
+normal("Bedspread", -3.2 * np.exp(-(line / 16.0) ** 2) - 0.8 * np.exp(-(line / 3.0) ** 2) * run + 0.18 * thread + 0.9 * pill + 2.0 * noise(Q, Q, 60, 46, 2), 0.8)
 
 # Plain weave for sheets, curtains, towels and clothes (normal only), and a creased version of it.
 y, x = np.mgrid[0:512, 0:512].astype(np.float32)

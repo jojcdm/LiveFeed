@@ -230,6 +230,19 @@ void ULFBodycamRigComponent::AddLandingImpact(float FallSpeed)
 {
 	const ULFBodycamSettings* S = GetSettings();
 	LookSpring.Velocity.X -= (FallSpeed / 100.f) * S->LandingKick * 30.f;
+	// The knees and the trunk take the fall: the chest drops about 0.04 cm per cm/s and tips to one side (P2-28).
+	constexpr float W = 19.f, Overshoot = 2.f;   // a damped spring peaks at about half of velocity / W
+	JoltSpring.Velocity.X -= FMath::Min(FallSpeed * 0.04f, 14.f) * W * Overshoot;
+	JoltSpring.Velocity.Y += FMath::Clamp(FallSpeed / 100.f, 0.8f, 3.5f) * FMath::FRandRange(0.8f, 1.15f) * (FMath::RandBool() ? 1.f : -1.f) * W * Overshoot;
+	HeelSpring.Velocity.X -= FMath::Clamp(FallSpeed / 250.f, 0.4f, 1.6f) * 63.f * 1.5f;
+}
+
+void ULFBodycamRigComponent::AddBump(float PitchDownDeg, float RollDeg)
+{
+	constexpr float W = 10.f, Overshoot = 2.2f;
+	BumpSpring.Velocity.X -= PitchDownDeg * W * Overshoot;
+	BumpSpring.Velocity.Y += RollDeg * W * Overshoot;
+	HeelSpring.Velocity.X -= 0.1f * PitchDownDeg * 63.f;
 }
 
 void ULFBodycamRigComponent::AddCrouchOffset(float HeightDelta)
@@ -432,6 +445,9 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 	}
 	StepPosSpring.Step(DeltaTime, S->StepSpringStiffness, S->StepSpringDamping, 10.f);
 	StepRotSpring.Step(DeltaTime, S->StepSpringStiffness, S->StepSpringDamping, 10.f);
+	HeelSpring.Step(DeltaTime, 3950.f, 40.f, 3.f);
+	JoltSpring.Step(DeltaTime, 361.f, 23.f, 16.f);
+	BumpSpring.Step(DeltaTime, 100.f, 14.f, 12.f);
 
 	// ---- Recorded chest motion: phase comes from the footstep system, so it stays locked to the footfalls ----
 	{
@@ -533,7 +549,7 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 		Loc = ChestLocation + ChestTravelCm;
 		// Full-body locomotion: the animation already sways, twists and rocks the chest, so LiveFeed's own walk layers stay light.
 		const bool bExternal = Char->HasExternalLocomotion();
-		const float L = bExternal ? S->ExternalLayerScale : 1.f;
+		const float L = bExternal ? FMath::Lerp(S->ExternalLayerScale, FMath::Max(S->ExternalLayerScale, 0.5f), SprintBlend) : 1.f;
 		if (!Char->IsArmed() && !bExternal)
 		{
 			Loc.Z += CrouchOffsetZ - CrouchTravel;
@@ -555,9 +571,12 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 				+ ChestRotation.Pitch * S->ChestRotationFollow * ChestSprint + SprintPitch * L,
 			LookSpring.Offset.Y + RecoilSpring.Offset.Y + WeaponCameraKick.Yaw + IdleYaw + MocapTwist * MocapWeight * S->ChestTwistFromMocap * SprintTwist * L
 				+ (bExternal ? ChestRotation.Yaw * S->ExternalChestYawFollow * ChestSprint : 0.f),
-			LeanRotation.Roll + (ChestRotation.Roll * RollFollow * ChestSprint + StrideRoll * L) * SprintTwist + IdleSway.Y + WeaponCameraKick.Roll);
+			LeanRotation.Roll + (ChestRotation.Roll * RollFollow * ChestSprint + StrideRoll * L) * FMath::Min(SprintTwist, 1.f) + IdleSway.Y + WeaponCameraKick.Roll);
 		Rot.Pitch += IdleSway.X;   // full strength in both locomotion modes: the full-body idle hardly moves the chest (0.1-0.2 px a frame)
 	}
+	Loc.Z += JoltSpring.Offset.X;
+	Rot.Pitch += HeelSpring.Offset.X + BumpSpring.Offset.X;
+	Rot.Roll += HeelSpring.Offset.Y + JoltSpring.Offset.Y + BumpSpring.Offset.Y;
 	// Recoil shoves the chest (and the camera on it) back a little.
 	Loc.X -= WeaponCameraBackCm;
 
@@ -570,11 +589,11 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 	{
 		const FTransform ParentW = GetAttachParent()->GetComponentTransform();
 		const float HF = S->SightViewHeadFollow;
-		const FRotator HeadW(Aim.Pitch + WeaponCameraKick.Pitch + (IdleSway.X + BreathPitch + WalkNoisePitch + StepRotSpring.Offset.X) * HF,
+		const FRotator HeadW(Aim.Pitch + WeaponCameraKick.Pitch + (IdleSway.X + BreathPitch + WalkNoisePitch + StepRotSpring.Offset.X + HeelSpring.Offset.X * 0.5f) * HF,
 			Aim.Yaw + WeaponCameraKick.Yaw + (BreathYaw + WalkNoiseYaw + IdleYaw * 0.5f) * HF,
-			WeaponCameraKick.Roll + (IdleSway.Y + StepRotSpring.Offset.Y) * HF);
+			WeaponCameraKick.Roll + (IdleSway.Y + StepRotSpring.Offset.Y + JoltSpring.Offset.Y) * HF);
 		const FVector EyeW = Char->GetSightEye() - HeadW.Vector() * (WeaponCameraBackCm * S->SightViewHeadKickBack)
-			+ FVector(0.f, 0.f, StepPosSpring.Offset.X * HF);
+			+ FVector(0.f, 0.f, (StepPosSpring.Offset.X + JoltSpring.Offset.X) * HF);
 		const FVector EyeRel = ParentW.InverseTransformPosition(EyeW);
 		const FQuat EyeRot = ParentW.GetRotation().Inverse() * HeadW.Quaternion();
 		Loc = FMath::Lerp(Loc, EyeRel, SightA);
@@ -779,6 +798,11 @@ void ULFBodycamRigComponent::FireFootstep(float Speed2D, float SpeedRatio, bool 
 	StepRotSpring.Velocity.X += S->StepPitchDegrees * W * Kick * R() * (FMath::RandBool() ? 1.f : -0.4f);
 	StepRotSpring.Velocity.Y += FootSide * S->StepRollDegrees * W * Kick * R();
 	LookSpring.Velocity.Y += FMath::FRandRange(-1.f, 1.f) * S->StepRollDegrees * 0.3f * Kick * W;
+
+	// The heel strike itself (P2-27): real chests have 31% of a run's up-down energy above 4 Hz, ours had 7%.
+	const float HeelDeg = FMath::Lerp(bCrouched ? 0.1f : 0.3f, 1.2f, SprintBlend);
+	HeelSpring.Velocity.X -= HeelDeg * 63.f * 1.5f * FMath::FRandRange(0.6f, 1.3f);
+	HeelSpring.Velocity.Y += FootSide * 0.4f * HeelDeg * 63.f * 1.5f * FMath::FRandRange(0.5f, 1.3f);
 
 	OnFootstep.Broadcast(FootSide, Intensity);
 }

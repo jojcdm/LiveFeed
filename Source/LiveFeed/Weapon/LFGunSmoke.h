@@ -38,6 +38,10 @@ enum class ELFImpactSurface : uint8
 	SheetMetal, // car bodies, thin steel: a small spark and a little paint dust
 	Concrete, // a hard grey puff with chips (the same as Dust, a little stronger)
 	Flesh,    // a faint mist
+	Ceramic,  // white powder and sharp shards
+	Fabric,   // a puff of lint
+	Plastic,  // a few flakes, hardly any dust
+	Water,    // a splash; wet ground gives no dust
 	None      // nothing to show
 };
 
@@ -323,7 +327,7 @@ public:
 
 	/** Half-angle of the puff around the surface normal. */
 	UPROPERTY(EditAnywhere, Category="Impact", meta=(ClampMin="0", ClampMax="89"))
-	float ImpactConeDeg = 40.f;
+	float ImpactConeDeg = 24.f;
 
 	UPROPERTY(EditAnywhere, Category="Impact", meta=(Units="s"))
 	float ImpactDragSeconds = 0.05f;
@@ -338,7 +342,7 @@ public:
 	float ImpactMaxSizeCm = 70.f;
 
 	UPROPERTY(EditAnywhere, Category="Impact", meta=(ClampMin="0", ClampMax="1"))
-	float ImpactOpacity = 0.7f;
+	float ImpactOpacity = 0.4f;
 
 	UPROPERTY(EditAnywhere, Category="Impact", meta=(Units="s"))
 	float ImpactLifeSeconds = 1.6f;
@@ -348,7 +352,7 @@ public:
 	float ImpactSettleSpeed = 12.f;
 
 	UPROPERTY(EditAnywhere, Category="Impact")
-	FLinearColor ImpactDustColor = FLinearColor(0.62f, 0.58f, 0.52f);
+	FLinearColor ImpactDustColor = FLinearColor(0.75f, 0.73f, 0.69f);
 
 	/** Every impact's dust: thickness and size multipliers, and the steel spark's brightness multiplier, so hits read
 	 *  at range distances (7-25 m) through the bodycam. */

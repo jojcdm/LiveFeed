@@ -77,7 +77,12 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UPointLightComponent> Light;
 
+	/** Shadowless and short-ranged, above the slide: what the gas throws back on gun, gloves and cuffs. */
+	UPROPERTY(Transient)
+	TObjectPtr<UPointLightComponent> HandLight;
+
 public:
+	float HandLightCandela = 14.f;
 	/** The flash's light on the surroundings in the first and second frame after a shot, lumens, whatever the shutter
 	 *  caught of the fireball itself (0 = only the physical estimate), and its colour (K; 0 = the profile's). */
 	float MinLightLumens = 0.f;
@@ -88,7 +93,7 @@ public:
 	float LightRadiusCm = 500.f;
 	FLinearColor LightColor = FLinearColor(1.f, 0.745f, 0.47f);
 	float LightSeconds = 0.035f;
-	/** With the jagged flash (M_MuzzleStar): how long the flame shows, s (about two frames). */
+	/** With the burning gas (M_MuzzleStar): how long the flame shows, s (one frame). */
 	float FlameSeconds = 0.03f;
 
 	/** M_MuzzleStar's Brightness (0 hides the flame) and size scale. */
@@ -104,14 +109,11 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> FlameMID;
 
-	/** The jagged flash's second plane, lying along the bore (the first faces along it). Null with the old orb. */
-	UPROPERTY(Transient)
-	TObjectPtr<UStaticMeshComponent> FlameSide;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UMaterialInstanceDynamic> FlameSideMID;
+	/** Turns the gas' plane to the camera, its long side along the bore as the camera sees it. */
+	void FaceCamera(float LenCm, float WideCm, float AheadCm);
 
 	bool bStar = false;
+	double FlashTime = -1.0;     // world time of the shot
 
 	FCapturedFrame Frames[2];
 	uint64 FlashFrame = 0;       // engine frame of the shot
@@ -120,6 +122,7 @@ private:
 	float PeakLumens = 0.f;
 	float DurationMs = 2.f;
 	float SizeCm = 10.f;
+	float FlameShare = 1.f;      // this shot's part of StarBrightness
 	float BandTop = 0.f, BandBottom = 1.f, BandStrength = 0.f;
 	float Row = 0.6f;
 	int32 ShotsFlamed = 0;

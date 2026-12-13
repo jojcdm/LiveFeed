@@ -666,7 +666,8 @@ void ULFGunSmokeSubsystem::EmitImpact(const FVector& Pos, const FVector& Normal,
 	{
 		return;
 	}
-	const bool bPowder = Surface == ELFImpactSurface::Drywall || Surface == ELFImpactSurface::Glass;
+	const bool bPowder = Surface == ELFImpactSurface::Drywall || Surface == ELFImpactSurface::Glass
+		|| Surface == ELFImpactSurface::Ceramic || Surface == ELFImpactSurface::Fabric || Surface == ELFImpactSurface::Water;
 	ALFGunSmokeActor* A = bPowder ? GetPowderActor() : GetDustActor();
 	if (!A)
 	{
@@ -703,6 +704,18 @@ void ULFGunSmokeSubsystem::EmitImpact(const FVector& Pos, const FVector& Normal,
 		break;
 	case ELFImpactSurface::Paper:
 		Emit(0.15f, 0.35f);
+		break;
+	case ELFImpactSurface::Ceramic:
+		Emit(0.8f, 0.7f);
+		break;
+	case ELFImpactSurface::Fabric:
+		Emit(0.3f, 0.45f);
+		break;
+	case ELFImpactSurface::Plastic:
+		Emit(0.1f, 0.3f);
+		break;
+	case ELFImpactSurface::Water:
+		Emit(0.2f, 0.45f);
 		break;
 	case ELFImpactSurface::Wood:
 		Emit(0.5f, 0.6f);

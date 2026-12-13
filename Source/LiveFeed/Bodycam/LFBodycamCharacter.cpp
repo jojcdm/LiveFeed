@@ -8,6 +8,7 @@
 #include "Range/LFRangeTarget.h"
 #include "Weapon/LFGunSmoke.h"
 #include "Weapon/LFImpactDebris.h"
+#include "Weapon/LFBreakables.h"
 #include "Weapon/LFBallistics.h"
 #include "Weapon/LFMuzzleFlashComponent.h"
 #include "Weapon/LFGunMeshComponent.h"
@@ -76,7 +77,7 @@ ALFBodycamCharacter::ALFBodycamCharacter(const FObjectInitializer& Initializer)
 	Move->BrakingDecelerationWalking = 900.f;
 	Move->GroundFriction = 6.f;
 	Move->MaxAcceleration = 1100.f;
-	Move->JumpZVelocity = 380.f;
+	Move->JumpZVelocity = 280.f;   // 40 cm in boots, vest and belt (P2-09)
 	Move->AirControl = 0.15f;
 	Move->bOrientRotationToMovement = false;
 
@@ -393,19 +394,14 @@ void ALFBodycamCharacter::SyncExternalLocomotion()
 		}
 		// Its speed tables (X forward, Y sideways, Z backwards), which it turns into the movement component's max speed every tick.
 		const ULFBodycamSettings* S = GetBodycamSettings();
-		for (const TPair<const TCHAR*, FVector>& Table : { TPair<const TCHAR*, FVector>(TEXT("WalkSpeeds"), S->ExternalWalkSpeeds),
-			TPair<const TCHAR*, FVector>(TEXT("RunSpeeds"), S->ExternalAimedJogSpeeds),
-			TPair<const TCHAR*, FVector>(TEXT("SprintSpeeds"), S->ExternalSprintSpeeds), TPair<const TCHAR*, FVector>(TEXT("CrouchSpeeds"), S->ExternalCrouchSpeeds) })
-		{
-			if (const FStructProperty* Prop = FindFProperty<FStructProperty>(GetClass(), Table.Key); Prop && Prop->Struct == TBaseStructure<FVector>::Get())
-			{
-				*Prop->ContainerPtrToValuePtr<FVector>(this) = Table.Value;
-			}
-		}
+		PaceCap = 0.f;   // UpdateGroundPace writes them below
+		// The sample jumps 1.27 m (500 cm/s). An officer in boots, vest and belt: 40 cm (P2-09).
+		GetCharacterMovement()->JumpZVelocity = GetDefault<ALFBodycamCharacter>()->GetCharacterMovement()->JumpZVelocity;
 		// Its movement component never goes below MinAnalogWalkSpeed (150): keep that under our slowest walk.
 		GetCharacterMovement()->MinAnalogWalkSpeed = FMath::Min(GetCharacterMovement()->MinAnalogWalkSpeed,
-			FMath::Min3(S->ExternalWalkSpeeds.X, S->ExternalWalkSpeeds.Y, S->ExternalWalkSpeeds.Z));
+			FMath::Min(50.f, FMath::Min3(S->ExternalWalkSpeeds.X, S->ExternalWalkSpeeds.Y, S->ExternalWalkSpeeds.Z)));   // 50: stairs
 	}
+	UpdateGroundPace();
 	if (ExternalWishes.State)
 	{
 		void* State = ExternalWishes.State->ContainerPtrToValuePtr<void>(this);
@@ -527,7 +523,7 @@ void ALFBodycamCharacter::Tick(float DeltaSeconds)
 			SetLean(NewLean);
 		}
 
-		if (bFireHeld)
+		if (bFireHeld || GetWorld()->GetTimeSeconds() < PendingShotUntil)
 		{
 			FireOnce();
 		}
@@ -552,6 +548,20 @@ void ALFBodycamCharacter::Tick(float DeltaSeconds)
 	{
 		SetFlashlightVisible(bFlashlightOn);
 	}
+#if !UE_BUILD_SHIPPING
+	static TAutoConsoleVariable<int32> CVarGunLog(TEXT("lf.GunLog"), 0, TEXT("1 logs the gun's tilt against the picture and its place in it, every frame."));
+	if (CVarGunLog.GetValueOnGameThread() > 0 && bHandgun && BodycamCamera)
+	{
+		const FTransform& C = BodycamCamera->GetComponentTransform();
+		const FVector Up = C.InverseTransformVectorNoScale(PistolMesh->GetComponentTransform().GetUnitAxis(EAxis::Z));
+		const FVector Bore = C.InverseTransformVectorNoScale(PistolMesh->GetComponentTransform().GetUnitAxis(EAxis::Y));
+		const FVector Notch = C.InverseTransformPosition(PistolMesh->GetComponentTransform().TransformPosition(LF9NotchInMesh));
+		UE_LOG(LogTemp, Log, TEXT("CAPTURE gun tilt %.2f deg (camera roll %.2f) bore %.2f %.2f notch %.1f %.1f %.1f slide %.2f kick %.2f cam %.3f %.3f t %.3f"),
+			FMath::RadiansToDegrees(FMath::Atan2(Up.Y, Up.Z)), C.Rotator().Roll, Bore.Rotation().Yaw, Bore.Rotation().Pitch,
+			Notch.X, Notch.Y, Notch.Z, WeaponDynamics->GetSlideOffsetCm(), WeaponDynamics->GetCameraKick().Pitch, C.Rotator().Pitch, C.Rotator().Yaw,
+			GetWorld()->GetTimeSeconds());
+	}
+#endif
 	float BandTop, BandBottom, BandStrength;
 	MuzzleFlash->GetBand(BandTop, BandBottom, BandStrength);
 	BodycamRig->SetFlashBand(BandTop, BandBottom, BandStrength);
@@ -564,6 +574,54 @@ void ALFBodycamCharacter::Tick(float DeltaSeconds)
 	UpdateMovementSpeed();
 	ApplyFlashlightSettings();
 #endif
+}
+
+void ALFBodycamCharacter::WadeThroughBody()
+{
+	WadeUntil = GetWorld()->GetTimeSeconds() + 0.15f;
+}
+
+bool ALFBodycamCharacter::IsOnStairs() const
+{
+	return GetWorld()->GetTimeSeconds() < StairsUntil;
+}
+
+void ALFBodycamCharacter::UpdateGroundPace()
+{
+	const float Now = GetWorld()->GetTimeSeconds();
+	const UCharacterMovementComponent* Move = GetCharacterMovement();
+	if (Move->IsMovingOnGround() && Move->CurrentFloor.bBlockingHit)
+	{
+		// A riser lifts the floor under him 10 cm or more at once. Two within a second are a flight of stairs.
+		const float Z = float(Move->CurrentFloor.HitResult.ImpactPoint.Z), Rise = FMath::Abs(Z - LastFloorZ);
+		if (Rise > 9.f && Rise < 46.f)
+		{
+			if (Now - LastRiserAt < 1.1f)
+			{
+				StairsUntil = Now + 0.9f;
+			}
+			LastRiserAt = Now;
+		}
+		LastFloorZ = Z;
+	}
+	const bool bStairs = Now < StairsUntil, bWade = Now < WadeUntil;
+	// Two risers a second at a 28 cm tread; running them, four.
+	const float Cap = bWade ? 60.f : bStairs ? (bIsSprinting ? 115.f : 55.f) : 10000.f;
+	if (Cap == PaceCap)
+	{
+		return;
+	}
+	PaceCap = Cap;
+	const ULFBodycamSettings* S = GetBodycamSettings();
+	for (const TPair<const TCHAR*, FVector>& Table : { TPair<const TCHAR*, FVector>(TEXT("WalkSpeeds"), S->ExternalWalkSpeeds),
+		TPair<const TCHAR*, FVector>(TEXT("RunSpeeds"), S->ExternalAimedJogSpeeds),
+		TPair<const TCHAR*, FVector>(TEXT("SprintSpeeds"), S->ExternalSprintSpeeds), TPair<const TCHAR*, FVector>(TEXT("CrouchSpeeds"), S->ExternalCrouchSpeeds) })
+	{
+		if (const FStructProperty* Prop = FindFProperty<FStructProperty>(GetClass(), Table.Key); Prop && Prop->Struct == TBaseStructure<FVector>::Get())
+		{
+			*Prop->ContainerPtrToValuePtr<FVector>(this) = Table.Value.ComponentMin(FVector(Cap));
+		}
+	}
 }
 
 void ALFBodycamCharacter::UpdateMovementSpeed()
@@ -721,6 +779,46 @@ void ALFBodycamCharacter::Landed(const FHitResult& Hit)
 	BodycamRig->AddLandingImpact(FMath::Abs(GetCharacterMovement()->Velocity.Z));
 }
 
+void ALFBodycamCharacter::MoveBlockedBy(const FHitResult& Impact)
+{
+	Super::MoveBlockedBy(Impact);
+	if (!BodycamRig || (Impact.GetActor() && Impact.GetActor()->IsA<APawn>()))
+	{
+		return;   // people are handled where they are bumped into
+	}
+	const double Now = GetWorld()->GetTimeSeconds();
+	const FVector V = GetCharacterMovement()->Velocity;
+	if (Now - LastBumpTime < 0.6)
+	{
+		return;
+	}
+	if (Impact.Normal.Z < -0.5f && V.Z > 80.f)
+	{
+		LastBumpTime = Now;
+		BodycamRig->AddLandingImpact(float(V.Z));   // the head against a ceiling (P2-62)
+		return;
+	}
+	const FVector N = Impact.Normal.GetSafeNormal2D();
+	const float Into = float(-(V | N));
+	if (FMath::Abs(Impact.Normal.Z) > 0.3f || Into < 90.f)
+	{
+		return;
+	}
+	LastBumpTime = Now;
+	// A bench or a bonnet stops the hips and the chest tips over it (P2-77); a wall stops the whole body.
+	const FVector Chest = GetActorLocation() + FVector(0.f, 0.f, 35.f);
+	FHitResult High;
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(LFBump), false, this);
+	const bool bLow = !GetWorld()->LineTraceSingleByChannel(High, Chest, Chest - N * 90.f, ECC_Visibility, Q);
+	const float Speed = FMath::Clamp(Into / 200.f, 0.5f, 2.f);
+	const float Side = FMath::RandBool() ? 1.f : -1.f;
+	BodycamRig->AddBump(bLow ? FMath::Min(6.f * Speed, 10.f) : 2.f * Speed, Side * Speed);
+	if (Into > 250.f)
+	{
+		GetCharacterMovement()->AddImpulse(N * FMath::FRandRange(60.f, 90.f), true);   // he bounces off it (P2-29)
+	}
+}
+
 void ALFBodycamCharacter::OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)
 {
 	Super::OnStartCrouch(HalfHeightAdjust, ScaledHalfHeightAdjust);
@@ -744,8 +842,24 @@ void ALFBodycamCharacter::FireOnce()
 	{
 		return;
 	}
+	if (bHandgun)
+	{
+		// Tucked against a wall the muzzle can point far off the view. Nobody fires like that: the gun comes down first
+		// (PressOutAlpha, while the trigger is held), and the shot breaks when the barrel is on.
+		FVector Muzzle, Barrel;
+		GetMuzzle(Muzzle, Barrel);
+		if (FVector::DotProduct(Barrel, GetAimRotation().Vector()) < FMath::Cos(FMath::DegreesToRadians(62.f)))
+		{
+			if (bFireHeld)
+			{
+				PendingShotUntil = GetWorld()->GetTimeSeconds() + 0.35;   // a quick pull still counts
+			}
+			return;
+		}
+	}
 	if (WeaponDynamics->TryFire())
 	{
+		PendingShotUntil = -10.0;
 		bTriggerReset = false;
 	}
 }
@@ -792,6 +906,10 @@ void ALFBodycamCharacter::EmitGunSmoke()
 		GetMuzzle(Muzzle, Bore);
 		GetEjectionPort(Port, PortDir);
 		Smoke->EmitShot(Muzzle, Bore, Port, PortDir);
+		if (ULFImpactDebrisSubsystem* Debris = GetWorld()->GetSubsystem<ULFImpactDebrisSubsystem>())
+		{
+			Debris->EmitMuzzleSparks(Muzzle, Bore);
+		}
 		const double Now = GetWorld()->GetTimeSeconds();
 		const float Cool = FMath::Max(Smoke->GetSettings().BarrelCoolSeconds, 0.1f);
 		BarrelHeat = BarrelHeat * FMath::Exp(-float(Now - LastSmokeShotTime) / Cool) + 1.f;
@@ -963,6 +1081,7 @@ void ALFBodycamCharacter::PlayShotFX(const FLFShotInfo& Shot)
 	MuzzleFlash->LightCandela = GetBodycamSettings()->MuzzleLightCandela;
 	MuzzleFlash->LightRadiusCm = GetBodycamSettings()->MuzzleLightRadiusCm;
 	MuzzleFlash->LightColor = GetBodycamSettings()->MuzzleLightColor;
+	MuzzleFlash->HandLightCandela = GetBodycamSettings()->MuzzleHandLightCandela;
 	MuzzleFlash->LightSeconds = GetBodycamSettings()->MuzzleLightSeconds;
 	MuzzleFlash->FlameSeconds = GetBodycamSettings()->MuzzleFlameSeconds;
 	MuzzleFlash->StarBrightness = GetBodycamSettings()->MuzzleStarBrightness;
@@ -1036,6 +1155,7 @@ void ALFBodycamCharacter::MulticastImpactFX_Implementation(FVector_NetQuantize P
 {
 	const ELFBallisticMaterial Mat = ELFBallisticMaterial(FMath::Min<uint8>(Material, uint8(ELFBallisticMaterial::Count) - 1));
 	const ELFBulletEventKind EventKind = ELFBulletEventKind(FMath::Min<uint8>(Kind, uint8(ELFBulletEventKind::Stop)));
+	bool bOwnHoles = false;   // a paper target draws its own
 	if (ULFGunSmokeSubsystem* Smoke = GetWorld()->GetSubsystem<ULFGunSmokeSubsystem>())
 	{
 		ELFImpactSurface Surface = ELFImpactSurface::Concrete;
@@ -1049,7 +1169,42 @@ void ALFBodycamCharacter::MulticastImpactFX_Implementation(FVector_NetQuantize P
 		case ELFBallisticMaterial::Flesh:      Surface = ELFImpactSurface::Flesh; break;
 		case ELFBallisticMaterial::Rubber:     Surface = ELFImpactSurface::Rubber; break;
 		case ELFBallisticMaterial::Paper:      Surface = ELFImpactSurface::Paper; break;
+		case ELFBallisticMaterial::Ceramic:    Surface = ELFImpactSurface::Ceramic; break;
+		case ELFBallisticMaterial::Fabric:     Surface = ELFImpactSurface::Fabric; break;
+		case ELFBallisticMaterial::Plastic:    Surface = ELFImpactSurface::Plastic; break;
+		case ELFBallisticMaterial::Water:      Surface = ELFImpactSurface::Water; break;
 		default: break;
+		}
+		// Panes, mirrors and lamps break (LFBreakables); a bullet through a gap in a broken pane touches nothing.
+		FHitResult Struck;
+		{
+			FCollisionQueryParams Q(SCENE_QUERY_STAT(LFStruck), true);
+			Q.bReturnFaceIndex = true;
+			GetWorld()->LineTraceSingleByChannel(Struck, FVector(Point) - FVector(Dir) * 5.f, FVector(Point) + FVector(Dir) * 2.f, ECC_Visibility, Q);
+		}
+		bOwnHoles = Cast<ALFRangeTarget>(Struck.GetActor()) != nullptr;
+		ULFBreakablesSubsystem* Breakables = GetWorld()->GetSubsystem<ULFBreakablesSubsystem>();
+		if (EventKind == ELFBulletEventKind::Enter && Breakables && Struck.GetComponent() && !Breakables->Hit(Struck, FVector(Dir)))
+		{
+			return;
+		}
+		if (Mat == ELFBallisticMaterial::Glass && Breakables && EventKind != ELFBulletEventKind::Enter && Breakables->bLastWasGap)
+		{
+			return;
+		}
+		// The pane's own pieces show the hole; a painted crack would hang in the air once they fall.
+		bOwnHoles |= Mat == ELFBallisticMaterial::Glass && Breakables && Breakables->bLastWasPane;
+		// Rain-wet ground: the bullet still meets asphalt (and leaves its crater), but what flies up is water, not dust (S2-35).
+		if (Surface == ELFImpactSurface::Concrete && Normal.Z > 0.8f && Struck.GetComponent() && Struck.FaceIndex >= 0)
+		{
+			int32 Section = 0;
+			const UMaterialInterface* Ground = Struck.GetComponent()->GetMaterialFromCollisionFaceIndex(Struck.FaceIndex, Section);
+			float Wet = 0.f, Puddle = 0.f;
+			if (Ground && Ground->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("Wet")), Wet)
+				&& Ground->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("Puddle")), Puddle) && Wet > 0.9f && Puddle > 0.f)
+			{
+				Surface = ELFImpactSurface::Water;
+			}
 		}
 		// Debris blows out of the face the bullet came through: back towards the shooter on entry, onward on exit.
 		Smoke->EmitImpact(FVector(Point), FVector(Normal), Surface);
@@ -1058,6 +1213,8 @@ void ALFBodycamCharacter::MulticastImpactFX_Implementation(FVector_NetQuantize P
 		{
 			UE_LOG(LogTemp, Log, TEXT("CAPTURE impact %s %s at %s %d J"), *UEnum::GetValueAsString(Mat), *FString(EventKind == ELFBulletEventKind::Enter ? TEXT("enter") : EventKind == ELFBulletEventKind::Exit ? TEXT("exit") : EventKind == ELFBulletEventKind::Ricochet ? TEXT("ricochet") : TEXT("stop")),
 				*FVector(Point).ToCompactString(), int32(Energy10J) * 10);
+			UE_LOG(LogTemp, Log, TEXT("CAPTURE struck %s (%s)"), Struck.GetActor() ? *Struck.GetActor()->GetActorNameOrLabel() : TEXT("?"),
+				Struck.GetComponent() ? *GetNameSafe(Struck.FaceIndex >= 0 ? [&Struck]() { int32 I = 0; return Struck.GetComponent()->GetMaterialFromCollisionFaceIndex(Struck.FaceIndex, I); }() : Struck.GetComponent()->GetMaterial(0)) : TEXT("?"));
 		}
 		if (ULFSoundSubsystem* Sound = GetWorld()->GetSubsystem<ULFSoundSubsystem>())
 		{
@@ -1106,7 +1263,10 @@ void ALFBodycamCharacter::MulticastImpactFX_Implementation(FVector_NetQuantize P
 	}
 	if (ULFBallisticsSubsystem* Ballistics = GetWorld()->GetSubsystem<ULFBallisticsSubsystem>())
 	{
-		Ballistics->SpawnImpactDecal(FVector(Point), FVector(Normal), FVector(Dir), Mat, EventKind);
+		if (!bOwnHoles)
+		{
+			Ballistics->SpawnImpactDecal(FVector(Point), FVector(Normal), FVector(Dir), Mat, EventKind);
+		}
 	}
 }
 
@@ -2100,8 +2260,13 @@ FTransform ALFBodycamCharacter::ApplyObstruction(const FTransform& InGrip, const
 		}
 	}
 	WallTuckAlpha = FMath::FInterpTo(WallTuckAlpha, TuckTarget, DeltaSeconds, S->ObstructionBlendSpeed * (TuckTarget > WallTuckAlpha ? 1.5f : 1.f));
-	const float TuckEase = FMath::SmoothStep(0.f, 1.f, WallTuckAlpha);
-	const FTransform Grip = FLFObstruction::ApplyTuck(InGrip, TuckEase, ViewQ, S->WallTuckOffsetCm, S->WallTuckPitchDeg);
+	const bool bPressOut = GunState == ELFGunState::Ready
+		&& (bFireHeld || GetWorld()->GetTimeSeconds() < PendingShotUntil || (LastShotTime >= 0.0 && GetWorld()->GetTimeSeconds() - LastShotTime < 0.8));
+	PressOutAlpha = FMath::FInterpTo(PressOutAlpha, bPressOut ? 1.f : 0.f, DeltaSeconds, bPressOut ? 16.f : 4.f);
+	// Changing magazines close to a wall, the gun stays in front of the chest (S2-31).
+	const float Keep = GunState == ELFGunState::Reloading ? 0.4f : 1.f;
+	const float TuckEase = FMath::SmoothStep(0.f, 1.f, WallTuckAlpha) * Keep;
+	const FTransform Grip = FLFObstruction::ApplyTuck(InGrip, TuckEase, ViewQ, S->WallTuckOffsetCm, S->WallTuckPitchDeg * FMath::Lerp(1.f, 0.6f, PressOutAlpha));
 	FVector MuzzleInGrip(0.f, 18.f, 0.f);
 	if (PistolMesh && PistolMesh->GetSkinnedAsset() && PistolMesh->DoesSocketExist(TEXT("Muzzle")))
 	{
@@ -2148,7 +2313,8 @@ FTransform ALFBodycamCharacter::ApplyObstruction(const FTransform& InGrip, const
 	{
 		ObstructionAlpha = 0.f;
 	}
-	const FTransform Out = FLFObstruction::Apply(Grip, ObstructionAlpha, S->ObstructionMaxRetractCm, S->ObstructionTiltDeg, S->ObstructionInwardDeg);
+	const FTransform Out = FLFObstruction::Apply(Grip, ObstructionAlpha * Keep, S->ObstructionMaxRetractCm,
+		S->ObstructionTiltDeg * FMath::Lerp(1.f, 0.5f, PressOutAlpha), S->ObstructionInwardDeg);
 	PosedMuzzle = Out.TransformPosition(MuzzleInGrip);
 	PosedBarrel = Out.GetRotation().GetAxisY();   // grip frame: +Y along the barrel
 	return Out;
@@ -2323,7 +2489,19 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 		Aimed = FPose{ BodyFrame.InverseTransformPosition(GripW), BodyQ.Inverse() * GunW };
 	}
 	const FPose Ready = Blend(Blend(Low, Comp, FMath::SmoothStep(0.f, 1.f, CompressedRaw)), Aimed, AimAlpha);
-	const FPose ReloadPose = Make(S->ReloadGrip, S->ReloadRotation);
+	FVector ReloadGrip = S->ReloadGrip;
+	FRotator ReloadRotation = S->ReloadRotation;
+#if !UE_BUILD_SHIPPING
+	static TAutoConsoleVariable<FString> CVarReloadPose(TEXT("lf.ReloadPose"), TEXT(""), TEXT("Test: x,y,z,pitch,yaw,roll instead of DA_Bodycam's reload pose."));
+	TArray<FString> Pose;
+	if (CVarReloadPose.GetValueOnGameThread().ParseIntoArray(Pose, TEXT(",")) == 6)
+	{
+		auto V = [&Pose](int32 i) { return FCString::Atof(*Pose[i]); };
+		ReloadGrip = FVector(V(0), V(1), V(2));
+		ReloadRotation = FRotator(V(3), V(4), V(5));
+	}
+#endif
+	const FPose ReloadPose = Make(ReloadGrip, ReloadRotation);
 	const FPose Holster = Make(S->HolsterGrip, FRotator(-88.f, 0.f, 0.f));
 	const FPose Cleared = Make(S->HolsterGrip + FVector(0.f, 0.f, 14.f), FRotator(-88.f, 0.f, 0.f));
 	const FPose Chest = Make(S->SupportHandChest + FVector(4.f, 7.f, 2.f), FRotator(-15.f, 0.f, 0.f));
@@ -2556,6 +2734,11 @@ void ALFBodycamCharacter::UpdatePistolBones()
 	if (IsLocallyControlled())
 	{
 		SlideCm = WeaponDynamics->GetSlideOffsetCm();
+		if (LastShotTime >= 0.0 && GetWorld()->GetTimeSeconds() - LastShotTime < 1e-3)
+		{
+			// The picture of the shot itself shows what happens during its exposure: the slide is already well back.
+			SlideCm = FMath::Max(SlideCm, 0.8f * P.SlideTravelCm);
+		}
 	}
 	else if (P.SlideCycleMs > 0.f)
 	{

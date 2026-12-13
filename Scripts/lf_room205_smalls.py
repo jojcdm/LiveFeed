@@ -124,7 +124,7 @@ def Phone(m):
 @prop("box")
 def ClockRadio(m):
     m.rbox((19, 11, 6), 0.9, "Dark", (0, 0, 3.1), sub=2)
-    m.quad([(5.4, 5.56, 1.6), (-7.2, 5.56, 1.6), (-7.2, 5.56, 5.0), (5.4, 5.56, 5.0)], "ClockFace", uv=((0, 1), (1, 1), (1, 0), (0, 0)), normal=(0, 1, 0))
+    m.quad([(5.4, 5.56, 1.6), (-7.2, 5.56, 1.6), (-7.2, 5.56, 5.0), (5.4, 5.56, 5.0)], "ClockFace", uv=((1, 1), (0, 1), (0, 0), (1, 0)), normal=(0, 1, 0))
     for x in (-5, -1, 3):
         m.rbox((2.6, 1.2, 0.5), 0.2, "Beige", (x, 1, 6.3))
 
@@ -315,7 +315,7 @@ def _sheet(m, w, h, seed, slot="PaperWhite", uvbox=None, curl=2.0, s=1.5, pos=(0
     p = np.stack([X, Y, 0 * X], -1)
     e = np.maximum(np.abs(X) / w, np.abs(Y) / h) * 2
     z = 0.25 + curl * np.abs(ns.fbm(p / 9, 3) - 0.5) * 1.6 + curl * smooth(0.7, 1.0, e) * ns(p / 14) * 0.9
-    UV = np.stack([0.5 - X / w, Y / h + 0.5], -1)
+    UV = np.stack([0.5 + X / w, Y / h + 0.5], -1)
     if uvbox is not None:
         u0, v0, u1, v1 = uvbox
         UV = np.stack([u0 + UV[..., 0] * (u1 - u0), v0 + UV[..., 1] * (v1 - v0)], -1)
@@ -472,7 +472,7 @@ def Picture(m):
                 ref[0 if horiz else 2] = 0
                 m.quad(q, "Wood", uv=((0, w0 / 100), (0.7, w0 / 100), (0.7, w1 / 100), (0, w1 / 100)), normal=ref, C=[0, 0, 0.5], n=(4, 1))
     a, b = W / 2 - 4.8, H / 2 - 4.8
-    m.quad([(a, 0.95, -b), (-a, 0.95, -b), (-a, 0.95, b), (a, 0.95, b)], "Painting", uv=((0, 1), (1, 1), (1, 0), (0, 0)), normal=(0, 1, 0))
+    m.quad([(a, 0.95, -b), (-a, 0.95, -b), (-a, 0.95, b), (a, 0.95, b)], "Painting", uv=((1, 1), (0, 1), (0, 0), (1, 0)), normal=(0, 1, 0))
 
 
 def _card(m, w, h, uvbox):

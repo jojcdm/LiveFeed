@@ -312,8 +312,11 @@ def background(asphalt, concrete, wood, steel):
     """Everything past the lot. Y -2800 is the lot's front edge; the road runs along X."""
     span, actors, rot = G["span"], G["actors"], G["rot"]
     r = random.Random(88)
-    dirt = G["mi"](asphalt, "MI_Ext_Ground_Dirt", {"Puddle": 0.22, "PuddleScaleCm": 900, "Wet": 0.8, "Saturation": 0.8, "TileCm": 420},
-                   {"Tint": (0.95, 0.80, 0.62)})
+    # Scanned trail and rocks, dark and only damp (E2-11: the asphalt here shone like snow). Textures: fix_round2_env1.py.
+    ph = lambda n, p: EAL.load_asset(f"/Game/Textures4K/PH_{n}/{n}_{p}_4k")
+    dirt = G["mi"](asphalt, "MI_Ext_Ground_Dirt", {"Puddle": 0.06, "PuddleScaleCm": 900, "Wet": 0.25, "Saturation": 0.85, "TileCm": 310, "Tile2Cm": 470, "Mix": 0.45},
+                   {"Tint": (0.26, 0.225, 0.20)}, {k + s: ph(n, p) for s, n in (("A", "rocky_trail"), ("B", "rocks_ground_02")) for k, p in (("BaseColor", "diffuse"), ("Normal", "nor_dx"), ("ORM", "arm"))}
+                   if EAL.does_asset_exist("/Game/Textures4K/PH_rocky_trail/rocky_trail_diffuse_4k") else None)
     road = G["mi"](asphalt, "MI_Ext_Ground_Road", {"Puddle": 0.30, "PuddleScaleCm": 700, "TileCm": 500}, {"Tint": (0.85, 0.85, 0.88)})
     paint = surf("MI_Ext_RoadPaint", (0.42, 0.41, 0.36), 0.5, Wet=1.0, Variation=0.5)
     yellow = surf("MI_Ext_RoadPaintYellow", (0.42, 0.29, 0.05), 0.5, Wet=1.0, Variation=0.5)
@@ -514,7 +517,7 @@ def dumpster(x, y, yaw):
 # ---------------------------------------------------------------------------------------------------------------
 # Wet, dirty cars with their own plates (R0-46, R0-47): children of City Sample's own instances, kept in our folder
 # ---------------------------------------------------------------------------------------------------------------
-CAR_LOOKS = ({"rgb": (0.035, 0.05, 0.085)}, {"rgb": (0.10, 0.012, 0.012)}, {"rgb": (0.24, 0.23, 0.205)}, {"rgb": (0.075, 0.08, 0.075)})
+CAR_LOOKS = ({"rgb": (0.020, 0.034, 0.075)}, {"rgb": (0.13, 0.012, 0.012)}, {"rgb": (0.33, 0.30, 0.235)}, {"rgb": (0.028, 0.052, 0.040)})
 
 
 def car_material(m, chain, n):
@@ -530,7 +533,11 @@ def car_material(m, chain, n):
         v = dict(grime, BaseColor=CAR_LOOKS[n % 4]["rgb"] + (0.0,))
         peel = EAL.load_asset("/Game/CitySampleVehicles/Texture/Surface/T_OrangePeel_N")
         vt = bool(peel and peel.get_editor_property("virtual_texture_streaming"))
-        return mi(m, f"MI_Ext_CarPaint_Car{n}", s, v, None if vt else {"Orange Peel Normal": props.texture("T_Ext_Beads_N", "normal")})
+        c = mi(m, f"MI_Ext_CarPaint_Car{n}", s, v, None if vt else {"Orange Peel Normal": props.texture("T_Ext_Beads_N", "normal")})
+        for sw in ("Paint Variation", "Albedo Variation"):   # they look the colour up by a random number a parked copy lacks: all cars came out off-white (E2-05)
+            unreal.MaterialEditingLibrary.set_material_instance_static_switch_parameter_value(c, sw, False)
+        unreal.MaterialEditingLibrary.update_material_instance(c)
+        return c
     if "M_Veh_Opaque" in chain and ("M_veh_plastic_gloss" in chain or "M_veh_plastic_matte" in chain):
         return mi(m, f"MI_Ext_Vehicle_Trim{n}_{m.get_name()[-12:]}", dirty, grime)
     return m
@@ -589,6 +596,6 @@ def walkway_tube(n, x, y, z, yaw, tags, housing, ies):
 def machine_fronts():
     """The soda and ice machines' printed, back-lit fronts (they were plain white panels)."""
     tex = props.texture("T_Ext_Signs")
-    for k, loc, size, pitch, nits in (("soda", (1438.5, -215, 112), (158, 1.4, 79), -90, 5.0), ("ice", (1438.5, -115, 150), (62, 1.4, 34), 0, 5.0)):
+    for k, loc, size, pitch, nits in (("soda", (1438.5, -215, 112), (158, 1.4, 79), 90, 5.0), ("ice", (1438.5, -115, 150), (62, 1.4, 34), 0, 5.0)):
         m = G["mi"](G["PANEL_MAT"], f"MI_ExtSign_{k}", {"Glow": nits, "Roughness": 0.25}, {"Cell": props.SIGN_CELLS[k]}, {"Atlas": tex})
         G["box"](f"Front_{k}", loc, size, m, r=G["rot"](yaw=-90, pitch=pitch), shadow=False, collide=False)

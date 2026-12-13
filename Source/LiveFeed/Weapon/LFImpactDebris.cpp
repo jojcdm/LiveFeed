@@ -84,7 +84,7 @@ int32 FLFDebrisSim::GetBursts(ELFImpactSurface Surface, FLFDebrisBurst Out[3])
 	case ELFImpactSurface::Steel:
 	{
 		FLFDebrisBurst S;
-		S.Look = ELFDebrisLook::Spark; S.Count = 22; S.SizeMin = 0.12f; S.SizeMax = 0.25f; S.Shape = FVector(1.f, 1.f, 1.f);
+		S.Look = ELFDebrisLook::Spark; S.Count = 5; S.SizeMin = 0.12f; S.SizeMax = 0.25f; S.Shape = FVector(1.f, 1.f, 1.f);
 		S.SpeedMin = 1500.f; S.SpeedMax = 4500.f; S.ConeDeg = 35.f; S.ReflectWeight = 0.75f; S.Drag = 1.2f; S.Bounce = 0.45f;
 		S.Life = 0.45f; S.Persist = 0.f; S.SpinMax = 0.f;
 		Out[0] = S;
@@ -117,6 +117,43 @@ int32 FLFDebrisSim::GetBursts(ELFImpactSurface Surface, FLFDebrisBurst Out[3])
 		C.ConeDeg = 60.f; C.ReflectWeight = 0.3f; C.Drag = 0.8f; C.Bounce = 0.35f; C.Life = 1.4f; C.Persist = 8.f; C.SpinMax = 60.f;
 		Out[0] = C;
 		return 1;
+	}
+	case ELFImpactSurface::Ceramic:
+	{
+		FLFDebrisBurst C = Chips(ELFDebrisLook::Ceramic, 22);
+		C.SizeMin = 0.4f; C.SizeMax = 2.6f; C.Shape = FVector(1.f, 0.7f, 0.22f); C.SpeedMin = 150.f; C.SpeedMax = 850.f;
+		C.ConeDeg = 60.f; C.ReflectWeight = 0.2f; C.Persist = 40.f;
+		Out[0] = C;
+		Out[1] = Grit(ELFDebrisLook::Ceramic, 24);
+		return 2;
+	}
+	case ELFImpactSurface::Fabric:
+	{
+		FLFDebrisBurst L = Flakes(ELFDebrisLook::Lint, 14, 0.15f, 0.7f, 0.15f);
+		L.Shape = FVector(1.f, 0.25f, 0.15f); L.SpeedMin = 60.f; L.SpeedMax = 260.f; L.Drag = 5.f; L.Flutter = 350.f; L.Life = 3.f; L.Persist = 4.f;
+		Out[0] = L;
+		return 1;
+	}
+	case ELFImpactSurface::Plastic:
+	{
+		FLFDebrisBurst C = Chips(ELFDebrisLook::Plastic, 9);
+		C.SizeMin = 0.3f; C.SizeMax = 1.5f; C.Shape = FVector(1.f, 0.6f, 0.15f); C.Persist = 25.f;
+		Out[0] = C;
+		Out[1] = Grit(ELFDebrisLook::Plastic, 8);
+		return 2;
+	}
+	case ELFImpactSurface::Water:
+	{
+		// A narrow column straight up and a low crown round it.
+		FLFDebrisBurst J = Grit(ELFDebrisLook::Water, 34);
+		J.SizeMin = 0.15f; J.SizeMax = 0.55f; J.Shape = FVector(1.6f, 0.5f, 0.5f); J.SpeedMin = 150.f; J.SpeedMax = 620.f;
+		J.ConeDeg = 14.f; J.ReflectWeight = 0.12f; J.Drag = 0.9f; J.Life = 1.1f; J.SpinMax = 4.f;
+		Out[0] = J;
+		FLFDebrisBurst K = J;
+		K.Count = 26; K.ConeDeg = 62.f; K.SpeedMin = 80.f; K.SpeedMax = 320.f; K.SizeMax = 0.4f;
+		Out[1] = K;
+		Out[2] = Grit(ELFDebrisLook::Concrete, 8);
+		return 3;
 	}
 	default:
 		return 0;   // flesh keeps its faint mist only; None shows nothing
@@ -408,7 +445,11 @@ void ALFImpactDebrisActor::LookParams(ELFDebrisLook Look, FLinearColor& C, float
 	case ELFDebrisLook::Rubber:    C = FLinearColor(0.05f, 0.05f, 0.05f); Rough = 0.9f; break;
 	case ELFDebrisLook::Glass:     C = FLinearColor(0.06f, 0.07f, 0.07f); Rough = 0.05f; break;
 	case ELFDebrisLook::Paint:     C = FLinearColor(0.35f, 0.36f, 0.38f); Rough = 0.4f; break;
-	case ELFDebrisLook::Spark:     C = FLinearColor::Black; Rough = 1.f; Em = FLinearColor(1.f, 0.42f, 0.08f) * 400.f; break;
+	case ELFDebrisLook::Ceramic:   C = FLinearColor(0.78f, 0.77f, 0.73f); Rough = 0.35f; break;
+	case ELFDebrisLook::Lint:      C = FLinearColor(0.62f, 0.60f, 0.56f); Rough = 1.f; break;
+	case ELFDebrisLook::Plastic:   C = FLinearColor(0.30f, 0.29f, 0.27f); Rough = 0.5f; break;
+	case ELFDebrisLook::Water:     C = FLinearColor(0.42f, 0.44f, 0.46f); Rough = 0.08f; break;   // a drop in a light is a bright speck
+	case ELFDebrisLook::Spark:     C = FLinearColor::Black; Rough = 1.f; Em = FLinearColor(1.f, 0.42f, 0.08f) * 60.f; break;   // 400 -> 60 (S2-18): a hit on steel 20 m off glowed larger than the muzzle flash
 	default:                       C = FLinearColor(0.5f, 0.5f, 0.5f); break;
 	}
 }
@@ -444,6 +485,24 @@ void ALFImpactDebrisActor::UpdateInstances()
 				Groups[i]->SetMaterial(0, M);
 			}
 			MIDs.Add(M);
+			// Broken shapes instead of cubes (Scripts/create_debris_meshes.py), where they exist.
+			const TCHAR* Shape = nullptr;
+			switch (ELFDebrisLook(i))
+			{
+			case ELFDebrisLook::Concrete: case ELFDebrisLook::Drywall: case ELFDebrisLook::Rubber: Shape = TEXT("SM_DebrisChip"); break;
+			case ELFDebrisLook::Glass: case ELFDebrisLook::Ceramic: case ELFDebrisLook::Plastic: case ELFDebrisLook::Paper:
+			case ELFDebrisLook::Ink: case ELFDebrisLook::Cardboard: case ELFDebrisLook::Paint: Shape = TEXT("SM_DebrisShard"); break;
+			case ELFDebrisLook::Wood: case ELFDebrisLook::Lint: Shape = TEXT("SM_DebrisSplinter"); break;
+			default: break;
+			}
+			const FString Package = Shape ? FString::Printf(TEXT("/Game/LiveFeed/Weapon/Debris/%s"), Shape) : FString();
+			if (Shape && FPackageName::DoesPackageExist(Package))
+			{
+				if (UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("%s.%s"), *Package, Shape)))
+				{
+					Groups[i]->SetStaticMesh(Mesh);
+				}
+			}
 		}
 	}
 
@@ -539,10 +598,13 @@ ALFImpactDebrisActor* ULFImpactDebrisSubsystem::GetActor()
 }
 
 void ULFImpactDebrisSubsystem::EmitImpact(const FVector& Pos, const FVector& Normal, const FVector& Dir,
-	ELFImpactSurface Surface, float EnergyJ, bool bInkFace)
+	ELFImpactSurface Surface, float EnergyJ, bool bInkFace, bool bMarks)
 {
-	OnImpactFX.Broadcast(Pos, Normal, Surface, EnergyJ);
-	MarkImpact(Pos, Normal, Dir, Surface);
+	if (bMarks)
+	{
+		OnImpactFX.Broadcast(Pos, Normal, Surface, EnergyJ);
+		MarkImpact(Pos, Normal, Dir, Surface);
+	}
 	ALFImpactDebrisActor* A = GetActor();
 	if (!A)
 	{
@@ -559,6 +621,21 @@ void ULFImpactDebrisSubsystem::EmitImpact(const FVector& Pos, const FVector& Nor
 	}
 	A->GetSim().Emit(Pos, Normal, Dir, Surface, EnergyJ, FloorZ, bInkFace);
 	A->UpdateInstances();   // on screen in the impact's own frame
+}
+
+void ULFImpactDebrisSubsystem::EmitMuzzleSparks(const FVector& Muzzle, const FVector& Bore)
+{
+	ALFImpactDebrisActor* A = GetActor();
+	if (!A)
+	{
+		return;
+	}
+	FLFDebrisBurst S;
+	S.Look = ELFDebrisLook::Spark; S.Count = FMath::RandRange(-2, 6); S.SizeMin = 0.03f; S.SizeMax = 0.07f;
+	S.SpeedMin = 900.f; S.SpeedMax = 4200.f; S.ConeDeg = 16.f; S.ReflectWeight = 0.f; S.Drag = 9.f; S.Bounce = 0.2f;
+	S.Life = 0.07f; S.SpinMax = 0.f;
+	A->GetSim().EmitBurst(S, Muzzle + Bore * 3.0, Bore, Bore, 1.f, Muzzle.Z - 300.f);
+	A->UpdateInstances();
 }
 
 UDecalComponent* ULFImpactDebrisSubsystem::AddMark(ELFImpactMark Mark, const FVector& Pos, const FVector& Normal, float WidthCm,

@@ -5,6 +5,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "Camera/PlayerCameraManager.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
@@ -36,7 +37,9 @@ void ULFMuzzleFlashComponent::OnRegister()
 	Light->bUseInverseSquaredFalloff = true;
 	Light->SetUseTemperature(true);
 	Light->SetCastShadows(true);      // the flash throws the officer's own shadow, as in real footage
-	Light->SetSourceRadius(3.f);
+	Light->SetSourceRadius(0.3f);   // a wide source's shadow rays are noise that needs frames to settle; a flash has one, and the glove glittered
+	Light->bAllowMegaLights = false;
+	Light->SetIndirectLightingIntensity(0.2f);   // Lumen kept the room glowing orange for ~8 frames after a 1-frame flash (S2-16)
 	Light->SetSpecularScale(0.2f);   // a light this close made single sparkling pixels on the glove's edge
 	Light->SetVolumetricScatteringIntensity(0.1f);   // a hard flash, not a glowing ball of lit fog round the muzzle
 	// Nor of lit smoke: translucency is lit from a coarse volume, so a 4000 cd light a few cm from the puffs lit the
@@ -47,7 +50,25 @@ void ULFMuzzleFlashComponent::OnRegister()
 	Light->SetVisibility(false);
 	Light->RegisterComponent();
 
-	// The jagged flash (M_MuzzleStar on two planes) where it exists, else the older soft orb.
+	HandLight = NewObject<UPointLightComponent>(Owner, NAME_None, RF_Transient);
+	HandLight->SetupAttachment(this);
+	HandLight->SetMobility(EComponentMobility::Movable);
+	HandLight->SetIntensityUnits(ELightUnits::Candelas);
+	HandLight->bUseInverseSquaredFalloff = true;
+	HandLight->SetUseTemperature(false);
+	HandLight->SetCastShadows(false);
+	HandLight->SetSourceRadius(0.3f);
+	HandLight->bAllowMegaLights = false;
+	HandLight->SetSpecularScale(0.05f);
+	HandLight->SetVolumetricScatteringIntensity(0.f);
+	HandLight->bAffectTranslucentLighting = false;
+	HandLight->SetIndirectLightingIntensity(0.f);
+	HandLight->SetRelativeLocation(FVector(2.f, 0.f, 9.f));
+	HandLight->SetAttenuationRadius(140.f);
+	HandLight->SetVisibility(false);
+	HandLight->RegisterComponent();
+
+	// The burning gas (M_MuzzleStar, on a plane that faces the camera) where it exists, else the older soft orb.
 	UMaterialInterface* Star = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/LiveFeed/Weapon/M_MuzzleStar.M_MuzzleStar"));
 	bStar = Star != nullptr;
 	auto MakeFlame = [this, Owner](UMaterialInterface* Mat, const TCHAR* Mesh, TObjectPtr<UMaterialInstanceDynamic>& OutMID)
@@ -70,11 +91,6 @@ void ULFMuzzleFlashComponent::OnRegister()
 	if (bStar)
 	{
 		Flame = MakeFlame(Star, TEXT("/Engine/BasicShapes/Plane.Plane"), FlameMID);
-		FlameSide = MakeFlame(Star, TEXT("/Engine/BasicShapes/Plane.Plane"), FlameSideMID);
-		if (FlameSideMID)
-		{
-			FlameSideMID->SetScalarParameterValue(TEXT("Along"), 1.f);
-		}
 	}
 	else
 	{
@@ -101,7 +117,7 @@ void ULFMuzzleFlashComponent::Flash(const FLFShotInfo& Shot)
 	const float Secondary = Shot.bSecondaryFlash ? Shot.SecondaryFlashScale : 1.f;
 	PeakLumens = Shot.FlashPeakLumens * Secondary * (D / S);
 	DurationMs = D;
-	SizeCm = Shot.FlashSizeCm * (Shot.bSecondaryFlash ? 2.2f : 1.f);
+	SizeCm = Shot.FlashSizeCm * (Shot.bSecondaryFlash ? 1.4f : 1.f);
 	Light->SetTemperature(LightTempK > 0.f ? LightTempK : Shot.FlashColorTempK);
 	if (LightCandela > 0.f)
 	{
@@ -112,37 +128,55 @@ void ULFMuzzleFlashComponent::Flash(const FLFShotInfo& Shot)
 		Light->SetIntensity(LightCandela);
 		Light->SetVisibility(true);
 	}
-	// A new random roll and spike pattern every shot.
-	const float Seed = FMath::FRandRange(0.f, 100.f);
-	const float RollDeg = FMath::FRandRange(0.f, 360.f);
+	// Duty powder with flash suppressant: how much gas still burns in front of the muzzle differs from round to round, and
+	// against indoor lights or daylight most of it drowns (the shutter time tells which of the three this is).
+	const float Burn = FMath::Clamp(FMath::FRandRange(0.f, 1.f) + (Shot.bSecondaryFlash ? 0.35f : 0.f), 0.f, 1.f);
+	const float Dark = FMath::GetMappedRangeValueClamped(FVector2f(2.f, 33.f), FVector2f(0.f, 1.f), ShutterMs);
+	FlameShare = FMath::Lerp(FMath::Lerp(0.03f, 0.45f, Burn * Burn), FMath::Lerp(0.3f, 0.8f, Burn), Dark);
+	if (LightCandela > 0.f)
+	{
+		Light->SetIntensity(LightCandela * FMath::Lerp(0.6f, 1.2f, Burn));
+		HandLight->SetLightColor(LightColor);
+		HandLight->SetIntensity(HandLightCandela * FMath::Lerp(0.6f, 1.2f, Burn));
+		HandLight->SetVisibility(HandLightCandela > 0.f);
+	}
 	if (bStar && Flame)
 	{
-		// The engine plane is 100 cm square facing +Z: turn it to face along the bore (local X), and the side plane to
-		// lie along it.
-		const float Sc = FMath::Max(SizeCm, 4.f) * StarScale / 100.f;
-		Flame->SetRelativeRotation(FQuat(FVector::ForwardVector, FMath::DegreesToRadians(RollDeg)) * FRotator(90.f, 0.f, 0.f).Quaternion());
-		Flame->SetRelativeScale3D(FVector(Sc, Sc, 1.f));
-		Flame->SetRelativeLocation(FVector(1.f, 0.f, 0.f));
-		if (FlameSide)
+		const float Size = FMath::Max(SizeCm, 4.f) * StarScale * FMath::Lerp(0.36f, 0.62f, Burn) * FMath::Lerp(0.8f, 1.7f, Dark);
+		FaceCamera(Size * FMath::FRandRange(1.25f, 1.7f), Size * FMath::FRandRange(0.85f, 1.15f), 1.f);
+		if (FlameMID)
 		{
-			FlameSide->SetRelativeRotation(FQuat(FVector::ForwardVector, FMath::DegreesToRadians(RollDeg + 90.f)));
-			FlameSide->SetRelativeScale3D(FVector(Sc * 1.3f, Sc * 0.7f, 1.f));
-			FlameSide->SetRelativeLocation(FVector(Sc * 40.f, 0.f, 0.f));
-		}
-		for (UMaterialInstanceDynamic* M : { FlameMID.Get(), FlameSideMID.Get() })
-		{
-			if (M)
-			{
-				M->SetScalarParameterValue(TEXT("Seed"), Seed);
-				M->SetScalarParameterValue(TEXT("Brightness"), StarBrightness);
-			}
+			FlameMID->SetScalarParameterValue(TEXT("Seed"), FMath::FRandRange(0.f, 100.f));
+			FlameMID->SetScalarParameterValue(TEXT("Brightness"), StarBrightness * FlameShare);
+			FlameMID->SetScalarParameterValue(TEXT("Burn"), Burn);
 		}
 	}
+	FlashTime = GetWorld()->GetTimeSeconds();
 	Age = 0.f;
 	FlashFrame = GFrameCounter;
 	ShownFrame = -1;
 	ShowFrame(0);
 	SetComponentTickEnabled(true);
+}
+
+void ULFMuzzleFlashComponent::FaceCamera(float LenCm, float WideCm, float AheadCm)
+{
+	const APawn* Pawn = Cast<APawn>(GetOwner());
+	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	if (Pawn && Cast<APlayerController>(Pawn->GetController()))
+	{
+		PC = Cast<APlayerController>(Pawn->GetController());
+	}
+	const FVector Bore = GetForwardVector();
+	const FVector Cam = PC && PC->PlayerCameraManager ? PC->PlayerCameraManager->GetCameraLocation() : GetComponentLocation() - Bore * 60.f;
+	const FVector View = (GetComponentLocation() - Cam).GetSafeNormal(UE_SMALL_NUMBER, Bore);
+	// Seen from behind the gas is a ball, from the side a tongue as long as it is.
+	const float Side = FMath::Sqrt(FMath::Max(0.f, 1.f - float(FMath::Square(Bore | View))));
+	const float Len = FMath::Lerp(WideCm, LenCm, Side);
+	const FVector Along = (Bore - View * (Bore | View)).GetSafeNormal(0.01, FVector::UpVector);
+	Flame->SetWorldLocation(GetComponentLocation() + Bore * (AheadCm + 0.42f * LenCm));
+	Flame->SetWorldRotation(FRotationMatrix::MakeFromZX(-View, Along).ToQuat());
+	Flame->SetWorldScale3D(FVector(Len / 50.f, WideCm / 50.f, 1.f));   // the gas fills about half of the 100 cm plane
 }
 
 void ULFMuzzleFlashComponent::CaptureFrames(float Tf, float D, float S, float Period, float Readout, FCapturedFrame Out[2])
@@ -210,19 +244,13 @@ void ULFMuzzleFlashComponent::ShowFrame(int32 Index)
 	if (bStar)
 	{
 		const bool bShow = bFlame && (Level > 0.f || LightCandela > 0.f) && Age <= FlameSeconds && StarBrightness > 0.f;
-		for (UStaticMeshComponent* F : { Flame.Get(), FlameSide.Get() })
+		if (Flame)
 		{
-			if (F)
-			{
-				F->SetVisibility(bShow);
-			}
+			Flame->SetVisibility(bShow);
 		}
-		for (UMaterialInstanceDynamic* M : { FlameMID.Get(), FlameSideMID.Get() })
+		if (FlameMID)
 		{
-			if (M)
-			{
-				M->SetScalarParameterValue(TEXT("FlashIntensity"), FMath::Max(Level, 0.35f));
-			}
+			FlameMID->SetScalarParameterValue(TEXT("FlashIntensity"), 1.f);
 		}
 	}
 	else if (Flame && Flame->GetStaticMesh())
@@ -244,9 +272,12 @@ void ULFMuzzleFlashComponent::ShowFrame(int32 Index)
 
 void ULFMuzzleFlashComponent::GetBand(float& OutTop, float& OutBottom, float& OutStrength) const
 {
+	// The band brightens the whole picture, so it may only show together with the flash's own light. It used to come back for
+	// the sensor's second frame, long after the light was out: the second blink two to three frames after a shot (S2-15).
+	const bool bLit = FlashTime >= 0.0 && GetWorld() && GetWorld()->GetTimeSeconds() - FlashTime < 0.025;
 	OutTop = BandTop;
 	OutBottom = BandBottom;
-	OutStrength = BandStrength;
+	OutStrength = bLit ? BandStrength : 0.f;
 }
 
 void ULFMuzzleFlashComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
@@ -267,16 +298,11 @@ void ULFMuzzleFlashComponent::TickComponent(float DeltaTime, ELevelTick TickType
 	if (LightCandela > 0.f && Shown > LightSeconds)
 	{
 		Light->SetVisibility(false);
+		HandLight->SetVisibility(false);
 	}
-	if (bStar && Shown > FlameSeconds)
+	if (bStar && Flame && Shown > FlameSeconds)
 	{
-		for (UStaticMeshComponent* F : { Flame.Get(), FlameSide.Get() })
-		{
-			if (F)
-			{
-				F->SetVisibility(false);
-			}
-		}
+		Flame->SetVisibility(false);
 	}
 	// Each bodycam frame stays on screen for one frame period, whatever the game's frame rate.
 	const int32 Frame = FMath::FloorToInt(Age * 1000.f / FramePeriodMs);

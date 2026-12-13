@@ -282,7 +282,7 @@ n.z = sqrt(saturate(1.0 - dot(n.xy, n.xy)));
 return normalize(T * n.x + B * n.y + Nw * max(n.z, 0.05));
 """
 
-WHITE = "/Engine/EngineMaterials/DefaultDiffuse"
+WHITE = "/Engine/EngineResources/WhiteSquareTexture"
 ORM_DEFAULT = f"{TEX}/T_Motel_ORMDefault"
 FLAT_NORMAL = "/Engine/EngineMaterials/T_Default_Material_Grid_N"   # a placeholder: unscanned instances use NormalStrength 0
 
@@ -357,9 +357,13 @@ return float4(t * Tint.rgb, ink * edge * Opacity);
 CRT_HLSL = r"""
 // A dead channel: rolling static, scan lines, a slow bright band, a faint vignette inside the tube.
 float2 p = UV * float2(320.0, 240.0);
-float t = floor(Time * 30.0);
-float n = frac(sin(dot(floor(p) + t * float2(17.0, 59.0), float2(12.9898, 78.233))) * 43758.5453);
-float scan = 0.75 + 0.25 * sin(UV.y * 240.0 * 3.14159);
+// A whole-number hash: the sine one ran out of digits and drew rings. Scan lines fade before they get finer than a pixel (moire).
+uint3 h = uint3(uint2(p), uint(Time * 30.0) % 65536u) * uint3(1597334677u, 3812015801u, 2798796415u);
+uint q = (h.x ^ h.y ^ h.z) * 1597334677u;
+q = (q ^ (q >> 15)) * 2246822519u;
+float n = float(q >> 8) / 16777215.0;
+n = n * n * 1.3;
+float scan = 0.75 + 0.25 * sin(UV.y * 240.0 * 3.14159) * saturate(1.3 - 2.0 * fwidth(UV.y * 240.0));
 float band = 0.85 + 0.3 * exp(-pow(frac(UV.y - Time * 0.11) - 0.5, 2.0) * 60.0);
 float2 c = UV - 0.5;
 float vig = saturate(1.0 - dot(c, c) * 2.2);
@@ -612,7 +616,7 @@ if (BP.w > 0.0)
     float3 d = WP - BP.xyz;
     float r2 = max(dot(d, d), 2500.0);
     float c = dot(d / sqrt(r2), BD.xyz);
-    E += float3(0.95, 0.98, 1.0) * (BP.w * 1e4 / r2) * smoothstep(BD.w, lerp(BD.w, 1.0, 0.75), c) * 0.10;
+    E += float3(0.95, 0.98, 1.0) * (BP.w * 1e4 / r2) * smoothstep(BD.w, lerp(BD.w, 1.0, 0.75), c) * BeamGain;
 }
 """
 
@@ -623,6 +627,8 @@ for (int k = 0; k < 8; k++)
 {
     if (WP.x > Lo[k].x && WP.x < Hi[k].x && WP.y > Lo[k].y && WP.y < Hi[k].y && WP.z < Lo[k].z) a = 0.0;
 }
+// Behind a wall: after motion blur the hardware depth test does not hold, and the rain outside showed through room 205's walls (E2-03).
+if (PD > SD + 3.0) a = 0.0;
 """
 
 RAIN_COLOR = r"""
@@ -705,8 +711,9 @@ def rain_material(name, wpo_code, color_code, scalars, gain):
     wp_vs = node(unreal.MaterialExpressionWorldPosition, -60)
     wp_vs.set_editor_property("world_position_shader_offset", unreal.WorldPositionIncludedOffsets.WPT_EXCLUDE_ALL_SHADER_OFFSETS)
     wp_ps = node(unreal.MaterialExpressionWorldPosition, 0)
+    depth = {"SD": node(unreal.MaterialExpressionSceneDepth, 60), "PD": node(unreal.MaterialExpressionPixelDepth, 120)}
     par = {"Box": vector(mat, "Box", (900, 900, 700, 0), -1100, 60), "Wind": vector(mat, "Wind", (0.10, -0.05, 0, 0), -1100, 120)}
-    for i, (k, n, v) in enumerate(scalars + [("Gain", "Gain", gain)]):
+    for i, (k, n, v) in enumerate(scalars + [("Gain", "Gain", gain), ("BeamGain", "BeamGain", 0.30)]):
         par[k] = scalar(mat, n, v, -1100, 180 + 60 * i)
     lit = {"Ambient": vector(mat, "Ambient", (0.5, 0.42, 0.36, 0), -1300, 0), "BP": rgba(mat, vector(mat, "BeamPos", (0, 0, 0, 0), -1300, 60), -1150, 60),
            "BD": rgba(mat, vector(mat, "BeamDir", (1, 0, 0, 1), -1300, 120), -1150, 120)}
@@ -726,7 +733,7 @@ def rain_material(name, wpo_code, color_code, scalars, gain):
                 raise RuntimeError(f"MOTEL: {name}: no link for {n}")
         return c
     MEL.connect_material_property(wire(wpo_code, dict(base, WP=wp_vs, CenterWS=center, **par), "Move", 400), "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
-    MEL.connect_material_property(wire(color_code, dict(base, WP=wp_ps, **par, **lit), "Light", 0), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    MEL.connect_material_property(wire(color_code, dict(base, WP=wp_ps, **par, **lit, **depth), "Light", 0), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     finish(mat, path)
     return mat
 
@@ -734,7 +741,7 @@ def rain_material(name, wpo_code, color_code, scalars, gain):
 def build_rain():
     rain_material("M_MotelSplash", SPLASH_WPO, SPLASH_COLOR, [("GroundZ", "GroundZ", 0.5)], 0.06)
     return rain_material("M_MotelRain", RAIN_WPO, RAIN_COLOR, [("Width", "WidthCm", 0.22), ("Len", "LengthCm", 20.0), ("Speed", "Speed", 820.0),
-                         ("NearFade", "NearFade", 25.0), ("FarFade", "FarFade", 450.0)], 0.05)
+                         ("NearFade", "NearFade", 25.0), ("FarFade", "FarFade", 450.0)], 0.09)
 
 
 # ---------------------------------------------------------------------------------------------------------------

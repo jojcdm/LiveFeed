@@ -12,7 +12,7 @@ tools = unreal.AssetToolsHelpers.get_asset_tools()
 DST = "/Game/LiveFeed/Motel/Room205"
 SRC = os.path.join(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_saved_dir()), "Room205Build")
 ONLY = os.environ.get("R205_ONLY", "")
-WHITE = "/Engine/EngineMaterials/DefaultDiffuse"
+WHITE = "/Engine/EngineResources/WhiteSquareTexture"
 FLAT = "/Engine/EngineMaterials/FlatNormal"
 
 
@@ -195,8 +195,16 @@ def T_(n):
     return f"{DST}/Tex/T_R205_{n}"
 
 
-def fabric(tint, **kw):
-    d = dict(Tint=tint, Nrm=T_("Creases_N"), Nrm2=T_("Weave_N"), TileU=1.4, TileV=1.4, Tile2=9.0, Normal2Strength=0.35, Roughness=0.95, Specular=0.2, Variation=0.35)
+def PH_(n, part):
+    """A CC0 cloth scan (Saved/R2Reviews/fixA/scripts/fix_round2_env1.py brings them in from Incoming/Textures)."""
+    return f"/Game/Textures4K/PH_{n}/{n}_{part}_4k"
+
+
+def fabric(tint, cloth="rough_linen", tile=3.2, **kw):
+    """Scanned weave (its colour only as light and dark: Saturation 0) under the creases. lum = the scan's own mean albedo, taken out of the tint."""
+    lum = {"rough_linen": 0.40, "terry_cloth": 0.066, "denim_fabric": 0.155, "cotton_jersey": 0.44, "waffle_pique_cotton": 0.41}[cloth]
+    d = dict(Tint=tuple(c / lum for c in tint), Tex=PH_(cloth, "diffuse"), Nrm=PH_(cloth, "nor_dx"), Nrm2=T_("Creases_N"), TileU=tile, TileV=tile, Tile2=1.4, Saturation=0.0,
+             NormalStrength=0.8, Normal2Strength=0.8, Roughness=0.95, Specular=0.2, Variation=0.2)
     d.update(kw)
     return d
 
@@ -217,8 +225,8 @@ MATS = {
     "BathTile": ("BathTile", dict(Tex=T_("BathTile_D"), Nrm=T_("BathTile_N"), TileU=1.157, TileV=1.157, Tint=(0.85, 0.86, 0.82), Roughness=0.16, DirtBase=0.3, Streaks=0.35, DirtAmount=0.9, DirtColor=(0.11, 0.095, 0.05))),
     "BathPaint": ("DrywallBathPaint", flat((0.44, 0.47, 0.39), 0.55, DirtBase=0.35, Streaks=0.5, DirtColor=(0.10, 0.095, 0.06))),
     "BathFloor": ("BathFloor", dict(Tex=T_("BathFloor_D"), Nrm=T_("BathFloor_N"), TileU=1.11, TileV=1.11, Tint=(0.8, 0.78, 0.72), Roughness=0.38, DirtBase=0.45)),
-    "Porcelain": ("Porcelain", flat((0.72, 0.715, 0.665), 0.09, Variation=0.06, DirtAmount=0.85, DirtColor=(0.23, 0.14, 0.055))),
-    "SeatPlastic": ("SeatPlastic", flat((0.66, 0.64, 0.56), 0.25, Variation=0.08)),
+    "Porcelain": ("Porcelain", flat((0.72, 0.715, 0.67), 0.07, Variation=0.05, DirtAmount=0.7, DirtBase=0.06, DirtColor=(0.30, 0.20, 0.09))),
+    "SeatPlastic": ("SeatPlastic", flat((0.68, 0.665, 0.60), 0.22, Variation=0.06)),
     "Water": ("ToiletWater", flat((0.10, 0.095, 0.05), 0.02)),
     "Chrome": ("MetalChrome", flat((0.62, 0.62, 0.61), 0.14, Metallic=1.0, DirtBase=0.1)),
     "ChromeOld": ("MetalChromeOld", flat((0.50, 0.48, 0.43), 0.33, Metallic=1.0, DirtBase=0.5, DirtColor=(0.15, 0.10, 0.05))),
@@ -232,16 +240,16 @@ MATS = {
     "TileGrid": ("MetalCeilingGrid", flat((0.50, 0.48, 0.42), 0.5, DirtBase=0.4, DirtColor=(0.16, 0.08, 0.035))),
     "Carpet": ("PaperCarpet", dict(Tex=T_("Carpet_D"), Nrm=T_("Carpet_N"), TileU=0.833, TileV=0.833, Roughness=1.0, Specular=0.1, DirtBase=0.35, DirtColor=(0.035, 0.028, 0.02), Tint=(0.95, 0.92, 0.88))),
     "PaperBack": ("PaperBack", flat((0.48, 0.42, 0.31), 0.85, DirtBase=0.4)),
-    "Curtain": ("PaperCurtain", fabric((0.34, 0.31, 0.235), TileU=0.8, TileV=0.8, NormalStrength=0.5, DirtBase=0.3)),
-    "ShowerVinyl": ("PaperShowerVinyl", fabric((0.55, 0.54, 0.45), Roughness=0.38, Specular=0.5, Normal2Strength=0.0, NormalStrength=0.7, TileU=0.9, TileV=0.9, DirtColor=(0.09, 0.075, 0.035), DirtBase=0.2)),
-    "Bedspread": ("PaperBedspread", dict(Tex=T_("Bedspread_D"), Nrm=T_("Bedspread_N"), TileU=1.1, TileV=1.1, Roughness=0.95, Specular=0.2, DirtBase=0.2, Tint=(0.95, 0.92, 0.85))),
-    "Sheet": ("PaperSheet", fabric((0.52, 0.485, 0.40), DirtColor=(0.20, 0.15, 0.085), DirtBase=0.25)),
-    "Pillow": ("PaperPillow", fabric((0.56, 0.525, 0.43), DirtColor=(0.23, 0.17, 0.09), DirtBase=0.2)),
+    "Curtain": ("PaperCurtain", fabric((0.36, 0.325, 0.235), tile=2.6, Normal2Strength=0.35, DirtBase=0.12, Roughness=0.9)),
+    "ShowerVinyl": ("PaperShowerVinyl", flat((0.60, 0.595, 0.53), 0.30, Nrm=T_("Creases_N"), NormalStrength=0.45, TileU=0.9, TileV=0.9, Variation=0.06, DirtColor=(0.13, 0.11, 0.055), DirtBase=0.05)),
+    "Bedspread": ("PaperBedspread", dict(Tex=T_("Bedspread_D"), Nrm=T_("Bedspread_N"), Nrm2=PH_("rough_linen", "nor_dx"), Tile2=4.0, Normal2Strength=0.5, NormalStrength=0.8, TileU=1.1, TileV=1.1, Roughness=0.92, Specular=0.25, DirtBase=0.12, Tint=(1.25, 1.2, 1.1))),
+    "Sheet": ("PaperSheet", fabric((0.56, 0.535, 0.46), Normal2Strength=0.6, DirtColor=(0.30, 0.23, 0.13), DirtBase=0.12, DirtAmount=0.6)),
+    "Pillow": ("PaperPillow", fabric((0.60, 0.575, 0.50), Normal2Strength=0.6, DirtColor=(0.33, 0.25, 0.14), DirtBase=0.10, DirtAmount=0.7)),
     "Ticking": ("PaperTicking", fabric((0.38, 0.36, 0.30), DirtBase=0.4, DirtColor=(0.15, 0.10, 0.05))),
-    "ClothDark": ("PaperClothDark", fabric((0.045, 0.055, 0.08))),
-    "Denim": ("PaperDenim", fabric((0.065, 0.10, 0.17), Normal2Strength=0.6, Variation=0.6)),
-    "Towel": ("PaperTowel", fabric((0.42, 0.40, 0.345), Normal2Strength=0.8, Tile2=5.0)),
-    "Canvas": ("PaperCanvas", fabric((0.035, 0.037, 0.033), Roughness=0.85)),
+    "ClothDark": ("PaperClothDark", fabric((0.045, 0.055, 0.08), "cotton_jersey", 5.0)),
+    "Denim": ("PaperDenim", fabric((0.065, 0.10, 0.17), "denim_fabric", 1.7, Variation=0.4)),
+    "Towel": ("PaperTowel", fabric((0.50, 0.485, 0.43), "terry_cloth", 4.0, NormalStrength=1.2, Normal2Strength=0.4)),
+    "Canvas": ("PaperCanvas", fabric((0.035, 0.037, 0.033), "rough_linen", 2.2, NormalStrength=1.1, Roughness=0.85)),
     "Vinyl": ("RubberVinyl", dict(Nrm=T_("Creases_N"), TileU=2.0, TileV=2.0, Tint=(0.17, 0.115, 0.075), Roughness=0.4, NormalStrength=0.6, WearAmount=0.6, WearColor=(0.38, 0.31, 0.21))),
     "BinBag": ("PaperBinBag", dict(Nrm=T_("Creases_N"), TileU=2.0, TileV=2.0, Tint=(0.012, 0.012, 0.013), Roughness=0.24, NormalStrength=1.0)),
     "Laminate": ("WoodLaminate", dict(Tex=T_("Wood_D"), Nrm=T_("Wood_N"), TileU=0.8, TileV=0.8, Tint=(1.25, 1.2, 1.1), Roughness=0.3, WearAmount=0.6, DirtBase=0.3)),

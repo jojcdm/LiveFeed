@@ -147,7 +147,7 @@ def build_master():
     path = f"{RANGE}/M_RangeScanned"
     mat = new_material(RANGE, "M_RangeScanned")
     mat.set_editor_property("tangent_space_normal", False)
-    white = "/Engine/EngineMaterials/DefaultDiffuse"
+    white = "/Engine/EngineResources/WhiteSquareTexture"
     masks = "/Engine/EngineMaterials/T_Default_Material_Grid_M"
     flat = "/Engine/EngineMaterials/T_Default_Material_Grid_N"
     texs = {
@@ -598,7 +598,7 @@ def ensure_texture(folder, name, src, normal=False):
 
 
 def build_round1():
-    grey = "/Engine/EngineMaterials/DefaultDiffuse"
+    grey = "/Engine/EngineResources/WhiteSquareTexture"
     flat = "/Engine/EngineMaterials/FlatNormal"
     tx = "/Game/Textures4K"
     wall_m = build_world_master("M_RangeBlockWall", WALL_COLOR, WALL_NORMAL, {"BC": (grey, False)},

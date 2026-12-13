@@ -22,7 +22,7 @@ public class LiveFeed : ModuleRules
 			"Slate"
 		});
 
-		PrivateDependencyModuleNames.AddRange(new string[] { "RenderCore", "Json", "AnimationCore", "PhysicsCore", "HairStrandsCore", "AudioMixer" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "RenderCore", "Json", "AnimationCore", "PhysicsCore", "HairStrandsCore", "AudioMixer", "GeometryCore", "GeometryFramework" });
 
 		PublicIncludePaths.AddRange(new string[] {
 			"LiveFeed",

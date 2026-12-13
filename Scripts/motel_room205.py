@@ -21,7 +21,7 @@ THINGS = [
     # Bathroom.
     ("Sink", 520, 3.2, 0, 0, 0, 0, dict(tag=CERAMIC)), ("Toilet", 632, 3.4, 1, 0, 0, 0, dict(tag=CERAMIC)), ("Tub", 684, 3.0, 1, 0, 0, 0, dict(tag=CERAMIC)),
     ("MirrorCabinet", 520, 2.8, 151, 0, 0, 0, dict(extra="Mirror")), ("BathLight", 520, 2.8, 193, 0, 0, 0, dict(noshadow=1)),
-    ("ShowerCurtain", 687, 3.0, 1, 0, 0, 0, {}), ("BathDoor", 487.5, 172, 1.5, 7, 0, 0, dict(tag=WOODEN)),
+    ("ShowerCurtain", 680.5, 3.0, 1, 0, 0, 0, {}), ("BathDoor", 487.5, 172, 1.5, 7, 0, 0, dict(tag=WOODEN)),
     ("ToiletPaper", 580, 3.2, 68, 0, 0, 0, {}), ("TowelBar", 622, 214, 126, 180, 0, 0, {}), ("BathBin", 572, 22, 1, 20, 0, 0, dict(walk=1)),
     ("Plunger", 669, 16, 1, 0, 0, 0, dict(walk=1)), ("Soap", 502.5, 10.5, 80.2, 12, 0, 0, {}), ("Vent", 592, 120, 276, 0, 0, 0, {}),
     ("FloorTowel", 640, 128, 0.8, 24, 0, 0, dict(walk=1)), ("Outlet", 560, 3.2, 112, 0, 0, 0, {}), ("Switch", 484 + 2.2, 80 - 12, 118, -90, 0, 0, {}),

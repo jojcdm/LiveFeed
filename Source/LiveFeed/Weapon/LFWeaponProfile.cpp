@@ -141,7 +141,7 @@ ULFPistolProfile::ULFPistolProfile()
 	FlashPeakLumens = 5000.f;
 	FlashColorTempK = 2300.f;
 	FlashSizeCm = 14.f;
-	SecondaryFlashChance = 0.35f;
+	SecondaryFlashChance = 0.1f;   // 0.35 -> 0.1 (S2-60): duty loads vary less
 	SecondaryFlashScale = 3.f;
 }
 

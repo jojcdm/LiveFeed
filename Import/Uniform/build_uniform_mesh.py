@@ -20,12 +20,12 @@ def sleeve_height(th, s, J, cuff0):
     fore = smooth01(J - 2, J + 8, s) * (1 - smooth01(cuff0 - 0.6, cuff0, s))
     upper = 1 - smooth01(J - 6, J + 3, s)
     body = 1 - smooth01(cuff0 - 0.5, cuff0, s)
-    h = fore * (0.62 * folds(3, th, s, 0.045, 1.25, 13.0) + 0.40 * folds(17, th, s, -0.07, 1.7, 9.0))
+    h = fore * (0.30 * folds(3, th, s, 0.045, 1.25, 13.0) + 0.20 * folds(17, th, s, -0.07, 1.7, 9.0))   # halved (S2-09): deep soft rolls read as inflated rubber
     h += upper * (0.62 * folds(29, th, s, -0.04, 1.2, 14.0) + 0.30 * folds(31, th, s, 0.08, 1.8, 8.0))
     # The elbow: folds fan out from the inside of the bend.
-    h += 1.15 * gauss(s, J + 0.5, 5.2) * (0.30 + 0.70 * (0.5 + 0.5 * np.cos(th)) ** 1.2) * rings(41, th, s, 2.6, 2.4, 0.0)
+    h += 0.75 * gauss(s, J + 0.5, 5.2) * (0.30 + 0.70 * (0.5 + 0.5 * np.cos(th)) ** 1.2) * rings(41, th, s, 2.6, 2.4, 0.0)
     # Cloth pushed up against the cuff.
-    h += 0.75 * gauss(s, cuff0 - 2.8, 2.6) * body * rings(53, th, s, 1.9, 1.2, 2.0)
+    h += 0.38 * gauss(s, cuff0 - 2.8, 2.6) * body * rings(53, th, s, 1.9, 1.2, 2.0)
     return h + body * (0.10 * folds(61, th, s, 0.12, 3.2, 3.0) + 0.05 * folds(67, th, s, -0.2, 5.5, 1.6))
 
 
@@ -57,11 +57,11 @@ def build_sleeve(side, C, body, outfit, maps):
     P, D = limb.dirs(s, a * sg)
     r, ro = ray_profile(*body, P, D, 11.0), ray_profile(*outfit, P, D, 13.0)
     R = gaussian_filter1d(low_fourier(r), 2.0, axis=0)
-    R = R + np.interp(s, [0, 10, 24, J, J + 8, cuff0 - 6, cuff0], [1.0, 1.5, 1.5, 1.35, 1.5, 1.5, 1.2])[:, None]
+    R = R + np.interp(s, [0, 10, 24, J, J + 8, cuff0 - 6, cuff0], [1.0, 1.5, 1.4, 0.8, 0.45, 0.3, 0.35])[:, None]
     R = np.maximum(R, (ro + 0.35) * (1 - smooth01(8, 12, s))[:, None])
     # The cuff: a stiff, slightly oval band over the glove's wrist.
-    rc = 4.45 * (1 + 0.07 * np.cos(2 * (a - 1.2)))
-    k = smooth01(cuff0 - 5.5, cuff0 - 0.2, s)[:, None]
+    rc = 3.5 * (1 + 0.09 * np.cos(2 * (a - 1.2)))             # 4.45 -> 3.5 (S2-09): a buttoned cuff, not a tube
+    k = smooth01(cuff0 - 4.0, cuff0 - 0.2, s)[:, None]
     R = R * (1 - k) + (rc + 0.30)[None] * k
     TH, SS = np.meshgrid(a, s)
     R = R + sleeve_height(TH, SS, J, cuff0)
@@ -69,6 +69,7 @@ def build_sleeve(side, C, body, outfit, maps):
     R[on] = rc + np.interp(s[on], [cuff0, cuff0 + 0.3, L - 0.3, L], [0.20, 0.42, 0.42, 0.30])[:, None]
     R[on] += (0.2 * smooth01(2.05, 2.12, TH) * (1 - smooth01(2.6, 3.1, TH)))[on]     # the buttoned overlap
     R = np.maximum(R, r * (s < L - 1)[:, None] + 0.3)
+    print(f'sleeve {side}: skin {r[s > J + 8].mean():.2f}, forearm {R[(s > J + 8) & (s < cuff0 - 4)].mean():.2f}, wrist skin {r[on].mean():.2f} max {r[on].max():.2f}, cuff {R[on].mean():.2f} cm')
     x, n, uv, tri, sv = tube_mesh(limb, s, R, (4.5, 0.28), sg < 0)
     add(x, n, uv, tri, 0, arm_weights(C, side, J, sv))
     for bs in (cuff0 + 2.0, cuff0 + 4.6):

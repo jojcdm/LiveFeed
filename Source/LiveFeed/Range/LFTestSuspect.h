@@ -4,7 +4,11 @@
 // - Health 100. Damage comes from the bullets (LFBallistics point damage), times 4 in the head and 0.6 in the arms and legs.
 // - Hit reaction: the part that was hit (the head and neck, one arm, one leg, or the upper body) goes physical for a
 //   moment. Physical animation motors pull it back towards the idle pose while the bullet's push swings it, then it
-//   blends back to animation. The pelvis stays animated, so the body stays up.
+//   blends back to animation. The pelvis stays animated, so the body stays up. What he does about it depends on the place
+//   (ELFWoundPlace, Suspect/LFSuspectMind.h): he staggers in real steps (LFSuspectGait), limps, holds the wound, sinks.
+// - Blood: every wound drains it (server); he weakens, goes down on a knee and faints. What is seen of it: LFSuspectWounds
+//   and LFBlood.
+// - A capsule keeps the officer and his lens out of the living man. On the floor only his boots touch him.
 // - Death: full ragdoll, pushed by the last bullet; he crumples once and stays down (Suspect/LFSuspectFall.h). ALFRangeManager::ResetTargets (the reset key) stands it up again.
 // - Look: a MetaHuman (MH_Officer: body, clothes, face and hair) in the mannequin's pose. The mannequin keeps the
 //   animation, physics bodies and hits and is hidden. Without the MetaHuman assets (they are not in git) the
@@ -15,10 +19,13 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Pawn.h"
 #include "Suspect/LFSuspectFall.h"
+#include "Suspect/LFSuspectGait.h"
 #include "Suspect/LFSuspectMind.h"
+#include "Weapon/LFGunSmoke.h"
 #include "Suspect/LFSuspectWounds.h"
 #include "LFTestSuspect.generated.h"
 
+class UCapsuleComponent;
 class UPhysicalAnimationComponent;
 class USkeletalMeshComponent;
 class UAnimationAsset;
@@ -129,6 +136,14 @@ public:
 	const FLFSuspectFall& GetFall() const { return Fall; }
 	const FLFSuspectWounds& GetWounds() const { return Wounds; }
 	const FLFSuspectMind& GetMind() const { return Mind; }
+	const FLFSuspectGait& GetGait() const { return Gait; }
+	/** 1 = all his blood; at 0.2 he passes out. */
+	float GetBlood() const { return Blood; }
+	UCapsuleComponent* GetBlocker() const { return Blocker; }
+	/** Where a hit on this bone is, as far as his reaction goes. */
+	ELFWoundPlace PlaceOf(FName Bone, const FVector& Point) const;
+	/** A shot went past or went off: From = the shooter, To = where it struck. */
+	void HearShot(const FVector& From, const FVector& To);
 
 	/** Which part a bone belongs to, and the bone the reaction goes physical from. */
 	ELFHitRegion RegionOf(FName Bone, FName& OutRoot) const;
@@ -144,14 +159,14 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 	UFUNCTION(NetMulticast, Unreliable)
-	void MulticastHitReact(FName Bone, FVector_NetQuantize Point, FVector_NetQuantizeNormal Dir);
+	void MulticastHitReact(FName Bone, FVector_NetQuantize Point, FVector_NetQuantizeNormal Dir, uint8 InPlace);
 
 	/** The mark a bullet leaves, alive or dead. */
 	UFUNCTION(NetMulticast, Unreliable)
-	void MulticastWound(FName Bone, FVector_NetQuantize Point, FVector_NetQuantizeNormal Dir);
+	void MulticastWound(FName Bone, FVector_NetQuantize Point, FVector_NetQuantizeNormal Dir, uint8 InPlace, bool bArtery);
 
 	UFUNCTION(NetMulticast, Reliable)
-	void MulticastDie(FName Bone, FVector_NetQuantize Point, FVector_NetQuantizeNormal Dir);
+	void MulticastDie(FName Bone, FVector_NetQuantize Point, FVector_NetQuantizeNormal Dir, uint8 InCause);
 
 	UFUNCTION(NetMulticast, Reliable)
 	void MulticastRevive();
@@ -162,7 +177,11 @@ protected:
 private:
 	void StartReaction(FName Bone, const FVector& Point, const FVector& Dir);
 	void EndReaction();
-	void GoRagdoll(FName Bone, const FVector& Point, const FVector& Dir);
+	void GoRagdoll(FName Bone, const FVector& Point, const FVector& Dir, ELFFallCause Cause);
+	void Die(FName Bone, const FVector& Point, const FVector& Dir, ELFFallCause Cause);
+	void Walk(float Dt);
+	void Bump(float Dt);
+	void OnImpact(const FVector& Pos, const FVector& Normal, ELFImpactSurface Surface, float EnergyJ);
 	void StandUp();
 	void Kick(FName Bone, const FVector& Point, const FVector& Dir, float SpeedCmS);
 
@@ -197,6 +216,22 @@ private:
 
 	UPROPERTY(ReplicatedUsing=OnRep_Dead)
 	bool bDead = false;
+
+	UPROPERTY(VisibleAnywhere, Category="Suspect")
+	TObjectPtr<UCapsuleComponent> Blocker;
+
+	UPROPERTY(Replicated)
+	float Blood = 1.f;
+	/** Where the server has him stand. */
+	UPROPERTY(Replicated)
+	FVector_NetQuantize10 Spot = FVector::ZeroVector;
+	float BleedPerSecond = 0.f;
+	FLFSuspectGait Gait;
+	FDelegateHandle ImpactHandle;
+	float FloorGap = 0.f, LastBump = -10.f, LastScare = -10.f;
+	/** The last bullet's way through him, so that one bullet through two parts of the trunk leaves one wound. */
+	double LastWoundTime = -10.0;
+	FVector LastWoundAt = FVector::ZeroVector, LastWoundDir = FVector::ForwardVector;
 
 	bool bRagdoll = false;
 	FLFSuspectFall Fall;

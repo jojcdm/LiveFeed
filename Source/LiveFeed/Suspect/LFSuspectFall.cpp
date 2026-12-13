@@ -7,26 +7,45 @@
 #include "PhysicsEngine/BodySetup.h"
 #include "PhysicsEngine/ConstraintInstance.h"
 
-static TAutoConsoleVariable<float> CVarFallBrake(TEXT("lf.SuspectFallBrake"), 9.f, TEXT("Joint brake of a falling suspect at full muscle tone, 1/s."));
-static TAutoConsoleVariable<float> CVarFallLimp(TEXT("lf.SuspectFallLimp"), 0.35f, TEXT("Share of the joint brake left once he is limp."));
+static TAutoConsoleVariable<float> CVarFallBrake(TEXT("lf.SuspectFallBrake"), 8.f, TEXT("Joint brake of a falling suspect at full muscle tone, 1/s."));
+static TAutoConsoleVariable<float> CVarFallLimp(TEXT("lf.SuspectFallLimp"), 0.06f, TEXT("Share of the joint brake left once he is limp."));
 static TAutoConsoleVariable<int32> CVarFallHard(TEXT("lf.SuspectFallHard"), 1, TEXT("1 = hard joint limits, 0 = the physics asset's soft ones."));
-static TAutoConsoleVariable<float> CVarFallSink(TEXT("lf.SuspectFallSink"), 45.f, TEXT("How fast the hips start to drop, cm/s."));
+static TAutoConsoleVariable<float> CVarFallSink(TEXT("lf.SuspectFallSink"), 70.f, TEXT("How fast the hips start to drop, cm/s."));
 
 namespace LFSuspectFall
 {
 	bool Is(const FString& S, const TCHAR* Start) { return S.StartsWith(Start); }
 
-	/** How strongly each joint is braked, next to the others. */
-	float Brake(const FString& Child)
+	/** How strongly each joint is braked, next to the others, while he still has some tone. */
+	float Brake(const FString& Child, ELFFallCause Cause)
 	{
-		if (Is(Child, TEXT("thigh")))    return 1.00f;
-		if (Is(Child, TEXT("calf")))     return 0.55f;
-		if (Is(Child, TEXT("foot")))     return 0.25f;
-		if (Is(Child, TEXT("spine")))    return 1.30f;
-		if (Is(Child, TEXT("neck")) || Child == TEXT("head")) return 0.22f;
-		if (Is(Child, TEXT("upperarm"))) return 0.22f;
-		if (Is(Child, TEXT("lowerarm"))) return 0.10f;
+		const bool bLeg = Is(Child, TEXT("thigh")) || Is(Child, TEXT("calf")) || Is(Child, TEXT("foot"));
+		const float Legs = Cause == ELFFallCause::Spine ? 0.1f : 1.f;   // nothing below the hit
+		if (Is(Child, TEXT("thigh")))    return 0.70f * Legs;
+		if (Is(Child, TEXT("calf")))     return 0.60f * Legs;
+		if (bLeg)                        return 0.25f * Legs;
+		if (Is(Child, TEXT("spine")))    return 0.90f;
+		if (Is(Child, TEXT("neck")) || Child == TEXT("head")) return 0.30f;
+		if (Is(Child, TEXT("upperarm"))) return 0.20f;
+		if (Is(Child, TEXT("lowerarm"))) return 0.12f;
 		return 0.06f;
+	}
+
+	/** Seconds of tone left after the hit, and how much of it there is at first. */
+	float ToneFor(ELFFallCause C) { return C == ELFFallCause::Head ? 0.f : C == ELFFallCause::Chest ? 0.34f : C == ELFFallCause::Faint ? 0.45f : 0.38f; }
+
+	FString NameOf(const FBodyInstance* BI) { return BI && BI->BodySetup.IsValid() ? BI->BodySetup->BoneName.ToString() : FString(); }
+
+	UPhysicalMaterial* Surface(const TCHAR* Name, float Friction, float Bounce)
+	{
+		UPhysicalMaterial* M = NewObject<UPhysicalMaterial>(GetTransientPackage(), Name);
+		M->AddToRoot();
+		M->Friction = Friction;
+		M->StaticFriction = Friction * 1.15f;
+		M->Restitution = Bounce;
+		M->bOverrideRestitutionCombineMode = true;
+		M->RestitutionCombineMode = Bounce > 0.f ? EFrictionCombineMode::Max : EFrictionCombineMode::Min;
+		return M;
 	}
 }
 
@@ -47,35 +66,43 @@ float FLFSuspectFall::MassShare(const FString& S)
 	return 0.f;
 }
 
-void FLFSuspectFall::Begin(USkeletalMeshComponent& Body, const FVector& Dir, int32 Seed)
+void FLFSuspectFall::Begin(USkeletalMeshComponent& Body, const FVector& Dir, int32 Seed, ELFFallCause InCause, const FVector& Moving)
 {
 	using namespace LFSuspectFall;
 	*this = FLFSuspectFall();
+	Cause = InCause;
 	FRandomStream Rng(Seed);
 	WeakLeg = Rng.FRand() < 0.5f ? -1.f : 1.f;
 
-	static TWeakObjectPtr<UPhysicalMaterial> Cloth;
-	if (!Cloth.IsValid())
-	{
-		UPhysicalMaterial* M = NewObject<UPhysicalMaterial>(GetTransientPackage(), TEXT("LF_FallenBody"));
-		M->AddToRoot();
-		M->Friction = 0.95f;
-		M->StaticFriction = 1.1f;
-		M->Restitution = 0.f;
-		M->bOverrideRestitutionCombineMode = true;
-		M->RestitutionCombineMode = EFrictionCombineMode::Min;
-		Cloth = M;
-	}
+	static UPhysicalMaterial* Cloth = Surface(TEXT("LF_FallenBody"), 0.80f, 0.f);
+	static UPhysicalMaterial* Skull = Surface(TEXT("LF_FallenHead"), 0.60f, 0.12f);
+	static UPhysicalMaterial* Shoe = Surface(TEXT("LF_FallenShoe"), 0.45f, 0.f);   // a loaded sole that rolls and slips, so he can't balance on it
 
 	FloorZ = float(Body.GetComponentLocation().Z);
 	int32 SpineBodies = 0;
-	auto NameOf = [](const FBodyInstance* BI) { return BI && BI->BodySetup.IsValid() ? BI->BodySetup->BoneName.ToString() : FString(); };
 	for (const FBodyInstance* BI : Body.Bodies)
 	{
 		SpineBodies += NameOf(BI).StartsWith(TEXT("spine")) ? 1 : 0;
 	}
 	const FVector Flat = FVector(Dir.X, Dir.Y, 0.f).GetSafeNormal(UE_SMALL_NUMBER, -Body.GetRightVector());
-	const FVector Across = FVector::CrossProduct(FVector::UpVector, Flat) * WeakLeg;
+	const FVector Front = Body.GetRightVector(), Across = Body.GetForwardVector() * WeakLeg;   // the mannequin looks along +Y
+	// Which way he goes over. A bullet doesn't throw him: it is how he stood, which knee went first, and what he was doing.
+	float Topple = 70.f, Hips = 20.f;
+	switch (Cause)
+	{
+	case ELFFallCause::Head:  Over = Front * Rng.FRandRange(-0.55f, 0.75f) + Across * Rng.FRandRange(0.5f, 1.f); Topple = Rng.FRandRange(45.f, 80.f); Hips = 8.f; break;
+	case ELFFallCause::Spine: Over = Flat * 0.4f - Front * Rng.FRandRange(-0.2f, 0.8f) + Across * 0.7f; Topple = 75.f; Hips = -10.f; break;
+	case ELFFallCause::Gut:   Over = Front * Rng.FRandRange(0.5f, 0.9f) + Across * Rng.FRandRange(0.6f, 1.f); Topple = 85.f; Hips = -25.f; break;
+	case ELFFallCause::Faint: Over = Front * Rng.FRandRange(-0.3f, 0.6f) + Across; Topple = 60.f; Hips = 10.f; break;
+	default:                  Over = Flat * Rng.FRandRange(0.35f, 1.f) + Front * Rng.FRandRange(-0.1f, 0.35f) + Across * Rng.FRandRange(0.45f, 0.9f); Topple = 95.f; Hips = 30.f; break;
+	}
+	Over = FVector(Over.X, Over.Y, 0.f).GetSafeNormal(UE_SMALL_NUMBER, Across);
+	// Going forward he goes over his knees: the hips come along and the feet are left behind. Otherwise he sits down first.
+	const bool bKnees = (Over | Front) > 0.4;
+	if (bKnees)
+	{
+		Hips = 55.f;
+	}
 	for (FBodyInstance* BI : Body.Bodies)
 	{
 		if (!BI || !BI->IsValidBodyInstance())
@@ -93,23 +120,41 @@ void FLFSuspectFall::Begin(USkeletalMeshComponent& Body, const FVector& Dir, int
 			BI->SetMassOverride(Share * BodyMassKg);
 			BI->UpdateMassProperties();
 		}
-		BI->LinearDamping = 0.05f;
-		BI->AngularDamping = Name.StartsWith(TEXT("hand")) || Name.StartsWith(TEXT("foot")) ? 3.f : 1.4f;
+		const bool bEnd = Name.StartsWith(TEXT("hand")) || Name.StartsWith(TEXT("foot"));
+		BI->LinearDamping = 0.02f;
+		BI->AngularDamping = bEnd ? 1.5f : 0.45f;
 		BI->UpdateDampingProperties();
-		BI->SetPhysMaterialOverride(Cloth.Get());
+		BI->SetPhysMaterialOverride(Name == TEXT("head") ? Skull : Name.StartsWith(TEXT("foot")) ? Shoe : Cloth);
 		BI->SetMaxDepenetrationVelocity(60.f);   // parts that start out overlapping ease apart instead of popping
 		BI->SetPositionSolverIterationCount(16);
 		BI->SetVelocitySolverIterationCount(2);
 
-		// He goes down, not over: the hips drop and sit back to the weak leg's side, the trunk follows the bullet a little.
-		const float Z = float(BI->GetUnrealWorldTransform().GetLocation().Z - Body.GetComponentLocation().Z);
-		const float H = FMath::Clamp(Z / 170.f, 0.f, 1.f);
-		FVector V = Flat * (22.f * H) + Across * (48.f * H);
+		const FVector At = BI->GetUnrealWorldTransform().GetLocation();
+		const float Z = float(At.Z - FloorZ);
+		// The trunk tips, more the higher up; the hips drop, and go the way the knees let them.
+		const float High = FMath::Clamp((Z - 95.f) / 75.f, 0.f, 1.f);
+		FVector V = Moving + Over * (High * Topple);
 		if (Name == TEXT("pelvis") || Name.StartsWith(TEXT("spine")))
 		{
-			V.Z -= CVarFallSink.GetValueOnGameThread();
+			V.Z -= CVarFallSink.GetValueOnGameThread() * (Cause == ELFFallCause::Head || Cause == ELFFallCause::Spine ? 1.3f : 0.8f);
+			V += Over * Hips;
 		}
-		BI->AddVelocityChangeImpulseAtLocation(V, BI->GetUnrealWorldTransform().GetLocation());
+		// The knees give: forward, and the weak one inwards.
+		if (Name.StartsWith(TEXT("calf")))
+		{
+			const bool bWeak = Name.EndsWith(TEXT("_l")) == (WeakLeg > 0.f);
+			V += Front * (bWeak ? 130.f : 85.f) - Across * (bWeak ? 25.f : -10.f);
+		}
+		if (bKnees && Name.StartsWith(TEXT("foot")))
+		{
+			V += Front * -130.f + FVector(0.f, 0.f, 40.f);
+		}
+		// Hit in the chest he still gets one foot back or out under him, too late.
+		if (Cause == ELFFallCause::Chest && Name.EndsWith(WeakLeg > 0.f ? TEXT("_r") : TEXT("_l")) && (Name.StartsWith(TEXT("foot")) || Name.StartsWith(TEXT("calf"))))
+		{
+			V += Flat * (Name.StartsWith(TEXT("foot")) ? 190.f : 90.f) + FVector(0.f, 0.f, 55.f);
+		}
+		BI->AddVelocityChangeImpulseAtLocation(V, At);
 	}
 	for (FConstraintInstance* C : Body.Constraints)
 	{
@@ -123,6 +168,14 @@ void FLFSuspectFall::Begin(USkeletalMeshComponent& Body, const FVector& Dir, int
 			C->SetSoftSwingLimitParams(false, 0.f, 0.f, 0.f, 1.f);
 			C->SetSoftTwistLimitParams(false, 0.f, 0.f, 0.f, 1.f);
 		}
+		// A dead neck lets the head hang: the asset's stops hold it up like a board (P2-16).
+		const FString Joint = C->ConstraintBone1.ToString();
+		if (Is(Joint, TEXT("neck")) || Joint == TEXT("head"))
+		{
+			const float Deg = Joint == TEXT("head") ? 26.f : 17.f;
+			C->SetAngularSwing1Limit(ACM_Limited, Deg);
+			C->SetAngularSwing2Limit(ACM_Limited, Deg);
+		}
 		C->SetOrientationDriveTwistAndSwing(false, false);
 		C->SetOrientationDriveSLERP(false);
 		C->SetAngularDriveMode(EAngularDriveMode::SLERP);
@@ -130,7 +183,7 @@ void FLFSuspectFall::Begin(USkeletalMeshComponent& Body, const FVector& Dir, int
 		C->SetAngularVelocityDriveSLERP(true);
 		C->SetAngularVelocityTarget(FVector::ZeroVector);
 	}
-	SetBrake(Body, 1.f);
+	SetBrake(Body, ToneFor(Cause) > 0.f ? 1.f : 0.f);
 }
 
 void FLFSuspectFall::SetBrake(USkeletalMeshComponent& Body, float Tone)
@@ -144,13 +197,13 @@ void FLFSuspectFall::SetBrake(USkeletalMeshComponent& Body, float Tone)
 			continue;
 		}
 		const FString Child = C->ConstraintBone1.ToString();
-		float K = Brake(Child);
+		float K = Brake(Child, Cause);
 		// One leg goes before the other, so he does not drop into an even squat.
 		if ((WeakLeg > 0.f && Child.EndsWith(TEXT("_l"))) || (WeakLeg < 0.f && Child.EndsWith(TEXT("_r"))))
 		{
 			K *= Is(Child, TEXT("thigh")) || Is(Child, TEXT("calf")) ? 0.35f : 1.f;
 		}
-		// Tone 1 -> 0 in the first second; what is left (0.25) is the friction of joints, flesh and clothes.
+		// What is left at tone 0 is the friction of joints, flesh and clothes.
 		C->SetAngularDriveParams(0.f, CVarFallBrake.GetValueOnGameThread() * K * FMath::Lerp(CVarFallLimp.GetValueOnGameThread(), 1.f, Tone), 0.f);
 	}
 }
@@ -159,29 +212,84 @@ void FLFSuspectFall::Tick(USkeletalMeshComponent& Body, float Dt)
 {
 	using namespace LFSuspectFall;
 	Age += Dt;
-	const float Tone = FMath::Clamp(1.f - Age / 0.9f, 0.f, 1.f);
+	const float Long = ToneFor(Cause);
+	const float Tone = Long > 0.f ? FMath::Square(FMath::Clamp(1.f - Age / Long, 0.f, 1.f)) : 0.f;
 	if (FMath::Abs(Tone - LastTone) > 0.08f || (Tone == 0.f && LastTone > 0.f))
 	{
 		SetBrake(Body, Tone);
 	}
-	float Fastest = 0.f;
+	// Once he is down the flesh takes up what is left of the movement: loose, but no creeping and no leg that goes on
+	// stretching by itself for seconds. Anything that stirs him starts this again.
+	const FBodyInstance* Hips = Body.GetBodyInstance(TEXT("pelvis"));
+	const FBodyInstance* Waist = Body.GetBodyInstance(TEXT("spine_02"));
+	const float BackZ = Hips && Waist ? float(FMath::Max(Hips->GetUnrealWorldTransform().GetLocation().Z, Waist->GetUnrealWorldTransform().GetLocation().Z)) - FloorZ : 0.f;
+	const bool bOverKnees = BackZ > 23.f && Age < FMath::Max(Stirred, 0.f) + 3.f;
+	const float Calm = DownTime > 0.f && !bOverKnees ? FMath::Clamp((Age - FMath::Max(DownTime + 0.45f, Stirred + 0.25f)) / 0.9f, 0.f, 1.f) : 0.f;
+	if (FMath::Abs(Calm - Damp) > 0.06f || (Calm >= 1.f && Damp < 1.f))
+	{
+		Damp = Calm;
+		for (FBodyInstance* BI : Body.Bodies)
+		{
+			if (BI && BI->IsValidBodyInstance())
+			{
+				const FString Name = NameOf(BI);
+				const bool bEnd = Name.StartsWith(TEXT("hand")) || Name.StartsWith(TEXT("foot"));
+				BI->LinearDamping = FMath::Lerp(0.02f, 2.2f, Calm);
+				BI->AngularDamping = FMath::Lerp(bEnd ? 1.5f : 0.45f, 8.f, Calm);
+				BI->UpdateDampingProperties();
+			}
+		}
+	}
+	// Knees that stay up like a tent roll outwards and the legs lie down.
+	if (DownTime > 0.f && !bSettled && Age < FMath::Max(DownTime, Stirred) + 2.2f)
+	{
+		const FBodyInstance* Hip = Body.GetBodyInstance(TEXT("pelvis"));
+		for (int32 s = 0; s < 2 && Hip; ++s)
+		{
+			FBodyInstance* Knee = Body.GetBodyInstance(s == 0 ? TEXT("calf_l") : TEXT("calf_r"));
+			if (!Knee)
+			{
+				continue;
+			}
+			const FVector At = Knee->GetUnrealWorldTransform().GetLocation();   // the knee itself
+			const FVector Leg = (At - Hip->GetUnrealWorldTransform().GetLocation()) * FVector(1.f, 1.f, 0.f);
+			const FVector Side = FVector::CrossProduct(FVector::UpVector, Leg.GetSafeNormal(UE_SMALL_NUMBER, Over)) * (s == 0 ? -1.f : 1.f);
+			if (At.Z - FloorZ > 22.f && (Knee->GetUnrealWorldVelocity() | Side) < 110.0)
+			{
+				Knee->AddVelocityChangeImpulseAtLocation(Side * (520.f * Dt) - FVector(0.f, 0.f, 260.f * Dt), At);
+			}
+		}
+	}
+	float Fastest = 0.f, PelvisZ = 100.f;
 	const FBodyInstance* Head = nullptr;
 	for (FBodyInstance* BI : Body.Bodies)
 	{
 		if (BI && BI->IsValidBodyInstance())
 		{
 			Fastest = FMath::Max(Fastest, float(BI->GetUnrealWorldVelocity().Size()));
-			// Nothing in a dead man lifts him: whatever a contact or a joint throws back up into the trunk and the head dies at once.
-			const FString Name = BI->BodySetup.IsValid() ? BI->BodySetup->BoneName.ToString() : FString();
+			const FString Name = NameOf(BI);
 			FVector V = BI->GetUnrealWorldVelocity();
+			// Nothing in a dead man lifts him: whatever a contact or a joint throws back up into the trunk and the head dies at once.
 			if (Age > 0.3f && V.Z > 4.f && (Name == TEXT("head") || Is(Name, TEXT("neck")) || Is(Name, TEXT("spine"))))
 			{
-				V.Z = 4.f + (V.Z - 4.f) * 0.25f;
+				const float Free = Name == TEXT("head") ? 22.f : 4.f;   // a skull knocks and comes up a finger's breadth
+				V.Z = FMath::Min(V.Z, Free + (V.Z - Free) * 0.25f);
+				// Folded over his own legs, he slides off them sideways; the trunk does not unfold upwards again.
+				if (HeadZ > HeadLow + 4.f && HeadLow < 60.f)
+				{
+					const FVector Off = FVector::CrossProduct(FVector::UpVector, Over) * WeakLeg;
+					V.Z = FMath::Min(V.Z, 0.f);
+					V += Off * (FMath::Max(0.f, 110.f - float(V | Off)) * FMath::Min(6.f * Dt, 1.f));
+				}
 				BI->SetLinearVelocity(V, false);
 			}
 			if (Name == TEXT("head"))
 			{
 				Head = BI;
+			}
+			if (Name == TEXT("pelvis"))
+			{
+				PelvisZ = float(BI->GetUnrealWorldTransform().GetLocation().Z) - FloorZ;
 			}
 		}
 	}
@@ -191,13 +299,126 @@ void FLFSuspectFall::Tick(USkeletalMeshComponent& Body, float Dt)
 		HeadLow = FMath::Min(HeadLow, HeadZ);
 		HeadRise = FMath::Max(HeadRise, HeadZ - HeadLow);
 	}
+	if (DownTime == 0.f && PelvisZ < 35.f && HeadZ < 35.f)
+	{
+		DownTime = Age;
+	}
+	// A trunk that sits upright on its hips has nothing left to hold it there: it goes over to the side it was going.
+	if (!bSettled && Age > 0.35f && Age < 5.f && HeadZ > 30.f)
+	{
+		const float Push = FMath::Clamp((Age - 0.35f) / 0.5f, 0.f, 1.f) * 420.f * Dt;
+		for (FBodyInstance* BI : Body.Bodies)
+		{
+			const FString Name = NameOf(BI);
+			if (Name == TEXT("head") || Is(Name, TEXT("neck")) || Name == TEXT("spine_03") || Name == TEXT("spine_04") || Name == TEXT("spine_05"))
+			{
+				if ((BI->GetUnrealWorldVelocity() | Over) < 170.0)
+				{
+					BI->AddVelocityChangeImpulseAtLocation(Over * Push, BI->GetUnrealWorldTransform().GetLocation());
+				}
+			}
+		}
+	}
+	// Fallen forward off his knees he would stay folded over them with his back up. Nothing balances a dead man there:
+	// hips and trunk roll off to one side and the legs come out from under him.
+	const bool bFolded = BackZ > 23.f && HeadZ < 45.f;
+	if (!bSettled && bFolded && Age > 1.05f && Age < FMath::Max(Stirred, 0.f) + 4.f)
+	{
+		const FVector Off = FVector::CrossProduct(FVector::UpVector, Over) * WeakLeg;
+		const float Push = FMath::Clamp((Age - 1.05f) / 0.3f, 0.f, 1.f) * 1300.f * Dt;
+		for (FBodyInstance* BI : Body.Bodies)
+		{
+			const FString Name = BI && BI->IsValidBodyInstance() ? NameOf(BI) : FString();
+			if ((Name == TEXT("pelvis") || Is(Name, TEXT("spine"))) && (BI->GetUnrealWorldVelocity() | Off) < 150.0)
+			{
+				// High on the body, so that it rolls instead of sliding.
+				BI->AddVelocityChangeImpulseAtLocation(Off * Push, BI->GetUnrealWorldTransform().GetLocation() + FVector(0.f, 0.f, 10.f));
+			}
+		}
+	}
 	// Once he has come to rest he stays put: no creeping or trembling on the floor.
 	Quiet = Fastest < 6.f ? Quiet + Dt : 0.f;
-	if (!bSettled && Age > 1.5f && (Quiet > 0.4f || Age > 7.f))
+	if (!bSettled && Age > 1.2f && (!bFolded || Age > FMath::Max(Stirred, 0.f) + 4.f) && Age > Stirred + 0.5f && ((Quiet > 0.3f && DownTime > 0.f) || Quiet > 1.2f || Age > FMath::Max(Stirred + 2.5f, 7.f)))
 	{
 		bSettled = true;
 		Body.PutAllRigidBodiesToSleep();
 	}
+}
+
+void FLFSuspectFall::Hit(USkeletalMeshComponent& Body, FName Bone, const FVector& Point, const FVector& Dir)
+{
+	FBodyInstance* BI = Body.GetBodyInstance(Bone);
+	if (!BI || !BI->IsInstanceSimulatingPhysics())
+	{
+		return;
+	}
+	Body.WakeAllRigidBodies();
+	bSettled = false;
+	Quiet = 0.f;
+	Stirred = Age;
+	// 3 N s would hardly move him; the flesh jumps, and that is what you see. A heavy part moves less than a hand.
+	const float Speed = FMath::Clamp(480.f / FMath::Sqrt(FMath::Max(BI->GetBodyMass(), 0.5f)), 90.f, 260.f);
+	FVector V = Dir.GetSafeNormal() * Speed;
+	if (V.Z < 0.f)
+	{
+		V.Z *= -0.5f;   // into the floor it goes: the part jumps off it
+	}
+	BI->AddVelocityChangeImpulseAtLocation(V, BI->GetUnrealWorldTransform().GetLocation());
+	BI->AddImpulseAtPosition(V * (BI->GetBodyMass() * 0.3f), Point);   // and it turns a little
+}
+
+bool FLFSuspectFall::Boots(USkeletalMeshComponent& Body, const FVector& Feet, const FVector& Vel)
+{
+	using namespace LFSuspectFall;
+	if (Age < 0.4f || FMath::Abs(Feet.Z - Body.GetComponentLocation().Z) > 400.f)
+	{
+		return false;
+	}
+	const FVector Flat(Vel.X, Vel.Y, 0.f);
+	const float Speed = float(Flat.Size());
+	bool bIn = false;
+	for (FBodyInstance* BI : Body.Bodies)
+	{
+		if (!BI || !BI->IsValidBodyInstance())
+		{
+			continue;
+		}
+		const FVector Centre = BI->GetUnrealWorldTransform().GetLocation();
+		if (Centre.Z > Feet.Z + 45.f || FVector::DistSquared2D(Centre, Feet) > FMath::Square(70.f))
+		{
+			continue;
+		}
+		const FBoxSphereBounds Box(BI->GetBodyBounds());
+		const FVector Near(FMath::Clamp(Feet.X, Box.Origin.X - Box.BoxExtent.X, Box.Origin.X + Box.BoxExtent.X), FMath::Clamp(Feet.Y, Box.Origin.Y - Box.BoxExtent.Y, Box.Origin.Y + Box.BoxExtent.Y), Centre.Z);
+		const float Away = float(FVector::Dist2D(Near, Feet));
+		if (Away > 17.f)
+		{
+			continue;
+		}
+		bIn = true;
+		if (Speed < 12.f)
+		{
+			continue;
+		}
+		// Walking into it shoves what is light a hand's breadth; hips and chest hardly give at all.
+		const float Mass = BI->GetBodyMass();
+		const FVector Out = ((Centre - Feet) * FVector(1.f, 1.f, 0.f)).GetSafeNormal(UE_SMALL_NUMBER, Flat / Speed);
+		const FVector Go = (Out + Flat / Speed).GetSafeNormal(UE_SMALL_NUMBER, Out);
+		const float Most = FMath::Min(Speed, 70.f) * FMath::Clamp(4.f / FMath::Max(Mass, 0.5f), 0.12f, 1.f);
+		const float Has = float(BI->GetUnrealWorldVelocity() | Go);
+		if (Has < Most)
+		{
+			if (bSettled)
+			{
+				bSettled = false;
+				Body.WakeAllRigidBodies();
+			}
+			Stirred = Age;
+			Quiet = 0.f;
+			BI->AddVelocityChangeImpulseAtLocation(Go * FMath::Min(Most - Has, 25.f), Centre);
+		}
+	}
+	return bIn;
 }
 
 void FLFSuspectFall::End(USkeletalMeshComponent& Body)

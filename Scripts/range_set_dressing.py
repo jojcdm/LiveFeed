@@ -274,10 +274,7 @@ def floor_things():
     add("Bin", P("Bin"), lathe(o, (0, 0, 1), [(20, 0), (21, 0.8), (25.5, 66), (27, 66.5), (27.4, 69), (26.8, 70.5), (25.6, 70), (24.8, 60), (24, 30), (0, 30)], 40), solid=True)
     jag = {}
     add("Bin", P("Black"), lathe(o, (0, 0, 1), [(27.2, 50), (28, 58), (28.3, 70.6), (26.5, 71.6), (24.6, 69), (22.5, 55), (0, 52)], 40, wobble=lambda i, k: jag.setdefault((i, k), r.uniform(-0.024, 0.024))))
-    for _ in range(7):    # screwed-up paper targets showing over the rim
-        a = r.random() * 6.28
-        c = (o[0] + 13 * math.cos(a) * r.random(), o[1] + 13 * math.sin(a), 56 + r.random() * 11)
-        add("Bin", "MI_Set_Paper", lathe(c, (r.random() - .5, r.random() - .5, 1), [(0, -6), (4.5, -4), (6.5, 0), (4.6, 4), (0, 6)], 9, wobble=lambda i, k: r.uniform(-0.3, 0.25)))
+    # The screwed-up targets in it, and the brass in the buckets below, are SM_X_BinFill and SM_X_BrassFill (place_extra_props.py).
     for c, s, yaw in (((-568, 6, 19), (46, 64, 38), 3), ((-570, 1, 53), (42, 58, 30), -7)):
         a = math.radians(yaw)
         add("Boxes", "MI_Set_Cardboard", box(c, s, 0.5, yaw=yaw), solid=True)
@@ -295,14 +292,6 @@ def floor_things():
     for bx, by, yaw in ((-566, 395, 0), (-24, 117, 35), (-22, -332, 160)):
         add("BrassBucket", M("Galv"), lathe((bx, by, 0), (0, 0, 1), [(11, 0), (11.4, 0.5), (14.6, 27), (15.4, 27.4), (15.4, 28.4), (14.4, 28.4), (13.9, 24), (0, 22)], 32),
             tube([(bx + 13.5 * math.sin(t), by + 15.8 * math.cos(t), 26 - 8 * math.sin(t)) for t in (math.pi * k / 14 for k in range(15))], 0.28, 6), solid=True)
-        cases = []
-        for _ in range(110):
-            a, q = r.random() * 6.28, 13.0 * math.sqrt(r.random())
-            c = (bx + q * math.cos(a), by + q * math.sin(a), 23.2 + 2.6 * (1 - (q / 13) ** 2) + r.random())
-            t, e = r.random() * 6.28, r.uniform(-0.7, 0.7)
-            dd = (math.cos(t) * math.cos(e) * 0.95, math.sin(t) * math.cos(e) * 0.95, math.sin(e) * 0.95)
-            cases.append(cyl([c[i] - dd[i] for i in range(3)], [c[i] + dd[i] for i in range(3)], 0.49, 7))
-        add("BrassBucket", M("Brass"), *cases, lathe((bx, by, 20), (0, 0, 1), [(13.6, 0), (13.4, 3), (8, 5), (0, 5.6)], 24))
 
 
 def walls_and_ceiling():

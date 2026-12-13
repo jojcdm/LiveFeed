@@ -83,14 +83,14 @@ UInstancedStaticMeshComponent* ALFMotelAmbience::AddRainLayer(const TCHAR* Name,
 void ALFMotelAmbience::BuildRain()
 {
 	UMaterialInterface* Streak = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/LiveFeed/Motel/M_MotelRain.M_MotelRain"));
-	// More short, fine drops. Preserve zero-count layers and cap the extra
+	// More short, fine drops (E2-13: five times round 1's). Preserve zero-count layers and cap the extra
 	// instance work for maps with custom settings.
 	const auto DropCount = [](int32 Count, float Scale)
 	{
-		return FMath::Clamp(FMath::RoundToInt(Count * Scale), 0, 20000);
+		return FMath::Clamp(FMath::RoundToInt(Count * Scale), 0, 40000);
 	};
-	auto* NearLayer = AddRainLayer(TEXT("RainNear"), Streak, DropCount(RainStreaksNear, 1.45f), RainBoxNear, 3.f);
-	auto* FarLayer = AddRainLayer(TEXT("RainFar"), Streak, DropCount(RainStreaks, 1.20f), RainBox, 3.f);
+	auto* NearLayer = AddRainLayer(TEXT("RainNear"), Streak, DropCount(RainStreaksNear, 4.0f), RainBoxNear, 3.f);
+	auto* FarLayer = AddRainLayer(TEXT("RainFar"), Streak, DropCount(RainStreaks, 4.6f), RainBox, 3.f);
 	for (UMaterialInstanceDynamic* M : RainMIDs)
 	{
 		M->SetScalarParameterValue(TEXT("WidthCm"), FMath::Max(0.01f, float(RainStreakSize.X) * 0.82f));

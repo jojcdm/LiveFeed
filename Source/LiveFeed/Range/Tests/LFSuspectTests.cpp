@@ -2,6 +2,7 @@
 // Run: UnrealEditor-Cmd.exe LiveFeed.uproject -ExecCmds="Automation RunTests LiveFeed; Quit" -unattended -nullrhi
 
 #include "Misc/AutomationTest.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/DamageEvents.h"
@@ -14,6 +15,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "Range/LFTestSuspect.h"
+#include "Suspect/LFBlood.h"
 #include "Suspect/LFSuspectLab.h"
 #include "Suspect/LFSuspectMind.h"
 #include "Suspect/LFSuspectWounds.h"
@@ -282,6 +284,198 @@ bool FLFSuspectFallTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("the head does not come back up (the old ragdoll: 15 cm here)"), FCString::Atof(*Num) < 12.f);
 	Rest.Split(TEXT("ends "), nullptr, &Rest);
 	TestTrue(TEXT("he ends on the floor"), FCString::Atof(*Rest) < 30.f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLFSuspectFallSpeedTest, "LiveFeed.Range.Suspect.FallsAtRealSpeedAndLiesDown",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FLFSuspectFallSpeedTest::RunTest(const FString& Parameters)
+{
+	for (const TCHAR* Bone : { TEXT("head"), TEXT("spine_03"), TEXT("spine_01"), TEXT("thigh_l") })
+	{
+		for (int32 Variant = 0; Variant < 2; ++Variant)
+		{
+			const FString Line = ULFSuspectLab::DropTest(Bone, 4.f, Variant, false).Left(240);
+			auto Number = [&Line](const TCHAR* After) { const int32 At = Line.Find(After); return At == INDEX_NONE ? -1.f : FCString::Atof(*Line.Mid(At + FCString::Strlen(After))); };
+			const float Down = Number(TEXT("down ")), Pelvis = Number(TEXT("pelvis ")), Chest = Number(TEXT("chest ")), Head = Number(TEXT("ends "));
+			AddInfo(FString(Bone) + TEXT(": ") + Line);
+			TestTrue(*FString::Printf(TEXT("%s %d: on the floor in 0.45 to 1.3 s (%.2f)"), Bone, Variant, Down), Down > 0.45f && Down < 1.3f);
+			TestTrue(*FString::Printf(TEXT("%s %d: lying, not sitting (pelvis %.0f, chest %.0f, head %.0f cm)"), Bone, Variant, Pelvis, Chest, Head), Pelvis < 28.f && Chest < 32.f && Head < 32.f);
+			const float Shin = Number(TEXT("shin "));
+			TestTrue(*FString::Printf(TEXT("%s %d: a shot into the dead man moves him, but does not fling him (%.1f cm)"), Bone, Variant, Shin), Shin > 2.f && Shin < 30.f);
+		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLFSuspectGaitTest, "LiveFeed.Range.Suspect.StepsAndLimps",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FLFSuspectGaitTest::RunTest(const FString& Parameters)
+{
+	const float Dt = 1.f / 30.f;
+	// A shove: he goes back a step or two, his planted feet don't slide, and he ends with his feet under him.
+	FTransform Root;
+	FLFSuspectGait G;
+	G.Start(Root);
+	G.Push(FVector(0.f, -105.f, 0.f));
+	float Slide = 0.f;
+	for (float T = 0.f; T < 3.f; T += Dt)
+	{
+		Root.AddToTranslation(G.Tick(Dt, Root, FVector::ZeroVector, 0.f, 0.f));
+		Slide = FMath::Max(Slide, G.GetSlide());
+	}
+	AddInfo(FString::Printf(TEXT("pushed back %.0f cm in %d steps"), -Root.GetLocation().Y, G.NumSteps()));
+	TestTrue(TEXT("moved 20 to 60 cm"), Root.GetLocation().Y < -20.f && Root.GetLocation().Y > -60.f);
+	TestTrue(TEXT("in steps"), G.NumSteps() >= 2 && G.NumSteps() <= 7);
+	TestTrue(TEXT("no foot slides"), Slide < 0.1f);
+	TestTrue(TEXT("feet under him at the end"), G.GetFoot(0).Offset.Size() < 5.f && G.GetFoot(1).Offset.Size() < 5.f);
+	// Walking with the left leg shot: the hip drops on it more than on the good one.
+	float DropLeft = 0.f, DropRight = 0.f;
+	for (float T = 0.f; T < 5.f; T += Dt)
+	{
+		Root.AddToTranslation(G.Tick(Dt, Root, FVector(0.f, 40.f, 0.f), 1.f, 0.f));
+		if (G.IsStepping())
+		{
+			// The higher foot is the one that swings.
+			(G.GetFoot(1).Offset.Z > G.GetFoot(0).Offset.Z ? DropLeft : DropRight) = FMath::Min(G.GetFoot(1).Offset.Z > G.GetFoot(0).Offset.Z ? DropLeft : DropRight, float(G.GetHips().Z));
+		}
+	}
+	AddInfo(FString::Printf(TEXT("hip drop on the hurt leg %.1f cm, on the good one %.1f cm"), DropLeft, DropRight));
+	TestTrue(TEXT("he limps"), DropLeft < DropRight - 1.f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLFSuspectPlacesTest, "LiveFeed.Range.Suspect.ReactsWhereHeIsHit",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FLFSuspectPlacesTest::RunTest(const FString& Parameters)
+{
+	const FVector FromFront(0.f, -1.f, 0.f);
+	auto After = [&](const FVector& At, ELFWoundPlace Place, float Seconds, FLFSuspectMind& M, float* Turned = nullptr)
+	{
+		M.Start(5);
+		FLFSuspectSenses S;
+		S.bOfficer = true;
+		S.OfficerEyes = FVector(0.f, 400.f, 160.f);
+		for (float T = 0.f; T < 1.f; T += 1.f / 30.f) { M.Tick(1.f / 30.f, S); }
+		const float Yaw0 = M.GetPose().ChestYaw;
+		M.Hurt(At, Place, FromFront);
+		for (float T = 0.f; T < Seconds; T += 1.f / 30.f)
+		{
+			M.Tick(1.f / 30.f, S);
+			if (Turned) { *Turned = FMath::Min(*Turned, M.GetPose().ChestYaw - Yaw0); }
+		}
+	};
+	FLFSuspectMind Leg, Arm, Shoulder, Gut, Chest;
+	After(FVector(10.f, 8.f, 70.f), ELFWoundPlace::Leg, 1.2f, Leg);
+	TestTrue(TEXT("left leg: it carries him no more"), Leg.GetLegHurt(0) > 0.9f && Leg.GetLegHurt(1) < 0.1f && Leg.GetPose().LegSlack > 0.5f && Leg.GetPose().SlackSide == 0);
+	TestTrue(TEXT("left leg: a hand down on the wound"), Leg.GetPose().ArmL.Weight > 0.7f && Leg.GetPose().ArmL.Hand.Z < 100.f);
+	After(FVector(-25.f, 5.f, 120.f), ELFWoundPlace::Arm, 1.2f, Arm);
+	TestTrue(TEXT("right arm: hangs"), Arm.GetPose().ArmR.Hang > 0.9f && Arm.GetPose().ArmL.Hang < 0.1f);
+	TestTrue(TEXT("right arm: the left hand holds it"), Arm.GetPose().ArmL.Weight > 0.7f && Arm.GetPose().ArmL.Hand.X < -8.f);
+	float Turn = 0.f;
+	After(FVector(16.f, 8.f, 140.f), ELFWoundPlace::Shoulder, 0.6f, Shoulder, &Turn);
+	AddInfo(FString::Printf(TEXT("left shoulder goes back %.0f deg"), -FMath::RadiansToDegrees(Turn)));
+	TestTrue(TEXT("left shoulder: turned back by it"), Turn < -0.2f);
+	After(FVector(0.f, 12.f, 105.f), ELFWoundPlace::Gut, 1.2f, Gut);
+	After(FVector(3.f, 12.f, 130.f), ELFWoundPlace::Chest, 1.2f, Chest);
+	TestTrue(TEXT("the belly folds him more than the chest"), Gut.GetPose().Bend > Chest.GetPose().Bend + 0.2f);
+	// Drained, he goes down on a knee.
+	Chest.SetWeak(0.7f);
+	FLFSuspectSenses S;
+	for (float T = 0.f; T < 1.5f; T += 1.f / 30.f) { Chest.Tick(1.f / 30.f, S); }
+	TestTrue(TEXT("weak: down on a knee"), Chest.GetKneel() > 0.8f);
+	// A shot past him.
+	FLFSuspectMind M;
+	M.Start(3);
+	M.Tick(0.03f, S);
+	const float Z0 = M.GetPose().Hips.Z;
+	M.Scare(0.9f);
+	for (float T = 0.f; T < 0.25f; T += 1.f / 30.f) { M.Tick(1.f / 30.f, S); }
+	TestTrue(TEXT("near miss: he ducks within a quarter second, hands up round his head"), M.GetPose().Hips.Z < Z0 - 8.f && M.GetPose().ArmL.Weight > 0.4f);
+	for (float T = 0.f; T < 5.f; T += 1.f / 30.f) { M.Tick(1.f / 30.f, S); }
+	TestTrue(TEXT("and comes up again"), M.GetPose().Hips.Z > Z0 - 4.f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLFSuspectBloodLossTest, "LiveFeed.Range.Suspect.BleedsOutAndIsSolid",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FLFSuspectBloodLossTest::RunTest(const FString& Parameters)
+{
+	FRangeWorld W;
+	ALFTestSuspect* A = W.World->SpawnActor<ALFTestSuspect>(FVector(500, 0, 0), FRotator(0, 90, 0));
+	ALFTestSuspect* B = W.World->SpawnActor<ALFTestSuspect>(FVector(500, 900, 0), FRotator(0, 90, 0));
+	W.Tick(0.2f);
+	// The officer's capsule and the lens are stopped by the living man; bullets go past the capsule to the body.
+	auto Sweep = [&](ECollisionChannel Channel) { FHitResult H; return W.World->SweepSingleByChannel(H, FVector(300, 0, 100), FVector(500, 0, 100), FQuat::Identity, Channel, FCollisionShape::MakeSphere(8.f)) && H.GetActor() == A && H.ImpactPoint.X < 480.f; };
+	TestTrue(TEXT("blocks the officer"), Sweep(ECC_Pawn));
+	TestTrue(TEXT("blocks the lens"), Sweep(ECC_Camera));
+	FHitResult Bullet;
+	if (W.World->LineTraceSingleByChannel(Bullet, FVector(300, 0, 125), FVector(700, 0, 125), ECC_Visibility))
+	{
+		TestTrue(TEXT("a bullet meets the body, not the capsule"), Bullet.GetComponent() != A->GetBlocker());
+	}
+	Hit(A, TEXT("spine_03"), 34.f);
+	Hit(B, TEXT("hand_l"), 10.f);
+	TestFalse(TEXT("one chest hit does not kill at once"), A->IsDead());
+	float DiedAt = 0.f;
+	for (float T = 0.f; T < 20.f && !A->IsDead(); T += 0.5f)
+	{
+		W.Tick(0.5f);
+		DiedAt = T;
+	}
+	AddInfo(FString::Printf(TEXT("chest: down after %.1f s; hand: blood %.2f"), DiedAt, B->GetBlood()));
+	TestTrue(TEXT("one chest hit brings him down in seconds"), A->IsDead() && DiedAt > 3.f && DiedAt < 15.f);
+	TestFalse(TEXT("a hand does not"), B->IsDead());
+	TestFalse(TEXT("dead he blocks nobody"), Sweep(ECC_Pawn));
+	TestTrue(TEXT("wounds kept"), A->GetWounds().Num() >= 1);
+	A->Revive();
+	TestEqual(TEXT("revived with all his blood"), A->GetBlood(), 1.f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLFBloodSimTest, "LiveFeed.Range.Suspect.BloodRopesStretchAndLand",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FLFBloodSimTest::RunTest(const FString& Parameters)
+{
+	FLFBloodSim S;
+	S.Seed(7);
+	S.Ropes(FVector(0, 0, 130), FVector(1, 0, 0), 15, 160.f, 760.f, 24.f, 0.18f);
+	const int32 Threads0 = S.NumThreads();
+	const float Thick0 = S.ThreadRadius(0);
+	TArray<FLFBloodSim::FMark> Marks;
+	auto Floor = [](const FVector& A, const FVector& B, FLFBloodContact& C)
+	{
+		if (B.Z > 0.0) { return false; }
+		C.Point = FMath::Lerp(A, B, A.Z / (A.Z - B.Z));
+		C.Normal = FVector::UpVector;
+		return true;
+	};
+	int32 ThreadsAt = 0;
+	float Longest = 0.f;
+	for (int32 i = 0; i < 90; ++i)
+	{
+		S.Step(1.f / 30.f, Floor, Marks);
+		if (i == 2)
+		{
+			ThreadsAt = S.NumThreads();
+			for (int32 b = 0; b + 1 < S.GetBeads().Num(); ++b)
+			{
+				if (S.GetBeads()[b].Thread > 0.f) { Longest = FMath::Max(Longest, float(FVector::Dist(S.GetBeads()[b].Pos, S.GetBeads()[b + 1].Pos))); }
+			}
+		}
+	}
+	AddInfo(FString::Printf(TEXT("threads %d, after 0.1 s %d (longest link %.1f cm), landed %d"), Threads0, ThreadsAt, Longest, Marks.Num()));
+	TestTrue(TEXT("ropes hold together at first"), Threads0 > 60 && ThreadsAt > Threads0 / 4);
+	TestTrue(TEXT("they stretch"), Longest > 2.5f && Thick0 > 0.f);
+	TestEqual(TEXT("then all snap"), S.NumThreads(), 0);
+	TestTrue(TEXT("and land"), Marks.Num() > 60);
+	int32 Long = 0;
+	for (const FLFBloodSim::FMark& M : Marks)
+	{
+		Long += M.Long > M.Wide * 1.3f ? 1 : 0;
+		TestTrue(TEXT("a spot's size is sane"), M.Wide > 0.05f && M.Long < 9.f);
+	}
+	TestTrue(TEXT("some spots are drawn out along their path"), Long > 5);
 	return true;
 }
 

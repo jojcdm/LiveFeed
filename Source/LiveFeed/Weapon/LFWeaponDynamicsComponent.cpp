@@ -650,9 +650,16 @@ FRotator ULFWeaponDynamicsComponent::GetCameraKick() const
 			const double Age = SimTime - S.StartTime;
 			if (Age >= 0.0 && Age < P.CameraFlinchSeconds)
 			{
-				const double B = FMath::Sin(UE_DOUBLE_PI * Age / P.CameraFlinchSeconds);
+				// No two jolts alike: 25% either way.
+				const double B = FMath::Sin(UE_DOUBLE_PI * Age / P.CameraFlinchSeconds) * (1.0 + 0.25 * FMath::Sin(S.ShakePhase * 5.0));
 				K.Pitch += B * P.CameraFlinchDeg;
+				K.Yaw += 0.35 * B * P.CameraFlinchDeg * FMath::Cos(S.ShakePhase * 3.0);
 				K.Roll += B * P.CameraFlinchRollDeg * (FMath::Sin(S.ShakePhase) >= 0.0 ? 1.0 : -1.0);
+			}
+			if (Age >= 0.0 && Age < 2.0)
+			{
+				// The chest rocks back and needs a third of a second to come forward again: a fast string adds up (S2-21).
+				K.Pitch += 0.3 * P.CameraFlinchDeg * (1.0 - FMath::Exp(-Age / 0.03)) * FMath::Exp(-Age / 0.3);
 			}
 		}
 	}

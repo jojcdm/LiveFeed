@@ -34,7 +34,10 @@ FString ULFSoundSubsystem::SetFor(ELFImpactSurface Surface, ELFBulletEventKind K
 	case ELFImpactSurface::SheetMetal: return TEXT("Impacts/Impact_Metal");
 	case ELFImpactSurface::Wood:       return TEXT("Impacts/Impact_WoodDoor");
 	case ELFImpactSurface::Drywall:    return TEXT("Impacts/Impact_Drywall");
+	case ELFImpactSurface::Ceramic:
 	case ELFImpactSurface::Glass:      return TEXT("Impacts/Impact_Glass");
+	case ELFImpactSurface::Plastic:    return TEXT("Impacts/Impact_Drywall");
+	case ELFImpactSurface::Water:      return TEXT("Impacts/Impact_Concrete");
 	default:                           return FString();   // rubber berm, paper, flesh: no recordings yet
 	}
 }

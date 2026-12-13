@@ -239,7 +239,7 @@ n.z = sqrt(saturate(1.0 - dot(n.xy, n.xy)));
 return normalize(T * n.x + B * n.y + Nw * max(n.z, 0.05));
 """
 
-WHITE = "/Engine/EngineMaterials/DefaultDiffuse"
+WHITE = "/Engine/EngineResources/WhiteSquareTexture"
 ORM_DEFAULT = f"{TEX}/T_Motel_ORMDefault"
 FLAT_NORMAL = "/Engine/EngineMaterials/T_Default_Material_Grid_N"   # a placeholder: unscanned instances use NormalStrength 0
 

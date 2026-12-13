@@ -65,6 +65,9 @@ public:
 	/** Rolling-shutter flash band for the lens material (0..1 rows from top). */
 	void SetFlashBand(float Top, float Bottom, float Strength);
 	void AddLandingImpact(float FallSpeed);
+
+	/** The hips or a shoulder run into something: the chest tips (deg, + = forward) and comes back within half a second. */
+	void AddBump(float PitchDownDeg, float RollDeg);
 	void AddCrouchOffset(float HeightDelta);
 
 	FVector GetAimLocation() const;
@@ -147,6 +150,9 @@ private:
 	// Footsteps
 	FLFAngularSpring StepPosSpring;   // X = vertical cm, Y = lateral cm
 	FLFAngularSpring StepRotSpring;   // X = pitch deg, Y = roll deg
+	FLFAngularSpring HeelSpring;      // the heel strike through the body: ~10 Hz, gone in 0.15 s. X = pitch deg, Y = roll deg
+	FLFAngularSpring BumpSpring;      // running into things, trunk over the hips: ~1.6 Hz. X = pitch deg, Y = roll deg
+	FLFAngularSpring JoltSpring;      // landings and knocks, knees and trunk: ~3 Hz. X = vertical cm, Y = roll deg
 	FVector2D WeaponStepPos = FVector2D::ZeroVector;   // lagged copy for the rifle
 	FVector2D WeaponStepRot = FVector2D::ZeroVector;
 	float DistAccum = 0.f;
