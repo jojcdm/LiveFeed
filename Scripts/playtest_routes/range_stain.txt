@@ -1,0 +1,12 @@
+# Round 3 check: one round in the chest that he survives; the stain must spread on his top. Then he goes down.
+spawn wait 3
+at at 400 75 100 0 0 0.6
+aim aim 1 1
+chest see 400 75 100 640 78 122 1
+*hit fire 1 1
+away aim 0 0.3
+*soak see 500 75 100 660 75 110 6
+aim2 aim 1 0.5
+chest2 suspect 110 0.5
+*kill fire 3 2
+over see 540 75 100 660 75 10 3

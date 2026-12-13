@@ -78,3 +78,29 @@ Bar raised to "AAA game with true photorealism, judged close up". Environment 34
 - The other agent's R2-R9 changes were filmed and measured: kept. Range 87 fps average (68 lowest), motel 73 (43 lowest, round 2 lowest was 59 before: look into it). The new bedspread's pattern reads as blisters (E2-10): redo, not undo.
 - Automation tests: 67 of 67 pass (`Automation RunTests LiveFeed`).
 
+
+## Round 2 fixes and first look at round 3 (2026-12-13, 03:10 to 05:00)
+
+Three fixers on the owner's notes (textures, gun tilt, flash, bodies, wounds, blood, materials, new things in the maps). **Round 3 is not scored yet**: the weekly usage limit left no room for strict testers.
+
+Checked on film: gun upright in both aims (the 13.5 deg cant was a setting), flash without a star, falls in 0.6 to 1.1 s lying loose, buckling on a leg hit with a hand to the wound, trouser stain and pool, hands to a belly wound, mirror, window, wallpaper and tile breaking, no rain indoors, no stone look.
+Blood strands were bright, angular and pink under the weapon light: darkened (`M_Blood`) and curved (`LFBlood.cpp`).
+
+Frame rate (fixer's runs): motel views 91 fps, range views 105 at 1080p; room 205 shootout at 720p 70.5 average, 59.6 lowest (round 2 lowest: 43).
+
+Decisions
+- **MegaLights: off.** 86.5 to 104.8 fps in the same views, but white sparkles along door and window edges. Worth another try if those can be cured.
+- **Textures: 4K close up, 2K elsewhere, no 8K** (12 GB card). Wrong materials were the bigger problem.
+- **Gaussian splats: parked.** They don't relight under the weapon light; perhaps later as a far backdrop.
+- **Accumulation depth of field and exposure pumping: not tried yet.**
+
+Open, worst first
+1. The gun's outline is torn while it moves (TSR; FXAA cured it but made the background shimmer).
+2. Bullets pass through tyres; sheet metal shows a pale chip instead of a dark hole; wood, concrete and car glass marks are weak.
+3. Not seen on film: him limping while he walks (the test passes), the stain growing on his top, a dead body moving when shot.
+4. The weapon light's hot spot burns out near surfaces. Cuffs are bulky near the lens. Soda lettering is jagged. Hard-edged rust patch on the stair wall. Asphalt crack repeats every 4.3 m.
+5. Walking camera swing is about half of the real clips'.
+6. `create_textures4k.py` doesn't know the new door and asphalt values. Run `place_extra_props.py` again after a map rebuild.
+7. Boots moving a body, multiplayer and sound by ear: unchecked.
+
+Check routes: `range_wounds`, `range_limp`, `range_stain`.

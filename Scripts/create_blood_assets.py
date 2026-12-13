@@ -215,7 +215,7 @@ RETURN(best * smoothstep(1.0, 0.92, max(abs(p.x), abs(p.y))), lerp(thick, 1, hol
 
 if not EAL.does_directory_exist(DIR):
     EAL.make_directory(DIR)
-wet("M_Blood", (0.078, 0.0042, 0.0032), 0.13)
+wet("M_Blood", (0.024, 0.0011, 0.0009), 0.22)   # darker (round 3): under the weapon light the threads went pink
 wet("M_BloodSpot", (0.048, 0.0030, 0.0024), 0.20)
 mist()
 decal("M_BloodPool", POOL, {"Grow": 10.0, "Box": 40.0, "Seed": 0.0}, 0.045)

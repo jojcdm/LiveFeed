@@ -437,7 +437,20 @@ void ALFBloodActor::Draw()
 			if (Len > 0.1f)
 			{
 				const float W = FMath::Max(Sim.ThreadRadius(i), FMath::Min(Px * 0.8f, 0.42f));
-				T.Add(FTransform(FRotationMatrix::MakeFromZ(L / Len).ToQuat(), (B[i].Pos + B[i + 1].Pos) * 0.5, FVector(W / 50.f, W / 50.f, (Len + W) / 100.f)));
+				// A wet strand bends, it has no corners: a curve through the beads before and after it.
+				const FVector P0 = i > 0 && B[i - 1].Thread > 0.f ? FVector(B[i - 1].Pos) : FVector(B[i].Pos) - L;
+				const FVector P3 = B[i + 1].Thread > 0.f && i + 2 < B.Num() ? FVector(B[i + 2].Pos) : FVector(B[i + 1].Pos) + L;
+				const FVector TanA = ((FVector(B[i + 1].Pos) - P0) * 0.5).GetClampedToMaxSize(Len * 1.2), TanB = ((P3 - FVector(B[i].Pos)) * 0.5).GetClampedToMaxSize(Len * 1.2);
+				const int32 Parts = Len > Px * 6.f ? 4 : 2;
+				FVector Last = B[i].Pos;
+				for (int32 k = 1; k <= Parts; ++k)
+				{
+					const FVector Next = FMath::CubicInterp(FVector(B[i].Pos), TanA, FVector(B[i + 1].Pos), TanB, double(k) / Parts);
+					const FVector S = Next - Last;
+					const float SLen = FMath::Max(float(S.Size()), 0.01f);
+					T.Add(FTransform(FRotationMatrix::MakeFromZ(S / SLen).ToQuat(), (Last + Next) * 0.5, FVector(W / 50.f, W / 50.f, (SLen + W) / 100.f)));
+					Last = Next;
+				}
 			}
 		}
 	}

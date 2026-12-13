@@ -1,0 +1,21 @@
+# Round 3 check: leg hit and limp, spreading stain, sinking down, dead body hit.
+spawn wait 3
+at at 330 75 100 0 0 0.6
+aim aim 1 1
+face suspect 45 1
+*leg fire 1 1
+*limp wait 5
+*walkup see 480 75 100 630 75 60 3
+stain wait 4
+back at 330 75 100 0 0 0.6
+belly suspect 105 1
+*gut fire 1 1
+*sink wait 8
+*stain2 see 500 75 100 630 75 40 4
+chest suspect 100 1
+*kill fire 4 3
+*down wait 3
+aimbody see 480 75 100 640 75 12 1
+*deadhit fire 4 1.5
+deadlook wait 8
+pool see 540 75 100 640 75 5 2

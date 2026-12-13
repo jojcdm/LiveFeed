@@ -1,0 +1,18 @@
+# Round 3 check: one clean leg hit, then he backs away limping; a dead body hit again from close by.
+spawn wait 3
+at at 330 75 100 0 0 0.6
+aim aim 1 1
+legaim see 380 75 100 640 86 45 1
+*leg fire 1 1
+legaim2 see 380 75 100 640 64 45 1
+*leg2 fire 1 1
+step see 420 75 100 640 75 80 0.5
+*limp wait 4
+step2 see 500 75 100 700 75 80 0.5
+*limp2 wait 5
+chest suspect 125 1
+*kill fire 5 4
+*down wait 3
+over see 520 75 100 660 75 12 1
+face suspect 100 0.5
+end wait 1
