@@ -99,7 +99,8 @@ def mask(mat, src, chans, x, y):
 
 def finish(mat, path):
     MEL.recompile_material(mat)
-    EAL.save_loaded_asset(mat)
+    if not EAL.save_loaded_asset(mat, only_if_is_dirty=False):
+        raise RuntimeError(f"Could not save {path}")
     unreal.log(f"MOTEL: built {path}")
 
 
@@ -197,7 +198,12 @@ else if (a.x >= a.y)          { uv = float2(WP.y * sign(Nw.x), -WP.z); T = float
 else                          { uv = float2(-WP.x * sign(Nw.y), -WP.z); T = float3(-sign(Nw.y), 0, 0); B = float3(0, 0, 1); }
 float2 uvA = uv / max(Tile, 1.0);
 float2 uvB = float2(uv.x * 0.766 - uv.y * 0.643, uv.x * 0.643 + uv.y * 0.766) / max(Tile2, 1.0) + float2(0.37, 0.71);
-float nz = M.fbm(WP.xy * 0.4 / max(Tile, 1.0) + WP.z * 0.13);
+// Work in the same plane as the two scans. The old 0.13/cm Z term
+// compressed a whole blend cell into 7.7 cm on vertical faces.
+// Preserve the existing pattern phase on floors and puddles.
+float2 patchUV = a.z >= max(a.x, a.y) ? WP.xy * 0.4 / max(Tile, 1.0) + WP.z * 0.13
+                                      : uvA * 1.65;
+float nz = M.fbm(patchUV);
 float mixB = smoothstep(0.35, 0.65, nz) * Mix;
 float up = step(0.7, Nw.z);
 float side = 1.0 - step(0.7, a.z);
@@ -574,12 +580,12 @@ RAIN_WPO = r"""
 float3 V = float3(Wind.x, Wind.y, -1.0);
 float sp = Speed * lerp(0.8, 1.2, frac(Rnd * 17.31));
 V.xy += 0.02 * float2(sin(Rnd * 91.0), cos(Rnd * 57.0));
-float3 P = WP + V * sp * frac(Time / 512.0) * 512.0;
+float3 P = CenterWS + V * sp * frac(Time / 512.0) * 512.0;
 P = Cam + (frac((P - Cam) / Box + 0.5) - 0.5) * Box;
 float3 F = normalize(V);
 float3 R = normalize(cross(F, P - Cam) + float3(1e-4, 0, 0));
 float d = length(P - Cam);
-float w = max(Width, d * 0.0021);
+float w = max(Width, d * 0.00165);
 return P + R * (UV.x - 0.5) * w * 2.0 + F * (UV.y - 0.5) * Len * lerp(0.7, 1.25, frac(Rnd * 7.7)) - WP;
 """
 
@@ -623,8 +629,11 @@ RAIN_COLOR = r"""
 float x = abs(UV.x * 2.0 - 1.0);
 float a = exp(-x * x * 5.0) * smoothstep(0.0, 0.25, UV.y) * smoothstep(1.0, 0.6, UV.y);
 float d = length(WP - Cam);
-a *= Width / max(Width, d * 0.0021);                                   // wider than the drop: fainter
-a *= smoothstep(NearFade, NearFade * 1.6 + 30.0, d) * smoothstep(FarFade, FarFade * 0.6, d);
+a *= Width / max(Width, d * 0.00165);                                   // wider than the drop: fainter
+// Crossfade around 70–100% of the inner radius. The old far layer
+// reached full weight at 534 cm, after the near layer vanished at 450.
+a *= smoothstep(NearFade, NearFade + max(45.0, NearFade * (3.0 / 7.0)), d)
+   * (1.0 - smoothstep(FarFade * 0.70, FarFade, d));
 a *= lerp(0.35, 1.0, frac(Rnd * 5.3));
 """ + SHELTER + r"""
 if (a < 0.002) return 0.0;
@@ -637,7 +646,7 @@ SPLASH_WPO = r"""
 float t = Time * 1.9 + Rnd * 61.0;
 float n = floor(t);
 float2 h = frac(sin(float2(n * 12.9898 + Rnd * 311.7, n * 78.233 + Rnd * 173.3)) * 43758.5453);
-float3 P = float3(WP.xy + h * Box.xy, GroundZ);
+float3 P = float3(CenterWS.xy + h * Box.xy, GroundZ);
 P.xy = Cam.xy + (frac((P.xy - Cam.xy) / Box.xy + 0.5) - 0.5) * Box.xy;
 float3 R = normalize(cross(float3(0, 0, 1), P - Cam) + float3(1e-4, 0, 0));
 float s = lerp(2.2, 5.5, frac(Rnd * 7.7 + n * 0.37));
@@ -668,8 +677,9 @@ return E * a * Gain;
 
 def rain_material(name, wpo_code, color_code, scalars, gain):
     path = f"{MOTEL}/{name}"
-    if EAL.does_asset_exist(path):
-        EAL.delete_asset(path)   # emptying the old one left its opacity node behind, and the material no longer compiled
+    # Preserve existing Round 1 additive materials and their references.
+    if EAL.does_asset_exist(path) and EAL.load_asset(path).get_editor_property("blend_mode") != unreal.BlendMode.BLEND_ADDITIVE:
+        raise RuntimeError(f"Legacy non-additive material at {path}. Migrate separately.")
     mat = new_material(MOTEL, name)
     mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_ADDITIVE)
     mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
@@ -682,6 +692,16 @@ def rain_material(name, wpo_code, color_code, scalars, gain):
     node = lambda cls, y: MEL.create_material_expression(mat, cls, -900, y)
     base = {"UV": node(unreal.MaterialExpressionTextureCoordinate, -300), "Time": node(unreal.MaterialExpressionTime, -240),
             "Cam": node(unreal.MaterialExpressionCameraPositionWS, -180), "Rnd": node(unreal.MaterialExpressionPerInstanceRandom, -120)}
+    # Wrap a single pivot. Using each corner as its own pivot leaks the
+    # source plane into the apparent width and splits quads at box seams.
+    zero = node(unreal.MaterialExpressionConstant3Vector, -570)
+    zero.set_editor_property("constant", unreal.LinearColor(0, 0, 0, 0))
+    center = node(unreal.MaterialExpressionTransformPosition, -440)
+    space = unreal.MaterialPositionTransformSource
+    center.set_editor_property("transform_source_type", space.TRANSFORMPOSSOURCE_INSTANCE)
+    center.set_editor_property("transform_type", space.TRANSFORMPOSSOURCE_WORLD)
+    if not MEL.connect_material_expressions(zero, "", center, ""):
+        raise RuntimeError("Rain instance pivot unavailable")
     wp_vs = node(unreal.MaterialExpressionWorldPosition, -60)
     wp_vs.set_editor_property("world_position_shader_offset", unreal.WorldPositionIncludedOffsets.WPT_EXCLUDE_ALL_SHADER_OFFSETS)
     wp_ps = node(unreal.MaterialExpressionWorldPosition, 0)
@@ -705,7 +725,7 @@ def rain_material(name, wpo_code, color_code, scalars, gain):
             if not MEL.connect_material_expressions(src[n], "", c, n):
                 raise RuntimeError(f"MOTEL: {name}: no link for {n}")
         return c
-    MEL.connect_material_property(wire(wpo_code, dict(base, WP=wp_vs, **par), "Move", 400), "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
+    MEL.connect_material_property(wire(wpo_code, dict(base, WP=wp_vs, CenterWS=center, **par), "Move", 400), "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
     MEL.connect_material_property(wire(color_code, dict(base, WP=wp_ps, **par, **lit), "Light", 0), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     finish(mat, path)
     return mat

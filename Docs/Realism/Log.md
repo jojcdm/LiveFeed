@@ -45,3 +45,26 @@ Frame rate in the bot's run: range average 78 fps, lowest 54. Motel average 77, 
 
 Lessons: check every game log for "Failed to compile" after a material change (the script's exit code is not enough); set the "NoCollision" profile before saving a
 map (`Scripts/lf_collision.py`).
+
+## Changes by another agent (2026-12-12, 11:00 to 18:53), reviewed 18:59
+
+Its own numbering, R2 to R9. No trace of an R7. Only R2 was filmed in the game; R4 to R9 were built and reloaded but never seen in it.
+
+| Pass | What changed |
+|---|---|
+| R2 | Motel wall banding fixed (noise stretched on upright faces); finer, shorter, more numerous rain that pivots on each drop; stronger diagonal lamp streak |
+| R3 | Tried to open the blocked door of room 205, twice; failed, and its changes were put back |
+| R4 | Smooth highlight roll-off; small chest shift at rest; breathing sounds follow the chest |
+| R5 | Room 205: new bedspread, sheet, pillows and shower curtain (151k triangles in all) |
+| R6 | Room 205: new walls (7k to 42k vertices), notice and no-smoking sign |
+| R8 | New wet-ground material for lot, stripes and decks, dry patches under cars; per-car paint gloss |
+| R9 | Range: light diffusers, divider panels, rubber mat, steel feet and bolts (`-LFNoR9` turns the finishes off) |
+
+Frame rate, R2 before and after: range 81 to 83 fps, motel 71 to 69.
+
+**Room 205 can't be entered (round 1 bug, not this agent's).** The player stops at x 1589.8 against `SM_R205_Room_Walls`. `motel_room205.py` makes the
+walls and trim ignore the player (`walk=1`), but that setting is lost when the map loads, like the sky dome's was; `lf_collision.hold` only covers
+"no collision". The round 1 bot log shows it too (stuck at x 1580.8).
+
+Careful: `import_room205.py`, `create_textures4k.py`, `create_motel_map.py` and friends don't know R5, R6 and R8 and would overwrite them. Their import scripts are kept
+in `Scripts/handoff_r5_r9/` (the R6 mesh sources only in `Saved/R6Reviews`). Two changed instances are in git-ignored `Content/Textures4K/Motel`; originals in `Saved/R8Reviews`.

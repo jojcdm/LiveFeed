@@ -40,6 +40,10 @@ public:
 	UCameraComponent* GetCamera() const { return Camera; }
 	void SetCamera(UCameraComponent* InCamera);
 
+	// A shared respiratory clock for the microphone and the chest mount.
+	bool IsChestRising() const { return bChestRising; }
+	float GetChestEffort() const { return ChestEffort; }
+
 	void SetSettings(ULFBodycamSettings* InSettings);
 	const ULFBodycamSettings* GetSettings() const;
 
@@ -166,6 +170,9 @@ private:
 	FLFAngularSpring IdleTurnSpring; // X = yaw, Y = roll, relative to the current resting angle
 	FVector2D IdleTurnTarget = FVector2D::ZeroVector;
 	float IdleTurnWait = 1.f;        // seconds to the next small turn
+	bool bChestRising = true;
+	float ChestEffort = 0.f;
+	FVector ChestTravelCm = FVector::ZeroVector;
 	float BreathPhase = 0.f;         // radians: the rate changes with exertion
 	float Exertion = 0.f;            // 0 rested, 1 after a long sprint
 	float ShotStress = 0.f;          // 0..1, after firing

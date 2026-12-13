@@ -83,27 +83,33 @@ UInstancedStaticMeshComponent* ALFMotelAmbience::AddRainLayer(const TCHAR* Name,
 void ALFMotelAmbience::BuildRain()
 {
 	UMaterialInterface* Streak = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/LiveFeed/Motel/M_MotelRain.M_MotelRain"));
-	AddRainLayer(TEXT("RainNear"), Streak, RainStreaksNear, RainBoxNear, 3.f);
-	AddRainLayer(TEXT("RainFar"), Streak, RainStreaks, RainBox, 3.f);
+	// More short, fine drops. Preserve zero-count layers and cap the extra
+	// instance work for maps with custom settings.
+	const auto DropCount = [](int32 Count, float Scale)
+	{
+		return FMath::Clamp(FMath::RoundToInt(Count * Scale), 0, 20000);
+	};
+	auto* NearLayer = AddRainLayer(TEXT("RainNear"), Streak, DropCount(RainStreaksNear, 1.45f), RainBoxNear, 3.f);
+	auto* FarLayer = AddRainLayer(TEXT("RainFar"), Streak, DropCount(RainStreaks, 1.20f), RainBox, 3.f);
 	for (UMaterialInstanceDynamic* M : RainMIDs)
 	{
-		M->SetScalarParameterValue(TEXT("WidthCm"), RainStreakSize.X);
-		M->SetScalarParameterValue(TEXT("LengthCm"), RainStreakSize.Y);
+		M->SetScalarParameterValue(TEXT("WidthCm"), FMath::Max(0.01f, float(RainStreakSize.X) * 0.82f));
+		M->SetScalarParameterValue(TEXT("LengthCm"), float(RainStreakSize.Y) * 0.72f);
 	}
-	if (RainMIDs.Num() > 0)
+	if (NearLayer)
 	{
 		RainMIDs[0]->SetScalarParameterValue(TEXT("FarFade"), 0.5f * RainBoxNear.X);
 	}
-	if (RainMIDs.Num() > 1)
+	if (FarLayer)
 	{
-		RainMIDs[1]->SetScalarParameterValue(TEXT("NearFade"), 0.35f * RainBoxNear.X);
-		RainMIDs[1]->SetScalarParameterValue(TEXT("FarFade"), 0.5f * RainBox.X);
+		RainMIDs.Last()->SetScalarParameterValue(TEXT("NearFade"), NearLayer ? 0.35f * RainBoxNear.X : 25.f);
+		RainMIDs.Last()->SetScalarParameterValue(TEXT("FarFade"), 0.5f * RainBox.X);
 	}
-	AddRainLayer(TEXT("RainSplash"), LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/LiveFeed/Motel/M_MotelSplash.M_MotelSplash")),
+	auto* SplashLayer = AddRainLayer(TEXT("RainSplash"), LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/LiveFeed/Motel/M_MotelSplash.M_MotelSplash")),
 		Splashes, FVector(SplashAreaCm, SplashAreaCm, 1.f), 3.f);
-	if (RainLayers.Num() > 2)
+	if (SplashLayer)
 	{
-		RainLayers[2]->SetBoundsScale(2.f * SplashAreaCm);   // a flat box otherwise: a bounds scale of 3 would cull it from above
+		SplashLayer->SetBoundsScale(2.f * SplashAreaCm);   // a flat box otherwise: a bounds scale of 3 would cull it from above
 	}
 
 	int32 Shelters = 0;

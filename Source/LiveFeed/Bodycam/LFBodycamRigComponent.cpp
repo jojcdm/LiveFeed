@@ -528,7 +528,9 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 		const float CrouchTravel = Char->bIsCrouched
 			? Char->GetClass()->GetDefaultObject<ACharacter>()->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight()
 				- Char->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight() : 0.f;
-		Loc = ChestLocation;
+		// Translation before the existing sight blend and camera collision sweep.
+		// Nearby objects shift against distant walls when the wearer settles.
+		Loc = ChestLocation + ChestTravelCm;
 		// Full-body locomotion: the animation already sways, twists and rocks the chest, so LiveFeed's own walk layers stay light.
 		const bool bExternal = Char->HasExternalLocomotion();
 		const float L = bExternal ? S->ExternalLayerScale : 1.f;
@@ -667,7 +669,10 @@ void ULFBodycamRigComponent::UpdateIdleSway(float DeltaTime, float AimAlpha)
 
 	// ~15 breaths a minute at rest, ~38 after a long sprint. Inhaling is quicker than exhaling.
 	BreathPhase = FMath::Fmod(BreathPhase + DeltaTime * 2.f * PI * FMath::Lerp(0.25f, 0.63f, Effort), 2.f * PI);
-	const float Breath = FMath::Sin(BreathPhase + 0.35f * FMath::Sin(BreathPhase));
+	const float ChestCycle = BreathPhase + 0.35f * FMath::Sin(BreathPhase);
+	const float Breath = FMath::Sin(ChestCycle);
+	bChestRising = FMath::Cos(ChestCycle) >= 0.f;
+	ChestEffort = Effort;
 
 	IdleTurnWait -= DeltaTime;
 	if (IdleTurnWait <= 0.f)
@@ -684,6 +689,14 @@ void ULFBodycamRigComponent::UpdateIdleSway(float DeltaTime, float AimAlpha)
 	const auto Noise = [T](float Rate, float Seed) { return 2.f * FMath::PerlinNoise1D(T * Rate + Seed); };
 	const float Tremor = S->IdleTremorDegrees * FMath::Lerp(1.f, 1.6f, Effort);
 	const float Sway = S->IdleSwayDegrees;
+	// Keep the existing gait. Shift the mount with lateral weight transfer at rest.
+	// Respect the idle control, ease out on movement, attenuate while aiming.
+	const float TravelScale = FMath::Clamp(Sway * 2.f, 0.f, 1.f) * Standing
+		* FMath::Lerp(1.f, 0.3f, AimAlpha);
+	const float ChestRise = Breath * (1.f + 0.45f * Effort);
+	ChestTravelCm = FVector(0.42f * ChestRise,
+		0.85f * FMath::Clamp(float(Turned.Y), -0.6f, 0.6f) + 0.32f * Noise(0.13f, 53.9f),
+		0.34f * ChestRise) * TravelScale;
 	// Aiming, the arms and back brace the torso: fewer, smaller turns.
 	const float Turn = S->IdleTurnDegrees * FMath::Lerp(1.f, 0.6f, AimAlpha);
 	IdleSway.X = Standing * (Sway * (0.8f * Scale * Breath + 0.9f * Noise(0.17f, 11.3f)) + Tremor * (Noise(1.1f, 71.7f) + 0.35f * Noise(2.9f, 19.1f)));

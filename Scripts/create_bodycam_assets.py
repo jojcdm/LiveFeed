@@ -246,10 +246,12 @@ float tint = NightTint * gain * (1.0 - smoothstep(0.0, 0.35, Yq));
 Cb += 0.012 * tint;
 Cr += 0.014 * tint;
 // Highlights roll off so few pixels clip (saturated light sources still do).
-float k = Knee;
-float ht = saturate((Yq - k) / max(0.995 - k, 0.01));
-float sh = k + (0.975 - k) * (1.0 - exp(-0.8 * ht)) / (1.0 - exp(-0.8));
-Yq = (Yq > k && Yq < 0.995) ? sh : Yq;
+// Continuous highlight shoulder. Unit slope at the knee and no hard branch
+// back to the uncompressed signal at 0.995. Keep the existing sensor floor.
+float k = saturate(Knee);
+float aboveKnee = max(0.0, Yq - k);
+float shoulder = aboveKnee / (1.0 + 0.11 * aboveKnee / max(1.0 - k, 0.001));
+Yq = min(Yq, k) + shoulder;
 // Lifted black floor.
 float fl = BlackFloor / 255.0;
 Yq = fl + max(Yq, 0.0) * (1.0 - fl);
@@ -615,11 +617,11 @@ def build_streak_kernel():
 
     # Each part is normalised to sum 1, then weighted by its share of the scatter energy.
     parts = [
-        (0.30, ray(38.0, 120.0, 1.3, 0.004)),   # the streak
-        (0.10, ray(43.0, 70.0, 1.5, 0.010)),    # a second smear beside it
-        (0.05, ray(97.0, 45.0, 1.4, 0.006)),    # faint upright one
-        (0.25, lambda dx, dy: math.exp(-(dx * dx + dy * dy) / (2.0 * 11.0 * 11.0))),   # round glow
-        (0.30, skirt(26.0, 1.6)),                                                        # its soft skirt
+        (0.52, ray(38.0, 106.0, 0.95, 0.003)),   # the streak
+        (0.055, ray(43.0, 70.0, 1.5, 0.010)),    # a second smear beside it
+        (0.025, ray(97.0, 45.0, 1.4, 0.006)),    # faint upright one
+        (0.22, lambda dx, dy: math.exp(-(dx * dx + dy * dy) / (2.0 * 11.0 * 11.0))),   # round glow
+        (0.18, skirt(26.0, 1.6)),                                                        # its soft skirt
     ]
     values = [0.0] * (n * n)
     for share, fn in parts:

@@ -121,6 +121,16 @@ namespace LFRangeDressing
 	}
 }
 
+namespace LFRangeR9
+{
+    static UMaterialInterface* Finish(const TCHAR* ShortName)
+    {
+        if (FParse::Param(FCommandLine::Get(), TEXT("LFNoR9"))) { return nullptr; }
+        const FString Ref = FString::Printf(TEXT("/Game/LiveFeed/Range/%s.%s"), ShortName, ShortName);
+        return LFRangeDressing::LoadIfPresent<UMaterialInterface>(*Ref);
+    }
+}
+
 int32 ALFRangeManager::DressRange()
 {
 	using namespace LFRangeDressing;
@@ -213,6 +223,20 @@ int32 ALFRangeManager::DressRange()
 		const FBox B = MatMesh->GetBoundingBox();
 		UInstancedStaticMeshComponent* I = MakeISM(MatMesh, TEXT("LF_Mat_Rubber"), true);
 		OverrideAll(I, ScannedOverride(TEXT("MI_Scan_BoothMat")));
+        if (GetNetMode() != NM_DedicatedServer)
+        {
+            if (UMaterialInterface* R9Mat = LFRangeR9::Finish(TEXT("M_R9_Rubber")))
+            {
+                if (UMaterialInstanceDynamic* R9Rubber = UMaterialInstanceDynamic::Create(R9Mat, this))
+                {
+                    const UStaticMeshComponent* R9Shelf = Shelves[0];
+                    const float R9Front = float(R9Shelf->GetComponentLocation().X - HalfSize(R9Shelf).X) - 5.f;
+                    R9Rubber->SetScalarParameterValue(TEXT("RearX"), R9Front - float(B.GetSize().Y));
+                    R9Rubber->SetScalarParameterValue(TEXT("HalfWidth"), float(B.GetExtent().X));
+                    OverrideAll(I, R9Rubber);
+                }
+            }
+        }
 		for (const UStaticMeshComponent* S : Shelves)
 		{
 			const FVector L = S->GetComponentLocation();
@@ -249,7 +273,8 @@ int32 ALFRangeManager::DressRange()
 	{
 		const FVector P = Plywood->GetBounds().BoxExtent;
 		UInstancedStaticMeshComponent* I = MakeISM(Plywood, TEXT("LF_Mat_Wood"), true);
-		OverrideAll(I, ScannedOverride(TEXT("MI_Scan_DividerFace")));
+		UMaterialInterface* R9Panel = GetNetMode() == NM_DedicatedServer ? nullptr : LFRangeR9::Finish(TEXT("M_R9_Divider"));
+        OverrideAll(I, R9Panel ? R9Panel : ScannedOverride(TEXT("MI_Scan_DividerFace")));
 		for (const UStaticMeshComponent* D : Dividers)
 		{
 			const FQuat Q = D->GetComponentQuat();
@@ -396,7 +421,64 @@ int32 ALFRangeManager::DressRange()
 	// dividers' feet, thinning out behind the booths.
 	UStaticMesh* Cyl = LoadIfPresent<UStaticMesh>(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
 	UStaticMesh* Cube = LoadIfPresent<UStaticMesh>(TEXT("/Engine/BasicShapes/Cube.Cube"));
-	if (Cyl && Shelves.Num() > 0)
+	// LFRangeR9. Two cosmetic batches, created once. Preserve the existing collision and light actors.
+    UMaterialInterface* R9Steel = GetNetMode() == NM_DedicatedServer ? nullptr : LFRangeR9::Finish(TEXT("M_R9_Hardware"));
+    if (R9Steel && Cube && Cyl)
+    {
+        UInstancedStaticMeshComponent* R9Boxes = MakeISM(Cube, NAME_None, false);
+        UInstancedStaticMeshComponent* R9Caps = MakeISM(Cyl, NAME_None, false);
+        OverrideAll(R9Boxes, R9Steel);
+        OverrideAll(R9Caps, R9Steel);
+        TArray<FTransform> R9Bars, R9Bolts;
+        auto R9Box = [&R9Bars](FVector At9, FVector Span9)
+        {
+            R9Bars.Emplace(FQuat::Identity, At9, Span9 * 0.01);
+        };
+        // Powder-coated shoes, washers and cap heads on the two free uprights.
+        const double R9Outer = Plywood ? 3.75 + Plywood->GetBounds().BoxExtent.Z + Plywood->GetBoundingBox().Max.Z : 3.55;
+        for (const UStaticMeshComponent* R9D : Dividers)
+        {
+            const FVector R9C = R9D->GetComponentLocation();
+            const FVector R9E = HalfSize(R9D);
+            const double R9Floor = MatMesh ? MatMesh->GetBoundingBox().GetSize().Z + 0.1 : 0.0;
+            for (const double R9Sign : {-1.0, 1.0})
+            {
+                const double R9X = R9C.X + R9Sign * (R9E.X + 1.0);
+                const double R9Z = R9Sign < 0 ? R9Floor : 0.0;
+                R9Box(FVector(R9X,R9C.Y,R9Z+0.32),FVector(11.0,2*R9Outer+11.0,0.72));
+                R9Box(FVector(R9X,R9C.Y,R9Z+5.3),FVector(3.65,2*R9Outer+0.85,9.4));
+                for (const double R9Side : {-1.0,1.0})
+                {
+                    const double R9Y = R9C.Y + R9Side*(R9Outer+2.85);
+                    R9Bolts.Emplace(FQuat::Identity,FVector(R9X,R9Y,R9Z+0.79),FVector(0.024,0.024,0.0025));
+                    R9Bolts.Emplace(FQuat::Identity,FVector(R9X,R9Y,R9Z+1.16),FVector(0.014,0.014,0.005));
+                }
+                for (const double R9H : {17.0,89.0,173.0})
+                {
+                    R9Bolts.Emplace(FRotator(90,0,0).Quaternion(),FVector(R9X+R9Sign*1.36,R9C.Y,R9H),FVector(0.012,0.012,0.0024));
+                }
+            }
+        }
+        // Snap-in center rail and two retaining bands just below each diffuser.
+        for (TActorIterator<AActor> R9It(World); R9It; ++R9It)
+        {
+            if (!R9It->ActorHasTag(TEXT("RangeFixture"))) { continue; }
+            const FVector R9P = R9It->GetActorLocation();
+            R9Box(R9P + FVector(0,0,-7.08), FVector(126.0,1.35,0.30));
+            for (const double R9End : {-1.0,1.0})
+            {
+                R9Box(R9P + FVector(55.0*R9End,0,-7.27), FVector(1.2,13.0,0.26));
+                for (const double R9Edge : {-1.0,1.0})
+                {
+                    R9Box(R9P + FVector(55.0*R9End,6.42*R9Edge,-6.2), FVector(1.2,0.36,2.15));
+                }
+            }
+        }
+        if (R9Bars.Num()) { R9Boxes->AddInstances(R9Bars, false, true); }
+        if (R9Bolts.Num()) { R9Caps->AddInstances(R9Bolts, false, true); }
+        UE_LOG(LogTemp, Display, TEXT("LIVE FEED: R9 range detail %d bars %d fasteners"), R9Bars.Num(), R9Bolts.Num());
+    }
+    if (Cyl && Shelves.Num() > 0)
 	{
 		UInstancedStaticMeshComponent* I = MakeISM(Cyl, NAME_None, false);
 		OverrideAll(I, LoadIfPresent<UMaterialInterface>(TEXT("/Game/LiveFeed/Weapon/M_Brass.M_Brass")));
@@ -527,7 +609,8 @@ void ALFRangeManager::BeginPlay()
 			if (It->ActorHasTag(TEXT("RangeFixture")) && D < BestF) { BestF = D; DeadFixture = *It; }
 		}
 	}
-	FRandomStream FixtureRandom(4417);
+	UMaterialInterface* R9Lens = GetNetMode() == NM_DedicatedServer ? nullptr : LFRangeR9::Finish(TEXT("M_R9_Diffuser"));
+    FRandomStream FixtureRandom(4417);
 	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
 	{
 		const float D = FVector2D::Distance(FVector2D(It->GetActorLocation()), TubeAt);
@@ -603,7 +686,8 @@ void ALFRangeManager::BeginPlay()
 		{
 			// The rect lights already light the room. As Lumen emitters too, the diffusers went on lighting the ceiling from its
 			// cache long after they were switched off (2026-12-11, R0-39: a bright ceiling with no source).
-			M->SetAffectDynamicIndirectLighting(false);
+			if (R9Lens) { M->SetMaterial(0, R9Lens); }
+            M->SetAffectDynamicIndirectLighting(false);
 			if (UMaterialInstanceDynamic* MID = M->CreateAndSetMaterialInstanceDynamic(0))
 			{
 				if (*It == DeadFixture)

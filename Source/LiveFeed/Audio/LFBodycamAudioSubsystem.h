@@ -90,6 +90,8 @@ private:
 	float BedLogTimer = 2.f;
 	float BreathTimer = 0.f;
 	bool bBreathIn = true;
+	bool bHasChestPhase = false;
+	bool bLastRising = false;
 	// Last tick's state, to hear it change.
 	bool bHaveState = false;
 	uint8 LastGun = 0;

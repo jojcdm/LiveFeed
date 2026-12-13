@@ -116,6 +116,9 @@ void ULFBodycamAudioSubsystem::Play(const TCHAR* Set, float Volume, float PitchS
 void ULFBodycamAudioSubsystem::Bind(ALFBodycamCharacter* Officer)
 {
 	Bound = Officer;
+	bHasChestPhase = false;
+	BreathTimer = 0.f;
+	bBreathIn = true;
 	bHaveState = false;
 	if (ULFWeaponDynamicsComponent* W = Officer->GetWeaponDynamics()) { W->OnShot.AddUObject(this, &ULFBodycamAudioSubsystem::OnShot); }
 	if (ULFBodycamRigComponent* Rig = Officer->FindComponentByClass<ULFBodycamRigComponent>()) { Rig->OnFootstep.AddUObject(this, &ULFBodycamAudioSubsystem::OnFootstep); }
@@ -328,12 +331,30 @@ void ULFBodycamAudioSubsystem::TickHandling(const ALFBodycamCharacter& Officer, 
 
 void ULFBodycamAudioSubsystem::TickBreath(const ALFBodycamCharacter& Officer, float Dt)
 {
-	const ULFWeaponDynamicsComponent* Gun = Officer.GetWeaponDynamics();
-	if (!Gun) { return; }
 	BreathTimer -= Dt;
-	if (BreathTimer > 0.f) { return; }
-	BreathTimer = 30.f / FMath::Clamp(Gun->GetBreathsPerMinute(), 8.f, 50.f);   // half a breath
-	const float Effort = Gun->GetExertion();
+	float Effort = 0.f;
+	if (const ULFBodycamRigComponent* ChestRig = Officer.FindComponentByClass<ULFBodycamRigComponent>())
+	{
+		const bool bRisingNow = ChestRig->IsChestRising();
+		if (!bHasChestPhase)
+		{
+			bHasChestPhase = true;
+			bLastRising = bRisingNow;
+			return;
+		}
+		if (bLastRising == bRisingNow) { return; }
+		bLastRising = bRisingNow;
+		if (BreathTimer > 0.f) { return; }
+		BreathTimer = 0.25f;
+		bBreathIn = bRisingNow;
+		Effort = ChestRig->GetChestEffort();
+	}
+	else
+	{
+		bHasChestPhase = false;
+		if (BreathTimer > 0.f) { return; }
+		BreathTimer = 2.f;
+	}
 	const float V = 0.004f + 0.055f * FMath::Square(FMath::Clamp((Effort - 0.05f) / 0.6f, 0.f, 1.f));
 	Play(bBreathIn ? TEXT("Body/Breath_In") : TEXT("Body/Breath_Out"), V, 0.06f);
 	if (!bBreathIn && Effort > 0.3f) { Play(TEXT("Body/Cloth"), 0.012f, 0.1f); }   // the vest rises and falls
