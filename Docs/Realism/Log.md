@@ -68,3 +68,13 @@ walls and trim ignore the player (`walk=1`), but that setting is lost when the m
 
 Careful: `import_room205.py`, `create_textures4k.py`, `create_motel_map.py` and friends don't know R5, R6 and R8 and would overwrite them. Their import scripts are kept
 in `Scripts/handoff_r5_r9/` (the R6 mesh sources only in `Saved/R6Reviews`). Two changed instances are in git-ignored `Content/Textures4K/Motel`; originals in `Saved/R8Reviews`.
+
+## Round 2 test (2026-12-12 evening)
+
+Bar raised to "AAA game with true photorealism, judged close up". Environment 34, shooting 19, physics 18, **overall 24**; 296 findings in [Round_2_Findings.md](Round_2_Findings.md).
+
+- New: the test bot reads its route from `Scripts/playtest_routes/*.txt` (format in `_format.txt`); `Scripts/route_sheets.py` makes the contact sheets. Tours: `range_env`, `motel_env`, `range_shoot`, `motel_shoot`, `range_move`, `motel_room`, `range_extra`, `motel_extra`.
+- Fixed while testing: door 205 (walkable), room 205's solid walls (shots, aim, weapon light), hits through a hand, the suspect's second hand dropping early. The game logs `camera inside <part>` if a level part is solid where the player stands.
+- The other agent's R2-R9 changes were filmed and measured: kept. Range 87 fps average (68 lowest), motel 73 (43 lowest, round 2 lowest was 59 before: look into it). The new bedspread's pattern reads as blisters (E2-10): redo, not undo.
+- Automation tests: 67 of 67 pass (`Automation RunTests LiveFeed`).
+
