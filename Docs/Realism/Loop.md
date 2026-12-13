@@ -10,6 +10,8 @@ Each round a fresh tester, harsher than the last, scores the game as a photoreal
 - every category (environment, shooting, bodies and physics) is at least 80,
 - no finding of severity 4 or 5 is open (5 = breaks the illusion at once, 4 = plain to any viewer, 3 = seen when looking, 2 = small, 1 = nitpick).
 
+**Accepted exception (owner, 2026-12-13):** aiming down sights, with its move to the eye line and zoom, stays and has priority. It is the only thing that may differ from a real body camera. Testers judge how well it works (clear sights, shots land where they point), not that it exists.
+
 The loop stops early only if two rounds together gain under 2 points, with a list of what blocks it. Every fix is checked on film in the game, not only compiled.
 Testers score what the frames show, never what was promised. Scores are reported as given.
 
