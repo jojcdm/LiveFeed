@@ -2,6 +2,17 @@
 
 Each round: the bot plays both levels (`Scripts/realism_round.ps1`), a fresh tester compares the captures with real footage and writes `Round_<N>_Findings.md`, a set of fixers each take one area, then everything is rebuilt and played again. Scores, fixes and commits per round are in `Log.md`.
 
+## When the game passes (set 2026-12-13)
+
+Each round a fresh tester, harsher than the last, scores the game as a photorealistic AAA title. It passes when, **two rounds in a row**:
+
+- overall is at least 85 of 100,
+- every category (environment, shooting, bodies and physics) is at least 80,
+- no finding of severity 4 or 5 is open (5 = breaks the illusion at once, 4 = plain to any viewer, 3 = seen when looking, 2 = small, 1 = nitpick).
+
+The loop stops early only if two rounds together gain under 2 points, with a list of what blocks it. Every fix is checked on film in the game, not only compiled.
+Testers score what the frames show, never what was promised. Scores are reported as given.
+
 ## Rules for fixers
 
 1. **Goal:** a viewer should take a frame, a clip or the sound for real department bodycam footage. Real footage is the authority (`References.md`, `BWC_REFERENCE.md`, `Saved/Playtest/RealismRefs/real_bwc`). Don't copy any other game's assets, maps, UI or look.
@@ -12,4 +23,4 @@ Each round: the bot plays both levels (`Scripts/realism_round.ps1`), a fresh tes
 6. **No downloads, purchases or sign-ins.** Use what's on the disk (project content, engine content, `Content/Textures4K`, `Content/Fab`, `Content/Audio`, `Content/MetaHumans`, `Content/CitySampleVehicles`) or make it procedurally. List anything that would really need a file from Jack.
 7. **No git.** Don't commit, stash, switch branch, reset or push. The lead commits. Don't delete or overwrite files that git doesn't track, other than ones you made yourself.
 8. **Check your own work** in a capture before you report it: open the frames, compare with round N-1 and the real footage. If a change looks worse, take it out. Name captures `wip_<area>` and delete your own older ones.
-9. **Performance:** stay above 60 fps at 1280x720 in both levels on this laptop (RTX 4080 mobile).
+9. **Looks come first (owner, 2026-12-13):** when picture quality and speed pull apart, take the better picture as long as it stays playable: aim for 60 fps at 1280x720 on this laptop (RTX 4080 mobile) on mains power, and say what each costly change costs. Frame rates measured on battery don't count; write down which it was.
