@@ -169,6 +169,7 @@ public:
 	FVector GetUnobstructedMuzzle() const { return UnobstructedMuzzle; }
 	/** Where the posed gun's muzzle is this frame, after obstruction (world). */
 	FVector GetPosedMuzzle() const { return PosedMuzzle; }
+	FVector GetPosedBarrel() const { return PosedBarrel; }
 	/** Tests: hold or release the aim as the aim button does. */
 	void SetAimHeldForTest(bool bAim) { SetAimHeld(bAim); }
 	void SetMoveForTest(const FVector2D& Move, bool bSprint) { LastMoveInput = Move; bWantsSprint = bSprint; }
@@ -511,6 +512,7 @@ private:
 	float ObstructionTarget = 0.f;
 	FVector UnobstructedMuzzle = FVector::ZeroVector;
 	FVector PosedMuzzle = FVector::ZeroVector;
+	FVector PosedBarrel = FVector::ForwardVector;
 	/** Sweeps from the shoulders to the muzzle and pulls the gun back / tips it up (FLFObstruction). */
 	FTransform ApplyObstruction(const FTransform& Grip, const FTransform& BodyFrame, float DeltaSeconds);
 	void UpdateReloadMagazines(float U, float D, const FTransform& BodyFrame);

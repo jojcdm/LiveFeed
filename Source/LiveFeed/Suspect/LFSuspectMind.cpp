@@ -153,7 +153,7 @@ void FLFSuspectMind::Tick(float Dt, const FLFSuspectSenses& S)
 	// The arms. Each posture has its own ease; the second hand comes up a moment after the first.
 	const float UpTo = bUp ? 1.f : 0.f;
 	const float First = AimedFor - SurrenderAfter;
-	const bool bBoth = !bUp || First > 0.16f;
+	const bool bBoth = !bUp || !S.bGunOnHim || First > 0.16f;   // the gun leaving him must not drop the second hand early
 	UpR.To(ShieldHand > 0.f || bBoth ? UpTo : 0.f, bUp ? 6.2f : 3.5f, Dt);
 	UpL.To(ShieldHand < 0.f || bBoth ? UpTo : 0.f, bUp ? 5.6f : 3.2f, Dt);
 	Shield.To(bShield ? 1.f : 0.f, bShield ? 7.5f : 4.5f, Dt);

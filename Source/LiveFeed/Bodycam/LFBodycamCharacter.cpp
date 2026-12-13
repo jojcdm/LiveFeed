@@ -2150,6 +2150,7 @@ FTransform ALFBodycamCharacter::ApplyObstruction(const FTransform& InGrip, const
 	}
 	const FTransform Out = FLFObstruction::Apply(Grip, ObstructionAlpha, S->ObstructionMaxRetractCm, S->ObstructionTiltDeg, S->ObstructionInwardDeg);
 	PosedMuzzle = Out.TransformPosition(MuzzleInGrip);
+	PosedBarrel = Out.GetRotation().GetAxisY();   // grip frame: +Y along the barrel
 	return Out;
 }
 

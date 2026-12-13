@@ -264,7 +264,10 @@ bool FLFObstructionWallTest::RunTest(const FString&)
 		// The wall tuck (camera sphere trace) now usually gets there first and keeps the barrel sweep clear.
 		bPulled |= Char->GetObstructionAlpha() > 0.3f || Char->GetWallTuckAlpha() > 0.3f;
 		TestTrue(FString::Printf(TEXT("wall %.0f cm short: the muzzle stays out of the wall"), Short), M.X <= Face + 0.5f);
-		TestTrue(FString::Printf(TEXT("wall %.0f cm short: muzzle tipped up"), Short), M.Z > Free.Z);
+		// The barrel itself, not the muzzle's height: the tuck also draws the gun down and back towards the chest.
+		const float TipDeg = float(Char->GetPosedBarrel().Rotation().Pitch);
+		AddInfo(FString::Printf(TEXT("wall %.0f cm short: barrel %.1f deg up, muzzle %.1f cm over its free height, tuck %.2f"), Short, TipDeg, M.Z - Free.Z, Char->GetWallTuckAlpha()));
+		TestTrue(FString::Printf(TEXT("wall %.0f cm short: barrel tipped up"), Short), TipDeg > 10.f);
 		Wall->Destroy();
 	}
 	if (bAny)
