@@ -1,0 +1,92 @@
+spawn wait 3
+*lot_still at -250 -2100 100 58 0 3
+lot_ground see 200 -1500 100 260 -1440 0 1
+puddle_near see 400 -1200 100 520 -1130 0 1
+stripe see 520 -900 100 560 -800 0 1
+kerb see 300 -330 100 340 -220 5 1
+under_car see 250 -1080 100 250 -850 10 1
+car_wheel see 40 -850 100 170 -840 30 1
+car_plate see 250 -1020 100 250 -910 80 1
+car_side see 20 -690 100 170 -700 110 1
+car_glass see 60 -640 100 180 -680 130 1
+car_interior see 120 -650 100 250 -690 110 1
+car_front see 250 -380 100 250 -480 70 1
+pickup see 850 -1120 100 850 -930 100 1
+pickup_side see 620 -700 100 770 -700 100 1
+sedan2 see 1000 -900 100 1120 -780 70 1
+suv see 1560 -800 100 1680 -750 100 1
+facade see 700 -700 100 700 0 200 1.5
+door101 see 130 -110 115 87 3 130 1
+door101_handle see 130 -75 115 124 3 102 1
+window see 280 -120 115 280 0 150 1
+ac_unit see 290 -120 115 285 0 60 1
+wall_lower see 440 -80 115 440 3 120 1
+walk_floor see 560 -95 115 640 -95 15 1
+ceil_fluo see 110 -95 115 210 -95 270 1
+post see 420 -90 115 420 -190 120 1
+soda see 1330 -215 115 1440 -215 112 1
+soda_close see 1380 -215 115 1440 -215 120 1
+ice see 1330 -115 115 1440 -115 110 1
+lampbase see 0 -1350 100 -150 -1350 10 1
+lamphead see 100 -1350 100 -150 -1230 800 1.5
+*rain_lamp at 100 -1350 100 152 35 3
+dumpster see 2250 -1560 100 2250 -1265 90 1
+dumpster_close see 2180 -1420 100 2200 -1330 80 1
+dumpster_ground see 2160 -1480 100 2150 -1380 0 1
+road see 600 -2850 100 900 -3450 0 1
+kerb_road see 300 -2880 100 360 -2980 0 1
+gas_station see -900 -3300 100 -1500 -4700 200 1.5
+diner see 2300 -3500 100 2500 -4800 250 1.5
+diner_near see 2400 -4350 100 2600 -4800 150 1
+tree see 900 -2600 100 1600 -2900 250 1
+scrub see -60 -2650 100 -77 -2814 10 1
+sky at 900 -1500 100 -90 45 1.5
+roofline see 300 -600 100 330 -187 600 1
+side_wall see -250 400 100 -10 405 200 1
+back_lot at -700 900 100 45 0 1
+far_east at 2900 -1200 100 10 0 1
+stair see -700 -90 100 -300 -60 150 1
+stair_side see -300 -350 100 -200 -60 130 1
+stair_under see -60 -330 100 -120 -60 60 1
+*stairs_up at -560 -90 100 0 0 0.5
+*stairs_climb walk 5
+walkway at 150 -95 400 0 0 1
+rail see 300 -100 400 340 -185 390 1
+deck_floor see 560 -95 400 650 -95 302 1
+deck_out at 700 -120 400 -90 -12 1
+door_up see 900 -90 400 890 3 430 1
+door205 at 1460 -90 400 0 -6 0.6
+*door_push walk 3
+room_entry wait 1
+room_bed see 1800 -280 400 1910 -120 350 1
+room_pillow see 1850 -190 400 1910 -50 365 1
+room_quilt see 1790 -230 400 1860 -200 330 1
+room_night see 2040 -160 400 2022 -40 370 1
+room_lamp see 2040 -130 400 2025 -37 405 1
+room_tv see 1930 -230 400 1935 -360 420 1
+room_dresser see 1990 -250 400 1960 -354 370 1
+room_table see 1760 -270 400 1686 -328 375 1
+room_chair see 1860 -270 400 1790 -355 330 1
+room_ptac see 1740 -260 400 1634 -288 336 1
+room_curtain see 1740 -200 400 1632 -277 450 1
+room_wallpaper see 1880 -90 400 1850 -13 450 1
+room_picture see 1900 -110 400 1912 -14 464 1
+room_ceiling see 1900 -250 400 1950 -200 575 1
+room_carpet see 1760 -180 400 1760 -230 301 1
+room_corner see 2030 -300 400 2090 -385 320 1
+room_closet see 2230 -110 400 2352 -88 420 1
+room_trash see 2230 -110 400 2316 -51 330 1
+room_smoke see 1800 -220 400 1872 -164 573 1
+room_lightoff light 0 1.5
+*room_dark at 1660 -90 400 -30 -5 2
+room_lighton light 1 1
+bath_door see 2030 -260 400 2110 -260 400 1
+bath_wide at 2135 -260 400 -35 -10 1
+bath_sink see 2140 -290 400 2140 -370 385 1
+bath_mirror see 2140 -300 400 2140 -380 455 1
+bath_toilet see 2240 -260 400 2253 -353 340 1
+bath_tub see 2230 -280 400 2340 -311 345 1
+bath_curtain see 2220 -290 400 2308 -311 420 1
+bath_tile see 2180 -310 400 2205 -387 370 1
+bath_floor see 2200 -240 400 2230 -300 301 1
+bath_ceiling see 2200 -200 400 2212 -290 575 1

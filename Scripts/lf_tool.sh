@@ -27,5 +27,7 @@ case "$cmd" in
     echo "exit $?"; grep -E "LogPython: Error|LogPython: Warning|LIVE FEED|Fatal|LogMaterial: Error|Failed to compile|error X" <(tail -n +1 "$ROOT/Saved/Logs/lf_py.log") | sed 's/^\[[^]]*\]\[[^]]*\]//' | tail -40 ;;
   capture)
     powershell -ExecutionPolicy Bypass -File Scripts/realism_round.ps1 -Round "$1" -Level "$2" -Skip "${3:-perf,audio}" ;;
+  route)   # <name> <range|motel> <route> [Skip] [size]
+    powershell -ExecutionPolicy Bypass -File Scripts/realism_round.ps1 -Round "$1" -Level "$2" -Route "$3" -Skip "${4:-perf,audio}" -Size "${5:-1920x1080}" ;;
   *) echo "unknown: $cmd"; exit 2 ;;
 esac

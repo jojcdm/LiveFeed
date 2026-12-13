@@ -1,0 +1,25 @@
+spawn wait 3
+van see 1560 -1080 100 1750 -850 90 1
+van_side see 1480 -700 100 1660 -700 100 1
+lotman see 2300 -1600 100 2420 -1420 130 1
+lotman_face see 2350 -1500 100 2420 -1420 155 1
+*lotman_idle wait 3
+aim aim 1 1.5
+lotman_on suspect 125 0.6
+*lotman_hits fire 5 3
+*lotman_fall wait 4
+aimoff aim 0 0.5
+*lotman_walk walk 1
+lotman_body look -50 1
+puddle_wide see 1100 -1150 100 1500 -1250 0 1
+*puddle_walk walk 3
+bluebird_sign see 350 -2500 100 -650 -2500 400 1.5
+glass_door see 1480 -300 115 1620 -300 150 1
+light205 light 0 1
+*lot_nolight at 700 -1600 100 90 0 2
+*lot_nolight_walk walk 3
+lighton light 1 1
+bed_side see 1760 -210 400 1840 -180 330 1
+*bed_into see 1850 -250 400 1900 -120 360 0.6
+*bed_push walk 2
+bath_night see 2160 -240 400 2230 -330 350 1

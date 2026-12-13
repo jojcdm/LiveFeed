@@ -2,29 +2,34 @@
 #   powershell -ExecutionPolicy Bypass -File Scripts\realism_round.ps1 -Round 0 [-Level range|motel|both] [-Skip perf,audio]
 # Output: Saved\Playtest\Realism_R<N>\<level>\ : frames\<step>_<name>_<k>.png (same name = same moment every round),
 # clips\<step>.mp4 (30 fps), sheet_N.jpg (all non-clip frames), log.txt, audio.wav, perf.txt.
-param([string]$Round = "0", [ValidateSet("range", "motel", "both")][string]$Level = "both", [string]$Skip = "", [int]$TimeoutSec = 900)
+param([string]$Round = "0", [ValidateSet("range", "motel", "both")][string]$Level = "both", [string]$Skip = "", [int]$TimeoutSec = 900,
+  [string]$Route = "", [string]$Size = "1280x720")   # -Route x: plays Scripts\playtest_routes\x.txt (use -Level range or motel) into Realism_R<N>\x
 $root = Split-Path -Parent $PSScriptRoot
 $exe = "C:\Users\jjack\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor.exe"
 $ff = (Get-Command ffmpeg -ErrorAction SilentlyContinue).Source
 $shots = Join-Path $root "Saved\Screenshots"
 function Invoke-Game([string]$Map, [string]$LogName, [string]$Switches, [string]$Cmds) {
-  $argLine = "`"$root\LiveFeed.uproject`" $Map -game -windowed -ResX=1280 -ResY=720 -nosplash -unattended -RenderOffscreen -FixedSeed -log=$LogName $Switches -ExecCmds=`"$Cmds`""
+  $argLine = "`"$root\LiveFeed.uproject`" $Map -game -windowed -ResX=$w -ResY=$h -nosplash -unattended -RenderOffscreen -FixedSeed -log=$LogName $Switches -ExecCmds=`"$Cmds`""
   $p = Start-Process $exe -ArgumentList $argLine -PassThru
   if (-not $p.WaitForExit($TimeoutSec * 1000)) { $p.Kill(); Write-Output "killed after $TimeoutSec s" }
   return
 }
+$w, $h = $Size -split "x"
 $levels = if ($Level -eq "both") { @("range", "motel") } else { @($Level) }
 foreach ($lv in $levels) {
   $map = @{ range = "/Game/LiveFeed/Maps/Lvl_Range"; motel = "/Game/LiveFeed/Maps/Lvl_Motel_Slice" }[$lv]
   $mode = @{ range = 1; motel = 2 }[$lv]
-  $dest = Join-Path $root "Saved\Playtest\Realism_R$Round\$lv"
+  $extra = ", lf.PlaytestShotSize $Size"
+  $sub = $lv
+  if ($Route) { $extra += ", lf.PlaytestRoute $Route"; $sub = $Route }
+  $dest = Join-Path $root "Saved\Playtest\Realism_R$Round\$sub"
   if (Test-Path $dest) { Move-Item $dest ($dest + "_old_" + (Get-Date -Format yyyyMMdd_HHmmss)) }
   $frames = Join-Path $dest "frames"; $clips = Join-Path $dest "clips"
   New-Item -ItemType Directory -Force $frames, $clips | Out-Null
   # 1. Stills and clips, fixed 30 fps, no sound.
   $start = Get-Date
   $log = Join-Path $root "Saved\Logs\rr_$lv.log"
-  Invoke-Game $map "rr_$lv.log" "-NoSound -UseFixedTimeStep -FPS=30" "t.MaxFPS 30, lf.Playtest $mode"
+  Invoke-Game $map "rr_$lv.log" "-NoSound -UseFixedTimeStep -FPS=30" "t.MaxFPS 30$extra, lf.Playtest $mode"
   $lines = Select-String -Path $log -Pattern "CAPTURE |Error:|Ensure|Fatal" | ForEach-Object { $_.Line }
   $lines | Set-Content (Join-Path $dest "log.txt")
   $names = @($lines | ForEach-Object { if ($_ -match 'CAPTURE shot \d+ = (\S+)') { $Matches[1] } })
@@ -43,13 +48,13 @@ foreach ($lv in $levels) {
     $wav = Join-Path $root "Saved\BouncedWavFiles\lf_playtest.wav"
     $startA = Get-Date
     $audioMode = if ($env:LF_AUDIO_MODE) { [int]$env:LF_AUDIO_MODE } else { 1 }
-    Invoke-Game $map "rr_${lv}_audio.log" "-UseFixedTimeStep -FPS=30 -ini:Engine:[Audio]:AudioMixerModuleName=NonRealtimeAudioRenderer,[Audio]:UnfocusedVolumeMultiplier=1.0" "t.MaxFPS 30, lf.PlaytestShots 0, lf.PlaytestAudio $audioMode, lf.Playtest $mode"
+    Invoke-Game $map "rr_${lv}_audio.log" "-UseFixedTimeStep -FPS=30 -ini:Engine:[Audio]:AudioMixerModuleName=NonRealtimeAudioRenderer,[Audio]:UnfocusedVolumeMultiplier=1.0" "t.MaxFPS 30, lf.PlaytestShots 0, lf.PlaytestAudio $audioMode$extra, lf.Playtest $mode"
     if ((Test-Path $wav) -and (Get-Item $wav).LastWriteTime -gt $startA) { Move-Item $wav (Join-Path $dest "audio.wav") -Force } else { Write-Output "$lv : no audio file" }
     Select-String -Path (Join-Path $root "Saved\Logs\rr_${lv}_audio.log") -Pattern "CAPTURE (step|impact|audio|beep|sound)" | ForEach-Object { $_.Line } | Set-Content (Join-Path $dest "audio_log.txt")
   }
   # 3. Real time, uncapped, no screenshots: frame rate and hitches.
   if ($Skip -notmatch "perf") {
-    Invoke-Game $map "rr_${lv}_perf.log" "-NoSound" "t.MaxFPS 0, r.VSync 0, lf.PlaytestShots 0, lf.Playtest $mode"
+    Invoke-Game $map "rr_${lv}_perf.log" "-NoSound" "t.MaxFPS 0, r.VSync 0, lf.PlaytestShots 0$extra, lf.Playtest $mode"
     Select-String -Path (Join-Path $root "Saved\Logs\rr_${lv}_perf.log") -Pattern "playtest perf" | ForEach-Object { $_.Line -replace '^.*CAPTURE ', '' } | Set-Content (Join-Path $dest "perf.txt")
   }
 }

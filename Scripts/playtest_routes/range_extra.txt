@@ -1,0 +1,31 @@
+spawn wait 3
+paper_aim see 120 -225 100 300 -225 130 0.6
+aim aim 1 1
+*paper_shoot fire 6 3
+aimoff aim 0 0.5
+paper_holes see 215 -225 100 300 -225 130 1
+paper_edge see 270 -330 100 300 -225 130 1
+paper_back see 390 -225 100 300 -225 130 1
+stand see 220 -225 100 300 -225 8 1
+block_aim see 1300 300 100 1300 450 130 0.6
+aim2 aim 1 0.8
+*block_shoot fire 4 2
+block_holes see 1300 385 100 1300 450 130 1
+block_low see 1300 360 100 1330 450 20 1
+post_aim see 200 -120 100 300 -250 60 0.6
+*post_shoot fire 2 2
+post_holes see 240 -180 100 300 -250 60 1
+aimoff2 aim 0 0.5
+fallen see 2100 225 100 2500 225 120 1
+*backstop fire 4 3
+back_close see 2600 0 100 2780 0 120 1
+deflector see 2450 0 100 2650 0 260 1
+sus_near see 520 75 100 630 75 150 1
+sus_torso see 540 75 100 630 75 115 1
+sus_legs see 530 75 100 630 75 30 1
+gunlook at 1300 0 100 0 0 0.6
+*draw_hold holster 2
+*redraw holster 2
+*aim_turn aim 1 1
+*aim_sweep turn 70 0 1.2
+*aim_back turn -70 0 0.5

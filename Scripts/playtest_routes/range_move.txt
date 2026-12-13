@@ -1,0 +1,53 @@
+# Falls and bodies, then movement with the view level.
+spawn wait 3
+sus at 330 75 100 0 0 0.6
+aim aim 1 1.5
+*head_on suspect 158 1
+*head_shot fire 1 1
+*head_fall wait 4
+aimoff aim 0 0.5
+*body_walk walk 1.2
+body_top look -50 1
+body_left see 640 -60 100 660 75 10 1
+body_right see 640 210 100 660 75 10 1
+body_feet see 800 75 100 680 75 10 1
+body_face see 600 20 100 650 75 10 1
+aim2 aim 1 0.8
+*body_shot fire 3 2
+aimoff2 aim 0 0.5
+*body_push walk 2
+body_moved look -60 1
+level at 1000 0 100 0 0 0.8
+*jump jump 1.5
+*jump2 jump 1.5
+*walk walk 3
+*walk_stop wait 1
+*strafe walk 2 0 1
+*back walk 2 -1 0
+turnaround at 2400 0 100 180 0 0.6
+*sprint sprint 4
+*sprint_stop wait 1.2
+*spin turn 180 0 1
+*spin_back turn -180 0 0.6
+*crouch crouch 1 1.2
+*crouch_walk walk 2
+*stand crouch 0 1.2
+*lean_r lean 1 1.2
+*lean_l lean -1 1.2
+lean_0 lean 0 0.6
+aim3 aim 1 1
+*aim_walk walk 2
+*aim_strafe walk 1.5 0 1
+wall at 1400 330 100 90 0 0.6
+*gun_wall walk 1.5
+aimoff3 aim 0 0.5
+*wall_sprint_at at 1400 -100 100 90 0 0.5
+*wall_sprint sprint 2.5
+stand_at at 1250 75 100 0 0 0.5
+*target_bump walk 2.5
+shelf_at at -200 75 100 0 0 0.6
+*shelf_bump walk 1.5
+*shelf_jump jump 1.5
+brass_at at 120 -75 100 180 -60 1
+*brass_kick walk 2
+reset_at at 100 75 100 0 0 0.5

@@ -12,6 +12,8 @@
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "RHI.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 
 static TAutoConsoleVariable<int32> CVarLFPlaytest(TEXT("lf.Playtest"), 0,
 	TEXT("Scripted playtest with screenshots: 1 = Lvl_Range, 2 = Lvl_Motel_Slice, 0 = off."));
@@ -25,9 +27,14 @@ static TSharedPtr<FLFMixRecorder, ESPMode::ThreadSafe> GLFPlaytestRecorder;
 static TAutoConsoleVariable<int32> CVarLFPlaytestShots(TEXT("lf.PlaytestShots"), 1,
 	TEXT("0 = play the route without screenshots (the real-time performance pass)."));
 
+static TAutoConsoleVariable<FString> CVarLFPlaytestRoute(TEXT("lf.PlaytestRoute"), TEXT(""),
+	TEXT("A route file (Scripts/playtest_routes/<name>.txt) to play instead of the built-in one, with lf.Playtest on. See _format.txt there."));
+static TAutoConsoleVariable<FString> CVarLFPlaytestShotSize(TEXT("lf.PlaytestShotSize"), TEXT("1280x720"),
+	TEXT("Size of the playtest screenshots."));
+
 namespace LFPlaytest
 {
-	enum class EAct : uint8 { Wait, Teleport, Move, Turn, Fire, Aim, Sight, Reload, Light, RoomLights, Crouch, Look, Lean, AimAtSuspect, Quit };
+	enum class EAct : uint8 { Wait, Teleport, Move, Turn, Fire, Aim, Sight, Reload, Light, RoomLights, Crouch, Look, Lean, AimAtSuspect, Quit, Jump, Holster, Command };
 
 	struct FStep
 	{
@@ -39,6 +46,8 @@ namespace LFPlaytest
 		FVector2D Move = FVector2D::ZeroVector;
 		bool bFlag = false;      // sprint / on / held
 		int32 Count = 0;         // shots
+		bool bClip = false;      // route files: film every frame
+		FString Text;            // Command
 	};
 
 	FStep At(const TCHAR* N, const FVector& L, const FRotator& R) { FStep S{ N, EAct::Teleport, 0.6f }; S.Loc = L; S.Rot = R; return S; }
@@ -57,6 +66,69 @@ namespace LFPlaytest
 			TEXT("lean_left"), TEXT("suspect_shoot"), TEXT("suspect_down"), TEXT("walkway_walk"), TEXT("room_suspect_shoot"), TEXT("room_suspect_down"),
 			TEXT("lot_idle"), TEXT("range_idle") };
 		return Clips.Contains(Name);
+	}
+	/** One step a line: "name action numbers...". A name starting with * is filmed at every frame. Returns no steps if a line is wrong. */
+	TArray<FStep> LoadRoute(const FString& RouteName)
+	{
+		static TArray<TUniquePtr<FString>> Names;   // the steps point at their names
+		TArray<FStep> Out;
+		TArray<FString> Lines;
+		const FString File = FPaths::ProjectDir() / TEXT("Scripts/playtest_routes") / RouteName + TEXT(".txt");
+		FFileHelper::LoadFileToStringArray(Lines, *File);
+		for (int32 L = 0; L < Lines.Num(); ++L)
+		{
+			FString Line = Lines[L];
+			int32 Hash = INDEX_NONE;
+			if (Line.FindChar(TEXT('#'), Hash)) { Line.LeftInline(Hash); }
+			TArray<FString> W;
+			Line.ParseIntoArrayWS(W);
+			if (W.Num() == 0) { continue; }
+			const auto N = [&W](int32 I, float Default = 0.f) { return W.IsValidIndex(I) ? FCString::Atof(*W[I]) : Default; };
+			FStep S{ TEXT(""), EAct::Wait, 1.f };
+			S.bClip = W[0].RemoveFromStart(TEXT("*"));
+			Names.Add(MakeUnique<FString>(W[0]));
+			S.Name = **Names.Last();
+			const FString Do = W.IsValidIndex(1) ? W[1].ToLower() : TEXT("");
+			if (Do == TEXT("at") && W.Num() >= 7)   // x y z yaw pitch [seconds]
+			{
+				S.Act = EAct::Teleport; S.Loc = FVector(N(2), N(3), N(4)); S.Rot = FRotator(N(6), N(5), 0.f); S.Seconds = N(7, 0.6f);
+			}
+			else if (Do == TEXT("see") && W.Num() >= 8)   // x y z, looking at tx ty tz [seconds]
+			{
+				S.Act = EAct::Teleport; S.Loc = FVector(N(2), N(3), N(4)); S.Seconds = N(8, 1.f);
+				S.Rot = (FVector(N(5), N(6), N(7)) - (S.Loc + FVector(0.f, 0.f, 45.f))).Rotation();   // the camera sits on the chest
+			}
+			else if (Do == TEXT("wait")) { S.Seconds = N(2, 1.f); }
+			else if (Do == TEXT("walk") || Do == TEXT("sprint")) { S.Act = EAct::Move; S.Seconds = N(2, 1.f); S.Move = FVector2D(N(4), N(3, 1.f)); S.bFlag = Do == TEXT("sprint"); }   // seconds [forward right]
+			else if (Do == TEXT("turn")) { S.Act = EAct::Turn; S.Rot = FRotator(N(3), N(2), 0.f); S.Seconds = N(4, 1.f); }   // yaw pitch seconds
+			else if (Do == TEXT("look")) { S.Act = EAct::Look; S.Rot = FRotator(N(2), 0.f, 0.f); S.Seconds = N(3, 1.f); }   // pitch seconds
+			else if (Do == TEXT("fire")) { S.Act = EAct::Fire; S.Count = FMath::Max(1, FMath::RoundToInt(N(2, 1.f))); S.Seconds = S.Count / FMath::Max(N(3, 4.f), 0.1f) + 1.2f; }   // shots rate
+			else if (Do == TEXT("suspect")) { S.Act = EAct::AimAtSuspect; S.Loc.Z = N(2, 125.f); S.Seconds = N(3, 1.f); }   // height seconds
+			else if (Do == TEXT("lean")) { S.Act = EAct::Lean; S.Move = FVector2D(N(2), 0.f); S.Seconds = N(3, 1.f); }
+			else if (Do == TEXT("jump")) { S.Act = EAct::Jump; S.Seconds = N(2, 1.f); }
+			else if (Do == TEXT("holster")) { S.Act = EAct::Holster; S.Seconds = N(2, 1.5f); }
+			else if (Do == TEXT("reload")) { S.Act = EAct::Reload; S.Seconds = N(2, 3.f); }
+			else if (Do == TEXT("end")) { S.Act = EAct::Quit; S.Seconds = 0.5f; }
+			else if (Do == TEXT("cmd"))
+			{
+				S.Act = EAct::Command; S.Seconds = 0.4f;
+				for (int32 I = 2; I < W.Num(); ++I) { S.Text += (I > 2 ? TEXT(" ") : TEXT("")) + W[I]; }
+			}
+			else if (Do == TEXT("aim") || Do == TEXT("sight") || Do == TEXT("light") || Do == TEXT("roomlights") || Do == TEXT("crouch"))   // 0|1 [seconds]
+			{
+				S.Act = Do == TEXT("aim") ? EAct::Aim : Do == TEXT("sight") ? EAct::Sight : Do == TEXT("light") ? EAct::Light : Do == TEXT("crouch") ? EAct::Crouch : EAct::RoomLights;
+				S.bFlag = N(2, 1.f) > 0.5f; S.Seconds = N(3, 1.f);
+			}
+			else
+			{
+				UE_LOG(LogTemp, Error, TEXT("CAPTURE route %s line %d not understood: %s"), *File, L + 1, *Lines[L]);
+				return {};
+			}
+			Out.Add(S);
+		}
+		if (Out.Num() > 0 && Out.Last().Act != EAct::Quit) { Out.Add(FStep{ TEXT("end"), EAct::Quit, 0.5f }); }
+		UE_LOG(LogTemp, Display, TEXT("CAPTURE route %s: %d steps"), *File, Out.Num());
+		return Out;
 	}
 	FStep Wait(const TCHAR* N, float Sec) { return FStep{ N, EAct::Wait, Sec }; }
 
@@ -202,7 +274,16 @@ void ALFBodycamCharacter::TickPlaytest(float DeltaSeconds)
 	{
 		return;
 	}
-	const TArray<FStep>& Steps = Mode == 2 ? Motel() : Range();
+	static TArray<FStep> Route;
+	static FString RouteLoaded;
+	const FString RouteName = CVarLFPlaytestRoute.GetValueOnGameThread();
+	if (!RouteName.IsEmpty() && RouteName != RouteLoaded)
+	{
+		RouteLoaded = RouteName;
+		Route = LoadRoute(RouteName);
+		if (Route.Num() == 0) { Route.Add(FStep{ TEXT("end"), EAct::Quit, 0.5f }); }
+	}
+	const TArray<FStep>& Steps = !RouteName.IsEmpty() ? Route : Mode == 2 ? Motel() : Range();
 	if (PlaytestTime == 0.f && CVarLFPlaytestAudio.GetValueOnGameThread() > 0)
 	{
 		GLFPlaytestRecorder = FLFMixRecorder::Start(GetWorld());
@@ -319,6 +400,15 @@ void ALFBodycamCharacter::TickPlaytest(float DeltaSeconds)
 		}
 		break;
 	}
+	case EAct::Jump:
+		if (bStart) { Input_JumpStart(); } else if (PlaytestStepTime > 0.2f) { Input_JumpStop(); }
+		break;
+	case EAct::Holster:
+		if (bStart) { Input_Holster(); }
+		break;
+	case EAct::Command:
+		if (bStart) { PC->ConsoleCommand(S.Text); }
+		break;
 	case EAct::Quit:
 		if (PlaytestStepTime >= S.Seconds)
 		{
@@ -347,7 +437,7 @@ void ALFBodycamCharacter::TickPlaytest(float DeltaSeconds)
 	}
 	// A frame every lf.PlaytestFrameSeconds once the level has settled; every frame in the motion clips. Names carry the
 	// step and the count inside it, so the same name is the same moment in every round.
-	const float Every = IsClip(S.Name) ? 0.f : CVarLFPlaytestFrame.GetValueOnGameThread();
+	const float Every = (S.bClip || (RouteName.IsEmpty() && IsClip(S.Name))) ? 0.f : CVarLFPlaytestFrame.GetValueOnGameThread();
 	if (CVarLFPlaytestShots.GetValueOnGameThread() > 0 && PlaytestStep > 0 && S.Act != EAct::Quit && PlaytestTime - PlaytestLastShot >= Every - 0.001f)
 	{
 		PlaytestLastShot = PlaytestTime;
@@ -355,7 +445,7 @@ void ALFBodycamCharacter::TickPlaytest(float DeltaSeconds)
 		UE_LOG(LogTemp, Display, TEXT("CAPTURE shot %d = %s (t=%.2f loc=%s rot=%s)"), PlaytestShot, *Name, PlaytestTime,
 			*GetActorLocation().ToCompactString(), *PC->GetControlRotation().ToCompactString());
 		++PlaytestShot;
-		PC->ConsoleCommand(TEXT("HighResShot 1280x720"));
+		PC->ConsoleCommand(TEXT("HighResShot ") + CVarLFPlaytestShotSize.GetValueOnGameThread());
 	}
 
 	if (PlaytestStepTime >= S.Seconds && S.Act != EAct::Quit)

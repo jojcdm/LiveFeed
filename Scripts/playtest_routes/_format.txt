@@ -1,0 +1,7 @@
+# Route files for the test bot (lf.PlaytestRoute). Run one:  Scripts/lf_tool.sh route <round name> <range|motel> <route> ["" for sound too] [1920x1080]
+# One step a line:  name action numbers   A name starting with * is filmed at 30 fps; others get a picture every 0.25 s. # starts a comment.
+#   at x y z yaw pitch [sec]         put the officer there            see x y z tx ty tz [sec]   the same, looking at a point
+#   walk sec [forward right]         sprint sec [forward right]       turn yaw pitch sec         look pitch sec
+#   aim 0|1 [sec]   sight 0|1   light 0|1   crouch 0|1   roomlights 0|1 (range: toggles)   lean -1|0|1 sec   holster sec   jump sec   reload sec
+#   fire shots [per second]          suspect height sec (turn to the nearest living one)      cmd console command      wait sec
+# Standing height z: range 100, motel lot 100, upper floor and room 205 400. Objects and positions: Saved/Playtest/objects_*.txt

@@ -1,0 +1,89 @@
+spawn wait 3
+*holster holster 2
+*draw holster 2
+booth at -120 -75 100 0 0 1
+*gun_idle wait 2
+gun_down look -35 1
+gun_level look 0 1
+*aim_in aim 1 1
+*hip_slow fire 3 1.5
+*hip_fast fire 6 6
+*sight_in sight 1 1
+*sight_slow fire 3 1.5
+*to_lock fire 12 5
+*lock_hold wait 1
+*reload_lock reload 3.5
+*sight_one fire 1 1
+*reload_tac reload 3.5
+*sight_out sight 0 1
+brass_floor look -70 1
+holes see 210 -75 100 300 -75 130 1
+holes_close see 250 -75 100 300 -75 130 1
+block see 560 340 100 600 450 130 0.6
+*block_shoot fire 3 2
+block_holes see 590 390 100 600 450 125 1
+floor_aim see 560 0 100 700 0 0 0.6
+*floor_shoot fire 3 2
+floor_marks see 630 0 100 700 0 0 1
+wood_aim see 200 -75 100 300 -75 20 0.6
+*wood_shoot fire 3 2
+wood_holes see 250 -75 100 300 -75 15 1
+divider_aim see -60 70 100 -60 3 120 0.6
+*divider_shoot fire 2 2
+divider_holes wait 1
+ceil_aim see 400 0 100 600 0 320 0.6
+*ceil_shoot fire 2 2
+reload_mid reload 3
+dark roomlights 0 3
+dark_at at 100 0 100 0 0 1
+*dark_flash_lit fire 3 2
+dark_lightoff light 0 1.5
+*dark_flash fire 3 2
+dark_lighton light 1 1
+lights roomlights 1 3
+aimoff aim 0 0.6
+sus at 330 75 100 0 0 0.6
+sus_face suspect 150 1
+*sus_idle wait 3
+sus_near see 500 75 100 630 75 150 1
+sus_hands see 520 75 100 630 75 95 1
+sus_feet see 500 75 100 630 75 5 1
+sus_side see 630 200 100 630 75 120 1
+sus_back see 760 75 100 630 75 130 1
+sus_at at 330 75 100 0 0 0.5
+*sus_aim aim 1 2.5
+sus_on suspect 125 0.6
+*sus_hit1 fire 1 1
+*sus_react wait 1.5
+sus_on2 suspect 120 0.4
+*sus_hits fire 4 3
+*sus_fall wait 4
+sus_aimoff aim 0 0.6
+*sus_walkup walk 1.6
+body look -50 1
+body_side see 640 190 100 630 75 10 1
+body_close see 600 -10 100 640 70 15 1
+body_shoot_aim aim 1 0.6
+*body_shot fire 2 2
+*body_kick walk 1.5
+body_after look -60 1
+aimoff2 aim 0 0.5
+*jump jump 1.5
+*sprint sprint 3
+*stop wait 1
+*crouch crouch 1 1.5
+*crouch_walk walk 2
+*stand crouch 0 1.2
+*lean_r lean 1 1.2
+*lean_l lean -1 1.2
+lean_0 lean 0 0.6
+wall at 1400 330 100 90 0 0.5
+*wall_bump walk 1.5
+*wall_slide walk 1.5 0.5 1
+feet_at at 1400 0 100 0 0 0.5
+feet look -70 1
+*feet_walk walk 2
+*feet_strafe walk 1.5 0 1
+vault_at at -200 75 100 0 0 0.6
+*vault_run walk 1
+*vault jump 2

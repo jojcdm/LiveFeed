@@ -1,0 +1,42 @@
+spawn wait 3
+overview_back at -520 0 100 0 0 1
+bench see -480 -175 100 -575 -175 60 1
+bench_wall see -500 -175 100 -590 -175 150 1
+boxes see -480 -60 100 -570 -60 60 1
+cabinet see -470 -400 100 -560 -402 110 1
+bin see -480 -322 100 -566 -322 40 1
+clock see -450 70 100 -598 70 235 1
+door_side see -450 250 100 -598 300 130 1
+rear_right see -450 380 100 -598 440 60 1
+floor_back see -380 0 100 -330 0 0 1
+ceiling see -300 0 100 -150 0 320 1
+fixture_close see -260 0 100 -150 0 318 1
+booth see -230 -75 100 -20 -75 90 1
+shelf_close see -70 -75 100 -15 -75 95 1
+divider_close see -70 -70 100 -60 -3 120 1
+divider_foot see -190 -60 100 -141 0 5 1
+mat_close see -160 -75 100 -110 -75 0 1
+bracket see -75 -100 100 -20 -145 88 1
+downrange at 60 0 100 0 0 1
+target_close see 230 -75 100 300 -75 130 1
+target_edge see 260 -140 100 300 -75 120 1
+target_stand see 200 -75 100 300 -75 10 1
+wall_block see 600 380 100 620 450 120 1
+wall_base see 600 380 100 640 450 5 1
+wall_post see 900 380 100 960 450 130 1
+wall_grazing at 500 420 100 8 0 1
+baffle see 250 0 100 430 0 290 1
+baffle_under see 480 0 100 500 0 320 1
+floor_joint see 700 0 100 780 0 0 1
+line_paint see 640 0 100 700 0 0 1
+far_lane at 1500 0 100 0 0 1
+far_back at 2450 0 100 0 -8 1
+berm see 2640 0 100 2800 0 50 1
+far_look_back at 2400 -300 100 180 0 1
+dark_off roomlights 0 3
+dark_hold at 400 0 100 180 0 1
+*dark_turn turn 90 0 2
+dark_light_off light 0 1.5
+dark_light_on light 1 1
+dark_wall see 900 350 100 960 450 130 1
+dark_on roomlights 1 3

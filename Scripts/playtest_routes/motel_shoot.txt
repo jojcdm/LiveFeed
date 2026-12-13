@@ -1,0 +1,84 @@
+spawn wait 3
+lot at 250 -1250 100 90 0 0.6
+aim aim 1 1
+car_rear see 250 -1100 100 250 -920 80 0.6
+*car_metal fire 4 2
+car_metal_holes see 250 -1010 100 250 -920 85 1
+car_door_at see 40 -690 100 170 -700 85 0.6
+*car_door fire 3 2
+car_door_holes see 80 -690 100 170 -700 85 1
+car_glass_at see 40 -670 100 190 -690 135 0.6
+*car_glass fire 3 2
+*car_glass_after wait 1.5
+tyre_at see 40 -850 100 170 -840 35 0.6
+*tyre fire 2 2
+tyre_after wait 1
+reload1 reload 3
+puddle_at see 400 -1250 100 520 -1130 0 0.6
+*puddle_shot fire 3 2
+asphalt_at see 200 -1500 100 270 -1430 0 0.6
+*asphalt fire 2 2
+asphalt_mark wait 1
+wall_at see 440 -200 100 440 3 120 0.6
+*wall_shot fire 3 2
+wall_holes see 440 -80 115 440 3 125 1
+win_at see 280 -200 100 280 0 160 0.6
+*win_shot fire 2 2
+win_after see 280 -110 115 280 0 160 1
+soda_at see 1300 -215 115 1440 -215 120 0.6
+*soda_shot fire 3 2
+soda_after see 1370 -215 115 1440 -215 120 1
+post_at see 420 -60 115 420 -190 130 0.6
+*post_shot fire 2 2
+reload2 reload 3
+*night_flash_at at 900 -2300 100 -90 0 0.6
+*night_flash fire 3 2
+aimoff aim 0 0.5
+*jog at -250 -2100 100 58 0 0.4
+*jog_run sprint 4
+*jog_stop wait 1.2
+*jump jump 1.5
+bump_car see 250 -1080 100 250 -850 80 0.4
+*bump_car_walk walk 2
+rail_at at 700 -120 400 -90 -10 0.4
+*rail_push walk 1.5
+*rail_jump jump 1.5
+door205 at 1460 -90 400 0 -6 0.6
+*door_slow walk 2.2
+*sus_enter suspect 140 1.5
+*sus_watch wait 2
+sus_aim aim 1 2.5
+sus_on suspect 120 0.6
+*sus_one fire 1 1
+*sus_react wait 1.5
+sus_on2 suspect 118 0.4
+*sus_more fire 4 3
+*sus_fall wait 4
+*sus_walk walk 1.2
+sus_look look -50 1
+reload3 reload 3
+pillow_at see 1850 -220 400 1910 -50 365 0.6
+*pillow_shot fire 2 2
+*pillow_after wait 1
+lamp_at see 1900 -200 400 2025 -37 410 0.6
+*lamp_shot fire 2 2
+*lamp_after wait 1
+tv_at see 1920 -180 400 1936 -361 422 0.6
+*tv_shot fire 2 2
+*tv_after wait 1
+paper_at see 1860 -120 400 1830 -13 450 0.6
+*paper_shot fire 2 2
+paper_holes see 1840 -80 400 1830 -13 450 1
+reload4 reload 3
+mirror_at see 2140 -270 400 2140 -380 455 0.6
+*mirror_shot fire 2 2
+*mirror_after wait 1
+toilet_at see 2240 -240 400 2253 -353 340 0.6
+*toilet_shot fire 2 2
+toilet_after wait 1
+curtain_at see 2200 -290 400 2308 -311 420 0.6
+*curtain_shot fire 2 2
+*curtain_after wait 1
+tile_at see 2170 -300 400 2205 -387 390 0.6
+*tile_shot fire 2 2
+tile_after wait 1
