@@ -502,8 +502,8 @@ void ALFGunSmokeActor::PushBeam()
 			M->SetVectorParameterValue(TEXT("BeamPos"), At);
 			M->SetVectorParameterValue(TEXT("BeamDir"), To);
 			M->SetVectorParameterValue(TEXT("BeamSpill"), Spill);
-			M->SetScalarParameterValue(TEXT("BeamGain"), bDust ? 0.11f : 0.07f);
-			M->SetScalarParameterValue(TEXT("Torn"), bDust ? 1.f : 0.f);
+			M->SetScalarParameterValue(TEXT("BeamGain"), bDust ? DustGain : 0.07f);
+			M->SetScalarParameterValue(TEXT("Torn"), bDust && DustGain > 0.1f ? 1.f : 0.f);
 		}
 	}
 }
@@ -738,6 +738,7 @@ ALFGunSmokeActor* ULFGunSmokeSubsystem::GetDustActor()
 		if (DustActor)
 		{
 			DustActor->SetDust(true);
+			DustActor->DustGain = 0.04f;   // it rises towards the lamp: still below the lit ground behind it
 		}
 	}
 	return DustActor;
@@ -763,7 +764,7 @@ void ULFGunSmokeSubsystem::EmitImpact(const FVector& Pos, const FVector& Normal,
 		return;
 	}
 	const bool bPowder = Surface == ELFImpactSurface::Drywall || Surface == ELFImpactSurface::Glass
-		|| Surface == ELFImpactSurface::Ceramic || Surface == ELFImpactSurface::Fabric || Surface == ELFImpactSurface::Water;
+		|| Surface == ELFImpactSurface::Ceramic || Surface == ELFImpactSurface::Fabric;
 	ALFGunSmokeActor* A = bPowder ? GetPowderActor() : GetDustActor();
 	if (!A)
 	{
@@ -786,7 +787,7 @@ void ULFGunSmokeSubsystem::EmitImpact(const FVector& Pos, const FVector& Normal,
 		A->Flash(Pos + Normal.GetSafeNormal() * 4.f, GetSettings().SparkLumens * GetSettings().ImpactSparkScale * 0.5f, GetSettings().SparkSeconds * 0.7f);
 		break;
 	case ELFImpactSurface::Concrete:
-		Emit(1.1f, 1.f);
+		Emit(1.1f, 1.45f, 1.7f, 0.65f);
 		break;
 	case ELFImpactSurface::Flesh:
 		Emit(0.08f * (1.f - .95f * LF13Mist::Weight(GetWorld())), 0.3f);
@@ -796,7 +797,7 @@ void ULFGunSmokeSubsystem::EmitImpact(const FVector& Pos, const FVector& Normal,
 		A->Flash(Pos + Normal.GetSafeNormal() * 5.f, GetSettings().SparkLumens * GetSettings().ImpactSparkScale, GetSettings().SparkSeconds);
 		break;
 	case ELFImpactSurface::Rubber:
-		Emit(0.2f, 0.45f);
+		Emit(0.4f, 0.6f, 0.8f, 1.2f);
 		break;
 	case ELFImpactSurface::Paper:
 		Emit(0.15f, 0.35f);
@@ -811,7 +812,7 @@ void ULFGunSmokeSubsystem::EmitImpact(const FVector& Pos, const FVector& Normal,
 		Emit(0.1f, 0.3f);
 		break;
 	case ELFImpactSurface::Water:
-		Emit(0.7f, 0.55f, 0.35f, 1.1f);   // a tall thin jet of mist (S3-12)
+		Emit(0.08f, 0.6f, 1.8f, 0.4f);   // wet ground holds its dust: drops and grains fly (LFImpactDebris), hardly any mist
 		break;
 	case ELFImpactSurface::Wood:
 		Emit(0.5f, 0.6f);

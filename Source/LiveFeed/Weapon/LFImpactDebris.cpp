@@ -144,15 +144,15 @@ int32 FLFDebrisSim::GetBursts(ELFImpactSurface Surface, FLFDebrisBurst Out[3])
 	}
 	case ELFImpactSurface::Water:
 	{
-		// A narrow column straight up and a low crown round it.
-		FLFDebrisBurst J = Grit(ELFDebrisLook::Water, 70);
-		J.SizeMin = 0.12f; J.SizeMax = 0.45f; J.Shape = FVector(1.8f, 0.5f, 0.5f); J.SpeedMin = 120.f; J.SpeedMax = 780.f;
-		J.ConeDeg = 8.f; J.ReflectWeight = 0.12f; J.Drag = 0.9f; J.Life = 1.1f; J.SpinMax = 4.f;
+		// A few drops up and a low crown round them, with dark grains of the ground.
+		FLFDebrisBurst J = Grit(ELFDebrisLook::Water, 26);
+		J.SizeMin = 0.12f; J.SizeMax = 0.45f; J.Shape = FVector(1.8f, 0.5f, 0.5f); J.SpeedMin = 100.f; J.SpeedMax = 430.f;
+		J.ConeDeg = 24.f; J.ReflectWeight = 0.12f; J.Drag = 0.9f; J.Life = 1.1f; J.SpinMax = 4.f;
 		Out[0] = J;
 		FLFDebrisBurst K = J;
-		K.Count = 34; K.ConeDeg = 58.f; K.SpeedMin = 80.f; K.SpeedMax = 320.f; K.SizeMax = 0.4f;
+		K.Count = 18; K.ConeDeg = 58.f; K.SpeedMin = 80.f; K.SpeedMax = 320.f; K.SizeMax = 0.4f;
 		Out[1] = K;
-		Out[2] = Grit(ELFDebrisLook::Concrete, 8);
+		Out[2] = Grit(ELFDebrisLook::Rubber, 14);
 		return 3;
 	}
 	default:

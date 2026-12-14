@@ -193,7 +193,7 @@ public:
 
 	/** A bullet mark (M_ImpactDecal), set up for the material. Old marks are recycled past MaxDecals. */
 	void SpawnImpactDecal(const FVector& Pos, const FVector& Normal, const FVector& Dir, ELFBallisticMaterial Mat,
-		ELFBulletEventKind Kind);
+		ELFBulletEventKind Kind, bool bTyre = false);
 	int32 NumDecals() const { return Decals.Num(); }
 
 	static constexpr int32 MaxDecals = 160;

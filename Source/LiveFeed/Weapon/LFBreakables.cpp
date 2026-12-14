@@ -466,6 +466,7 @@ void ULFBreakablesSubsystem::OnWorldBeginPlay(UWorld& World)
 	// ring of boxes, open in the middle where the spokes are.
 	for (UStaticMeshComponent* Wheel : Wheels)
 	{
+		Wheel->SetReceivesDecals(true);
 		const FBox Box = Wheel->GetStaticMesh()->GetBoundingBox();
 		const FVector C = Box.GetCenter(), E = Box.GetExtent();
 		const int32 Axle = E.X < E.Y ? 0 : 1;   // the thin way through
@@ -482,6 +483,7 @@ void ULFBreakablesSubsystem::OnWorldBeginPlay(UWorld& World)
 			Part->SetCollisionResponseToAllChannels(ECR_Ignore);
 			Part->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
 			Part->ComponentTags.Add(TEXT("LF_Mat_Rubber"));
+			Part->ComponentTags.Add(TEXT("LF_Tyre"));
 			Part->SetupAttachment(Wheel);
 			Part->SetRelativeLocationAndRotation(C + Out * (Radius - Wall), FRotationMatrix::MakeFromXY(Out, Axle == 0 ? FVector::XAxisVector : FVector::YAxisVector).Rotator());
 			Part->RegisterComponent();

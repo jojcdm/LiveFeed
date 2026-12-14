@@ -352,7 +352,7 @@ public:
 	float ImpactSettleSpeed = 12.f;
 
 	UPROPERTY(EditAnywhere, Category="Impact")
-	FLinearColor ImpactDustColor = FLinearColor(0.75f, 0.73f, 0.69f);
+	FLinearColor ImpactDustColor = FLinearColor(0.44f, 0.39f, 0.32f);   // grey-brown: pale, it stood in the beam like a flame
 
 	/** Every impact's dust: thickness and size multipliers, and the steel spark's brightness multiplier, so hits read
 	 *  at range distances (7-25 m) through the bodycam. */
@@ -520,6 +520,8 @@ public:
 	void PushBeam();
 	/** Impact dust: torn texture and the weapon light's full light; gun smoke takes a little of it (S3-06, S3-19). */
 	void SetDust(bool bInDust) { bDust = bInDust; }
+	/** How brightly the powder answers the weapon light. */
+	float DustGain = 0.11f;
 	FLFSmokeSim& GetSim() { return Sim; }
 
 	/** Rebuilds the cards now (also called after an emit so the smoke shows in the shot's own frame). */

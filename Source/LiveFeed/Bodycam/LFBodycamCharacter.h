@@ -422,6 +422,7 @@ private:
 	float FlashlightMainCd = 0.f;
 	float FlashlightSpillCd = 0.f;
 	float FlashlightNearScale = 1.f;
+	float FlashlightHotScale = 1.f;   // the hotspot alone, lower while the beam is on somebody close
 	void SetFlashlightVisible(bool bOn);
 
 	void Input_Move(const FInputActionValue& Value);

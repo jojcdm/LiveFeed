@@ -765,7 +765,7 @@ void ALFBodycamCharacter::ApplyFlashlightSettings()
 	}
 	FlashlightMainCd = MainCd;
 	FlashlightSpillCd = SpillCd;
-	Flashlight->SetIntensity(MainCd * FlashlightNearScale);
+	Flashlight->SetIntensity(MainCd * FlashlightNearScale * FlashlightHotScale);
 	Flashlight->SetInnerConeAngle(Inner);
 	Flashlight->SetOuterConeAngle(Outer);
 	FlashlightSpill->SetIntensity(SpillCd * FlashlightNearScale);
@@ -1018,7 +1018,7 @@ void ALFBodycamCharacter::TickFlashlightNearField()
 		return;
 	}
 	const float Near = S->FlashlightNearFieldCm;
-	float Scale = 1.f;
+	float Scale = 1.f, HotScale = 1.f;
 	FlashlightHitCm = 1.0e5f;
 	if (Near > 0.f)
 	{
@@ -1096,7 +1096,9 @@ void ALFBodycamCharacter::TickFlashlightNearField()
 		if (PersonCm < MaxCm)
 		{
 			const float P2 = FMath::Square(FMath::Max(PersonCm, 1.f));
-			Scale = FMath::Min(Scale, P2 / (P2 + FMath::Square(GPersonNear >= 0.f ? GPersonNear : S->FlashlightPersonNearFieldCm)));
+			const float Person = P2 / (P2 + FMath::Square(GPersonNear >= 0.f ? GPersonNear : S->FlashlightPersonNearFieldCm));
+			Scale = FMath::Min(Scale, Person);
+			HotScale = FMath::Lerp(0.2f, 1.f, Person);   // and flatter: the core alone still burnt out a cheek
 		}
 	}
 	// Bounce: a lit patch's intensity stays about constant with distance, so its light at the hands falls as 1/d^2.
@@ -1122,12 +1124,13 @@ void ALFBodycamCharacter::TickFlashlightNearField()
 				FMath::RInterpTo(FlashlightRoomBounce->GetComponentRotation(), FlashlightHitNormal.Rotation(), bFar ? 0.f : Dt, 14.f));
 		}
 	}
-	if (!FMath::IsNearlyEqual(Scale, FlashlightNearScale, 0.002f))
+	if (!FMath::IsNearlyEqual(Scale, FlashlightNearScale, 0.002f) || !FMath::IsNearlyEqual(HotScale, FlashlightHotScale, 0.002f))
 	{
 		// Eased, so sweeping the beam off a near edge doesn't step the light.
 		FlashlightNearScale = FMath::FInterpTo(FlashlightNearScale, Scale, GetWorld()->GetDeltaSeconds(), 14.f);
 		Scale = FlashlightNearScale;
-		Flashlight->SetIntensity(FlashlightMainCd * Scale);
+		FlashlightHotScale = FMath::FInterpTo(FlashlightHotScale, HotScale, GetWorld()->GetDeltaSeconds(), 14.f);
+		Flashlight->SetIntensity(FlashlightMainCd * Scale * FlashlightHotScale);
 		FlashlightSpill->SetIntensity(FlashlightSpillCd * Scale);
 	}
 }
@@ -1305,6 +1308,7 @@ void ALFBodycamCharacter::MulticastImpactFX_Implementation(FVector_NetQuantize P
 	const ELFBallisticMaterial Mat = ELFBallisticMaterial(FMath::Min<uint8>(Material, uint8(ELFBallisticMaterial::Count) - 1));
 	const ELFBulletEventKind EventKind = ELFBulletEventKind(FMath::Min<uint8>(Kind, uint8(ELFBulletEventKind::Stop)));
 	bool bOwnHoles = false;   // a paper target draws its own
+	bool bTyre = false;
 	if (ULFGunSmokeSubsystem* Smoke = GetWorld()->GetSubsystem<ULFGunSmokeSubsystem>())
 	{
 		ELFImpactSurface Surface = ELFImpactSurface::Concrete;
@@ -1332,6 +1336,7 @@ void ALFBodycamCharacter::MulticastImpactFX_Implementation(FVector_NetQuantize P
 			GetWorld()->LineTraceSingleByChannel(Struck, FVector(Point) - FVector(Dir) * 5.f, FVector(Point) + FVector(Dir) * 2.f, ECC_Visibility, Q);
 		}
 		bOwnHoles = Cast<ALFRangeTarget>(Struck.GetActor()) != nullptr;
+		bTyre = Struck.GetComponent() && Struck.GetComponent()->ComponentHasTag(TEXT("LF_Tyre"));
 		ULFBreakablesSubsystem* Breakables = GetWorld()->GetSubsystem<ULFBreakablesSubsystem>();
 		if (EventKind == ELFBulletEventKind::Enter && Breakables && Struck.GetComponent() && !Breakables->Hit(Struck, FVector(Dir)))
 		{
@@ -1409,14 +1414,14 @@ void ALFBodycamCharacter::MulticastImpactFX_Implementation(FVector_NetQuantize P
 			}
 			const bool bUnder = Debris->IsUnderFace(FVector(Point), FVector(Normal));
 			bOwnHoles |= bUnder;
-			Debris->EmitImpact(FVector(Point), FVector(Normal), FVector(Dir), Surface, EnergyJ, bInk, !bUnder);
+			Debris->EmitImpact(FVector(Point), FVector(Normal), FVector(Dir), Surface, EnergyJ, bInk, !bUnder && !bTyre);
 		}
 	}
 	if (ULFBallisticsSubsystem* Ballistics = GetWorld()->GetSubsystem<ULFBallisticsSubsystem>())
 	{
 		if (!bOwnHoles)
 		{
-			Ballistics->SpawnImpactDecal(FVector(Point), FVector(Normal), FVector(Dir), Mat, EventKind);
+			Ballistics->SpawnImpactDecal(FVector(Point), FVector(Normal), FVector(Dir), Mat, EventKind, bTyre);
 		}
 	}
 }

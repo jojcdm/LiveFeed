@@ -640,10 +640,10 @@ ELFBallisticMaterial ULFBallisticsSubsystem::Classify(const FHitResult& Hit)
 // Bullet marks
 
 void ULFBallisticsSubsystem::SpawnImpactDecal(const FVector& Pos, const FVector& Normal, const FVector& Dir,
-	ELFBallisticMaterial Mat, ELFBulletEventKind Kind)
+	ELFBallisticMaterial Mat, ELFBulletEventKind Kind, bool bTyre)
 {
 	UWorld* World = GetWorld();
-	if (!World || World->GetNetMode() == NM_DedicatedServer || Kind == ELFBulletEventKind::Stop)
+	if (!World || World->GetNetMode() == NM_DedicatedServer || Kind == ELFBulletEventKind::Stop || (bTyre && Kind == ELFBulletEventKind::Exit))
 	{
 		return;
 	}
@@ -710,6 +710,14 @@ void ULFBallisticsSubsystem::SpawnImpactDecal(const FVector& Pos, const FVector&
 	default:
 		return;   // people are handled by the hit reaction
 	}
+	float Depth = 0.7f;
+	if (bTyre)
+	{
+		// The rubber closes over the hole: a small black pucker, no edge. The tyre that bullets meet is a ring of boxes, so the
+		// mark reaches from its face to the curved sidewall that is seen.
+		L = { 2.2f, 0.3f, 0.8f, FLinearColor(0.002f, 0.002f, 0.002f), FLinearColor(0.014f, 0.014f, 0.014f), 0.85f, 0.5f, 0.f, 0.f };
+		Depth = 6.f;
+	}
 	float Stretch = 1.f;
 	if (Kind == ELFBulletEventKind::Ricochet)
 	{
@@ -721,7 +729,7 @@ void ULFBallisticsSubsystem::SpawnImpactDecal(const FVector& Pos, const FVector&
 	const FVector N = Normal.GetSafeNormal();
 	const FVector Along = (Dir - (Dir | N) * N).GetSafeNormal();
 	const FRotator Rot = Along.IsNearlyZero() ? (-N).Rotation() : FRotationMatrix::MakeFromXY(-N, Along).Rotator();
-	const FVector Extent(0.7f, L.SizeCm * 0.5f * Stretch, L.SizeCm * 0.5f);   // decal size is a half size; X = depth
+	const FVector Extent(Depth, L.SizeCm * 0.5f * Stretch, L.SizeCm * 0.5f);   // decal size is a half size; X = depth
 	UDecalComponent* Decal = UGameplayStatics::SpawnDecalAtLocation(World, DecalMaterial, Extent, Pos + N * 0.3, Rot, 0.f);
 	if (!Decal)
 	{

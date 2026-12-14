@@ -25,9 +25,9 @@ block_holes see 430 385 100 430 450 130 1
 floor_aim see 560 0 100 700 0 0 0.6
 *floor_shoot fire 3 2
 floor_marks see 630 0 100 700 0 0 1
-wood_aim see 600 -118 100 700 -118 60 0.6
+wood_aim see 610 -109.2 100 703 -109.2 70 0.6
 *wood_shoot fire 3 2
-wood_holes see 640 -118 80 700 -118 60 1
+wood_holes see 645 -96 85 703 -109.2 78 1
 divider_aim see -60 70 100 -60 3 120 0.6
 *divider_shoot fire 2 2
 divider_holes wait 1

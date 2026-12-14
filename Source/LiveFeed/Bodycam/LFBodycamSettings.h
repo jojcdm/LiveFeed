@@ -704,9 +704,9 @@ public:
 	float FlashlightNearFieldCm = 110.f;   // 60 -> 110 (realism round 1): near things were flat white cut-outs (3.9% of the frame clipped; real 0.1-1%)
 
 	/** The same limit while the beam is on a person (round 3): a face at 2 m was about 1.5 stops over and lost its skin
-	 *  tone. 300 = a third of the light at 2 m, half at 3 m, nearly all from 8 m; empty rooms and the lot don't change. */
+	 *  tone. 400 = a fifth of the light at 2 m, a third at 3 m; empty rooms and the lot don't change. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Flashlight", meta=(ClampMin="0", ClampMax="600"))
-	float FlashlightPersonNearFieldCm = 300.f;
+	float FlashlightPersonNearFieldCm = 400.f;
 
 	/** Visible beam shaft in the air. Keep 0 in clear air; raise for rain, fog or smoke. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="4"))
