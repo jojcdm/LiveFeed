@@ -10,7 +10,7 @@ car_door_holes see 80 -690 100 170 -700 85 1
 car_glass_at see 40 -670 100 190 -690 135 0.6
 *car_glass fire 3 2
 *car_glass_after wait 1.5
-tyre_at see 60 -878 70 168 -878 34 0.6
+tyre_at see 60 -873 70 160 -873 36 0.6
 *tyre fire 2 2
 tyre_after wait 1
 reload1 reload 3
