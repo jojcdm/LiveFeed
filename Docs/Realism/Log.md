@@ -104,3 +104,26 @@ Open, worst first
 7. Boots moving a body, multiplayer and sound by ear: unchecked.
 
 Check routes: `range_wounds`, `range_limp`, `range_stain`.
+
+## Round 3: test and fixes (2026-12-13 to 2026-12-14)
+
+Scores: environment 50, shooting 40, bodies and physics 35, overall 42 (round 2: 24). Findings in `Round_3_*.md`.
+Aiming down sights, with its zoom, is an accepted exception (see `Loop.md`).
+
+Fixed and seen on film
+- **Guns:** hands stay on the gun, sights true at 7 and 25 m, reload stays in frame, tyres stop bullets and take a mark, posts and railings count as steel.
+- **Bodies:** hand on the real wound, sinks to his knees, limps after a leg hit, lies unevenly, thicker and longer blood strands, stain grows.
+- **Maps:** navy car nose, stair, diner, gas station, trees, lot patch, room 205 bed, bathroom, lamp, range end and props. New: `place_round3.py`, `place_round4.py`.
+- **Weapon light:** wider spill, softer on a person (`FlashlightPersonNearFieldCm`).
+- **Bot:** pictures come from the live frame, so saw-tooth edges caused by the capture are gone.
+
+Another agent's passes (R10 to R13), compared on film
+- Kept: cloth weave, range walls, stair wall, wallpaper, bathroom paint, hit sounds, flash variation, smoke (no visible difference; now on every map).
+- Replaced or off: its blood drops and pool (`lf.Impact12Blood 0`), the motel's outside stucco, the west end wall.
+
+Open
+1. A falling body needs up to 2.8 s to lie still (target 1 s). Boots on a body, wall run and jump reactions not filmed.
+2. Dust gain changed after the last film. Puddle hit never filmed.
+3. The navy car's badge and boot handle were once drawn as crude triangles; cause not found.
+4. Car seats plain; far tubes not checked for flicker; E3-18, 40, 41, 42 skipped.
+5. After a map rebuild run `place_round3.py`, then `place_round4.py`.

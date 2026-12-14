@@ -12,9 +12,9 @@ car_glass_at see 40 -670 100 190 -690 135 0.6
 *car_glass_after wait 1.5
 tyre_at see 60 -873 70 160 -873 36 0.6
 *tyre fire 2 2
-tyre_after see 70 -905 60 160 -880 30 1
+tyre_after see 95 -880 60 160 -878 5 1
 reload1 reload 3
-puddle_at see 780 -1400 100 880 -1300 0 0.6
+puddle_at see 700 -1200 100 806 -1110 0 0.6
 *puddle_shot fire 3 2
 asphalt_at see 200 -1500 100 270 -1430 0 0.6
 *asphalt fire 2 2
@@ -30,6 +30,7 @@ soda_at see 1300 -215 115 1440 -215 120 0.6
 soda_after see 1370 -215 115 1440 -215 120 1
 post_at see 355 -70 115 355 -173 130 0.6
 *post_shot fire 2 2
+post_after see 365 -120 115 355 -173 95 1
 reload2 reload 3
 *night_flash_at at 900 -2300 100 -90 0 0.6
 *night_flash fire 3 2

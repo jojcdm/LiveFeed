@@ -521,6 +521,7 @@ namespace LFBallistics
 			{ TEXT("BathFloor"), ELFBallisticMaterial::Ceramic },   { TEXT("ToiletWater"), ELFBallisticMaterial::Water },
 			{ TEXT("MirrorGlass"), ELFBallisticMaterial::Glass },   { TEXT("GlassCrt"), ELFBallisticMaterial::Glass },
 			{ TEXT("GlassBulb"), ELFBallisticMaterial::Glass },     { TEXT("GlassTube"), ELFBallisticMaterial::Glass },
+			{ TEXT("MotelScan_Rail"), ELFBallisticMaterial::Steel },   // posts and railings
 			{ TEXT("Wallpaper"), ELFBallisticMaterial::Drywall },   { TEXT("WallInt"), ELFBallisticMaterial::Drywall },
 			{ TEXT("MotelTube"), ELFBallisticMaterial::Glass },     { TEXT("Motel_Soda"), ELFBallisticMaterial::SheetMetal },
 			{ TEXT("PaperBedspread"), ELFBallisticMaterial::Fabric }, { TEXT("PaperSheet"), ELFBallisticMaterial::Fabric },
@@ -715,7 +716,8 @@ void ULFBallisticsSubsystem::SpawnImpactDecal(const FVector& Pos, const FVector&
 	{
 		// The rubber closes over the hole: a small black pucker, no edge. The tyre that bullets meet is a ring of boxes, so the
 		// mark reaches from its face to the curved sidewall that is seen.
-		L = { 2.2f, 0.3f, 0.8f, FLinearColor(0.002f, 0.002f, 0.002f), FLinearColor(0.014f, 0.014f, 0.014f), 0.85f, 0.5f, 0.f, 0.f };
+		// The trace of Cracks picks the branch whose rim has its own colour: the plain one's grey wipe is paler than a tyre.
+		L = { 2.4f, 0.3f, 0.55f, FLinearColor(0.001f, 0.001f, 0.001f), FLinearColor(0.004f, 0.004f, 0.004f), 0.9f, 0.6f, 0.001f, 0.f };
 		Depth = 6.f;
 	}
 	float Stretch = 1.f;

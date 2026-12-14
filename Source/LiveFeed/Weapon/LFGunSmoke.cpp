@@ -738,7 +738,7 @@ ALFGunSmokeActor* ULFGunSmokeSubsystem::GetDustActor()
 		if (DustActor)
 		{
 			DustActor->SetDust(true);
-			DustActor->DustGain = 0.04f;   // it rises towards the lamp: still below the lit ground behind it
+			DustActor->DustGain = 0.075f;   // it rises towards the lamp: still below the lit ground behind it
 		}
 	}
 	return DustActor;

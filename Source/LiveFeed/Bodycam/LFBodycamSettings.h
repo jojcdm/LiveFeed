@@ -706,7 +706,7 @@ public:
 	/** The same limit while the beam is on a person (round 3): a face at 2 m was about 1.5 stops over and lost its skin
 	 *  tone. 400 = a fifth of the light at 2 m, a third at 3 m; empty rooms and the lot don't change. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Flashlight", meta=(ClampMin="0", ClampMax="600"))
-	float FlashlightPersonNearFieldCm = 400.f;
+	float FlashlightPersonNearFieldCm = 500.f;   // 400 -> 500 (round 3 check): a face at 3 m in the lit range still burnt out
 
 	/** Visible beam shaft in the air. Keep 0 in clear air; raise for rain, fog or smoke. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="4"))
