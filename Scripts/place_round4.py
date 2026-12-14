@@ -63,6 +63,8 @@ def masters():
     MEL.connect_material_expressions(nuv, "", nt, "UVs") or MEL.connect_material_expressions(nuv, "", nt, "Coordinates")
     fl = custom(m, "return normalize(float3(N.xy * K, N.z));", {"N": nt, "K": sca(m, "NormalStrength", 0)}, CMOT.CMOT_FLOAT3)
     put(fl, "", MP.MP_NORMAL)
+    for u in ("used_with_instanced_static_meshes", "used_with_nanite"):                                 # the runner mats are instances
+        m.set_editor_property(u, True)
     MEL.recompile_material(m)
     EAL.save_loaded_asset(m, only_if_is_dirty=False)
 
@@ -115,7 +117,7 @@ def glb(name, nanite=False):
                     ns.set_editor_property(k, v)
             except Exception:
                 pass
-        sub.set_nanite_settings(sm, ns, True)
+        sub.set_nanite_settings(sm, ns, True) if sub else sm.set_editor_property("nanite_settings", ns)          # (no subsystem in a headless run)
         unreal.EditorStaticMeshLibrary.remove_collisions(sm)
         for i, s in enumerate(sm.get_editor_property("static_materials")):
             sm.set_material(i, EAL.load_asset(f"{DST}/Mat/M_R4_Surface"))
@@ -213,11 +215,11 @@ def car():
     fr, gl = find("Car0_SM_Frame"), find("Car0_SM_All_Trans")
     c, g = fr.static_mesh_component, gl.static_mesh_component
     bowl = V("MetalLampBowl", Tint=(.80, .80, .78), Rough=.20, Metallic=.55, Specular=.8, Vary=.1)
-    chrome = V("MetalGrilleChrome", Tint=(.62, .62, .61), Rough=.24, Metallic=.60, Specular=.8, Vary=.25)
-    black = V("PlasticGrille", Tint=(.022, .022, .023), Rough=.48)
+    chrome = V("MetalGrilleChrome", Tint=(.30, .30, .30), Rough=.30, Metallic=.75, Specular=.6, Vary=.25)
+    black = V("PlasticGrille", Tint=(.016, .016, .017), Rough=.72, Specular=.25)
     cabin = r3.mi("MI_R4_PlasticCabin", f"{CV}/MI/MI_vehCar_vehicle02_12", **{"Val Mult": .30, "Sat Mult": .45})
     for car_ in (c, find("R3_Far_1_SM_Frame").static_mesh_component):
-        for i, m in ((11, bowl), (7, chrome), (9, chrome), (2, black), (6, cabin)):
+        for i, m in ((11, bowl), (7, black), (9, chrome), (2, black), (6, cabin)):
             car_.set_material(i, m)
     lens = r3.mi("MI_R4_GlassLampLens", f"{CV}/MI/MI_vehCar_vehicle02_4", **{"Opacity Facing": .05, "Opacity Edge": .55, "Dust Amt PI": .18})
     g.set_material(4, lens)
@@ -231,6 +233,8 @@ def car():
     t = {"Plate": EAL.load_asset(f"{MOT}/Instances/MI_ExtPlate_0"), "Holder": V("PlasticHolder", Rough=.5), "Bolt": V("MetalBolt", Rough=.45, Metallic=.6)}
     put_label("Car_Plate_F", pl, by(pl, t), at((236.6, 0, 57.5)), yaw, pitch=-2)
     put_label("Car_Plate_R", pl, by(pl, t), at((-236.2, 0, 96.5)), yaw + 180, pitch=5)
+    gr = glb("SM_R4_CarGrille")                                                                       # covers the mesh's own crude grille
+    put_label("Car_Grille", gr, by(gr, {"Chrome": V("MetalGrilleBars", Rough=.26, Metallic=.80, Specular=.7, Vary=.35), "Panel": black}), at((0, 0, 0)), yaw)
     put_label("Car_Inside", ins, by(ins, {"Strap": V("ClothStrap", Rough=.62), "Bolt": t["Bolt"], "Red": V("PlasticRedClip", Rough=.4), "Gloss": V("PlasticScreen", Rough=.10, Specular=.5, Vary=0),
                                           "Paper": V("PaperForms", Rough=.85), "Card": V("CardboardBag", Rough=.88), "Coat": V("ClothCoat", Rough=.95, Specular=.15)}), at((0, 0, 0)), yaw)
 
@@ -409,19 +413,12 @@ def room():
 
 
 def walks():
-    """E3-39, E3-41: the heater units get older, with runs below them; the walks become poured concrete with joints."""
+    """E3-39: the heater units get older, with runs below them."""
     remove("R4_Walk")
     I = f"{MOT}/Instances/MI_Ext_SheetMetal_AC_"
     setp(I + "0", Tint=(.36, .30, .185), Grime=1.15, Streaks=1.25, Variation=.30, RoughnessMul=.85)
     setp(I + "1", Tint=(.27, .225, .14), Grime=1.4, Streaks=1.35, Variation=.35, RoughnessMul=.95)
     setp(I + "2", Tint=(.40, .36, .27), Grime=.95, Streaks=1.1, Variation=.28, RoughnessMul=.80)
-    B2 = "/Game/Textures4K/BrushedConcrete2/T_BrushedConcrete2_4K_"
-    deck = r3.mi("MI_R4_ConcreteWalk", "/Game/Textures4K/Motel/MI_Motel4K_Walkway", TileCm=310, Tile2Cm=430, Mix=.5, Variation=.30, Grime=1.15, Tint=(.36, .345, .31),
-                 BaseColorA=B2 + "D", NormalA=B2 + "N", ORMA=B2 + "ARM")
-    for l in ("A_Sidewalk", "B_Sidewalk", "A_WalkDeck", "B_WalkDeck", "Walk_N_W", "Walk_N_E"):
-        find(l).static_mesh_component.set_material(0, deck)
-    j = glb("SM_R4_Joints")
-    put_label("Walk_Joints", j, by(j, {"Dirt": V("ConcreteJoint", Rough=.7, Specular=.25, Wet=.3)}), shadow=False)
     st = r3.mi("MI_R4_DripStain", "M_R4_Stain", Tex="T_R4_DripStain", Amount=1.0, Rough=.75)
     n = 0
     for a in r3._all[:]:
@@ -480,7 +477,7 @@ def mats():
     """E3-30: the ribbed runner; LFRangeManager lays SM_R4_Mat behind the booths."""
     sm = glb("SM_R4_Mat", True)
     sm.get_editor_property("body_setup").set_editor_property("collision_trace_flag", unreal.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE)
-    own(sm, by(sm, {"Pile": V("RubberRunner", Rough=.93, Specular=.15, Vary=.25)}))
+    own(sm, by(sm, {"Pile": V("RubberRunner", Tint=(3.2, 3.1, 3.0), Rough=.93, Specular=.15, Vary=.25)}))
 
 
 def dividers():
@@ -532,19 +529,7 @@ def main():
             EAL.make_directory(DST + d)
     if not EAL.does_asset_exist(f"{DST}/Mat/M_R4_Surface") or "mats0" in ONLY:
         masters()
-    # The importer writes linear colours as sRGB bytes; the shader reads the bytes as they are. Measured once, on the toilet water's throat.
-    f = f"{SRC}/gamma.json"
-    if not os.path.exists(f):
-        sm, g = glb("SM_R4_Water"), None
-        try:
-            dm = unreal.DynamicMesh()
-            unreal.GeometryScript_AssetUtils.copy_mesh_from_static_mesh(sm, dm, unreal.GeometryScriptCopyMeshFromAssetOptions(), unreal.GeometryScriptMeshReadLOD())
-            lst = unreal.GeometryScript_VertexColors.get_mesh_per_vertex_colors(dm)
-            cols = unreal.GeometryScript_List.convert_color_list_to_array(next(x for x in (lst if isinstance(lst, tuple) else (lst,)) if isinstance(x, unreal.GeometryScriptColorList)))
-            g = min(q.g for q in cols)
-        except Exception as e:
-            say(f"gamma: {e}")
-        say(f"round 4: darkest vertex green {g} (written .022)")
+    # The importer stores glTF's linear vertex colours as sRGB bytes and the shader reads the bytes as they are.
     GAMMA = float(os.environ.get("R4_GAMMA", "2.2"))
     steps = [k for k in STEPS if not ONLY or k in ONLY]
     for lv in (MO, RA):

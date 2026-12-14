@@ -1007,6 +1007,9 @@ void ALFBodycamCharacter::EmitGunSmoke()
 	}
 }
 
+static float GPersonNear = -1.f;
+static FAutoConsoleVariableRef CVarPersonNear(TEXT("lf.PersonNear"), GPersonNear, TEXT("Near limit of the weapon light on a person, cm (-1: the bodycam settings)"));
+
 void ALFBodycamCharacter::TickFlashlightNearField()
 {
 	const ULFBodycamSettings* S = GetBodycamSettings();
@@ -1019,7 +1022,7 @@ void ALFBodycamCharacter::TickFlashlightNearField()
 	FlashlightHitCm = 1.0e5f;
 	if (Near > 0.f)
 	{
-		const float MaxCm = Near * 6.f;   // beyond this the limit is under 3%
+		const float MaxCm = FMath::Max(Near * 6.f, 800.f);   // beyond this the limit is under 3%
 		const FVector From = Flashlight->GetComponentLocation();
 		FHitResult Hit;
 		FCollisionQueryParams Params(SCENE_QUERY_STAT(LFLightNearField), false, this);
@@ -1056,6 +1059,45 @@ void ALFBodycamCharacter::TickFlashlightNearField()
 		}
 		const float D2 = FMath::Square(FMath::Max(NearestCm, 1.f));
 		Scale = D2 / (D2 + Near * Near);
+		// A person in the beam: skin is the one thing that must not bleach, so the near limit reaches further out. The gun
+		// often points past the head, so anybody whose head or chest is within 13 degrees of the beam and in sight counts.
+		float PersonCm = MaxCm;
+		for (TActorIterator<APawn> It(GetWorld()); It; ++It)
+		{
+			if (*It == this || FVector::DistSquared(It->GetActorLocation(), From) > FMath::Square(MaxCm + 100.f))
+			{
+				continue;
+			}
+			const USkeletalMeshComponent* Body = nullptr;
+			TInlineComponentArray<USkeletalMeshComponent*> Meshes(*It);
+			for (const USkeletalMeshComponent* M : Meshes)
+			{
+				if (M->DoesSocketExist(TEXT("spine_04")))
+				{
+					Body = M;
+					break;
+				}
+			}
+			if (!Body)
+			{
+				continue;
+			}
+			for (const FName Bone : { FName(TEXT("head")), FName(TEXT("spine_04")) })
+			{
+				const FVector To = Body->GetSocketLocation(Bone) - From;
+				const float Dist = To.Size();
+				if (Dist < PersonCm && Dist > 1.f && (To / Dist | Fwd) > 0.974f
+					&& (!GetWorld()->LineTraceSingleByChannel(Hit, From, From + To, ECC_Visibility, Params) || Hit.GetActor() == *It || Hit.Distance > Dist - 25.f))
+				{
+					PersonCm = Dist;
+				}
+			}
+		}
+		if (PersonCm < MaxCm)
+		{
+			const float P2 = FMath::Square(FMath::Max(PersonCm, 1.f));
+			Scale = FMath::Min(Scale, P2 / (P2 + FMath::Square(GPersonNear >= 0.f ? GPersonNear : S->FlashlightPersonNearFieldCm)));
+		}
 	}
 	// Bounce: a lit patch's intensity stays about constant with distance, so its light at the hands falls as 1/d^2.
 	// FlashlightBounceCd is the value for a surface 2 m away; beyond the trace (6 x near field) it is ignored.

@@ -1,5 +1,6 @@
 #include "Weapon/LFBreakables.h"
 
+#include "Components/BoxComponent.h"
 #include "Components/DynamicMeshComponent.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/LightComponent.h"
@@ -452,16 +453,42 @@ void ULFBreakablesSubsystem::OnWorldBeginPlay(UWorld& World)
 {
 	Super::OnWorldBeginPlay(World);
 	int32 N = 0;
+	TArray<UStaticMeshComponent*> Wheels;
 	for (TObjectIterator<UStaticMeshComponent> It; It; ++It)
 	{
 		if (It->GetWorld() == &World && It->GetOwner() && It->GetOwner()->ActorHasTag(TEXT("ParkedCar")) && It->GetStaticMesh()
-			&& It->GetStaticMesh()->GetName().Contains(TEXT("Wheel")) && It->GetCollisionEnabled() != ECollisionEnabled::QueryAndPhysics)
+			&& It->GetStaticMesh()->GetName().Contains(TEXT("Wheel_")) && !It->GetStaticMesh()->GetName().Contains(TEXT("No_Wheel")))
 		{
-			It->SetCollisionProfileName(TEXT("BlockAll"));
-			++N;
+			Wheels.Add(*It);
 		}
 	}
-	UE_CLOG(N > 0, LogTemp, Log, TEXT("LIVE FEED: %d car wheels made solid"), N);
+	// The wheel meshes are set to block but hold no collision faces: bullets went through to the asphalt. Each tyre gets a
+	// ring of boxes, open in the middle where the spokes are.
+	for (UStaticMeshComponent* Wheel : Wheels)
+	{
+		const FBox Box = Wheel->GetStaticMesh()->GetBoundingBox();
+		const FVector C = Box.GetCenter(), E = Box.GetExtent();
+		const int32 Axle = E.X < E.Y ? 0 : 1;   // the thin way through
+		const double Radius = E.Z, Wall = 0.2 * Radius;
+		const int32 Parts = 16;
+		for (int32 i = 0; i < Parts; ++i)
+		{
+			const double A = 2.0 * PI * i / Parts;
+			const FVector Side = Axle == 0 ? FVector::YAxisVector : FVector::XAxisVector;
+			const FVector Out = Side * FMath::Cos(A) + FVector::ZAxisVector * FMath::Sin(A);
+			UBoxComponent* Part = NewObject<UBoxComponent>(Wheel->GetOwner());
+			Part->SetBoxExtent(FVector(Wall, Axle == 0 ? E.X : E.Y, Radius * FMath::Tan(PI / Parts)), false);
+			Part->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+			Part->SetCollisionResponseToAllChannels(ECR_Ignore);
+			Part->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+			Part->ComponentTags.Add(TEXT("LF_Mat_Rubber"));
+			Part->SetupAttachment(Wheel);
+			Part->SetRelativeLocationAndRotation(C + Out * (Radius - Wall), FRotationMatrix::MakeFromXY(Out, Axle == 0 ? FVector::XAxisVector : FVector::YAxisVector).Rotator());
+			Part->RegisterComponent();
+		}
+		++N;
+	}
+	UE_CLOG(N > 0, LogTemp, Log, TEXT("LIVE FEED: %d car tyres made solid"), N);
 }
 
 void ULFBreakablesSubsystem::Tick(float DeltaTime)

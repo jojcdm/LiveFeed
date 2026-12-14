@@ -759,7 +759,7 @@ void ULFBodyMeshComponent::ApplyHandgunIK(TArray<FTransform>& Pose, const ALFBod
 	const FTransform& ToWorld = GetComponentTransform();
 	// The gun sits on the HandGrip_R socket: hand = socket^-1 * grip.
 	const FTransform GripCS = GripWorld.GetRelativeTransform(ToWorld);
-	const FTransform HandR = GripSocketLocal.Inverse() * GripCS;
+	FTransform HandR = GripSocketLocal.Inverse() * GripCS;
 	// The support hand keeps its animated grip on the gun (relative to the gun hand), or goes to its own target.
 	// Full-body locomotion: that graph's arms swing free (it has no pistol pose), so the grip is the pistol idle's, fixed.
 	const FTransform SupportRel = Character.HasExternalLocomotion() ? ExternalSupportGrip(*Character.GetBodycamSettings())
@@ -846,6 +846,24 @@ void ULFBodyMeshComponent::ApplyHandgunIK(TArray<FTransform>& Pose, const ALFBod
 	// forearm flat along the bottom of the frame (R0-30), so it hangs straight down instead.
 	const float Tucked = FMath::SmoothStep(0.f, 0.5f, FMath::Max(Character.GetWallTuckAlpha(), Character.GetObstructionAlpha()));
 	const FVector Down(0.f, 0.f, -FMath::Lerp(S.ElbowPoleDownCm, S.ChestAimElbowPoleDownCm, ChestAim) - 30.f * Tucked);
+	// The gun was placed from last frame's shoulders and for the gun arm alone: in a stride a hand could be out of reach, and
+	// the support hand slid on the grip. The gun comes back along the line of sight with both hands, as far as either needs.
+	if (Character.GetAimAlpha() > 0.f)
+	{
+		const FVector Back = -ToWorld.InverseTransformVectorNoScale(Character.GetAimRotation().Vector()).GetSafeNormal();
+		auto Need = [&Pose, &Back, &S](const FArm& Arm, const FVector& Hand)
+		{
+			const double Reach = 0.985 * FMath::Clamp(S.ArmLengthScale, 0.8f, 1.3f) * (FVector::Dist(Pose[Arm.Upper].GetLocation(), Pose[Arm.Lower].GetLocation())
+				+ FVector::Dist(Pose[Arm.Lower].GetLocation(), Pose[Arm.Hand].GetLocation()));
+			const FVector D = Hand - Pose[Arm.Upper].GetLocation();
+			const double Over = D.SizeSquared() - Reach * Reach, Along = -(D | Back);
+			if (Over <= 0.0 || Along <= 0.0) return 0.0;
+			return Along - FMath::Sqrt(FMath::Max(Along * Along - Over, 0.0));
+		};
+		const double Pull = FMath::Min(FMath::Max(Need(ArmR, HandR.GetLocation()), OnGun >= 1.f ? Need(ArmL, HandL.GetLocation()) : 0.0), 12.0) * Character.GetAimAlpha();
+		HandR.AddToTranslation(Back * Pull);
+		HandL.AddToTranslation(Back * Pull);
+	}
 	SolveArm(Pose, ArmR, HandR, Down + Across * FMath::Lerp(S.ElbowPoleOutCm, S.ChestAimElbowPoleOutCm, ChestAim) * (1.f - Tucked), S, Camera ? &Lens : nullptr, &ElbowTurnR);
 	// The support elbow has its own outward pull: tucked in, it hangs lower in the chest camera.
 	SolveArm(Pose, ArmL, HandL, Down - Across * FMath::Lerp(S.SupportElbowPoleOutCm, S.ChestAimSupportElbowPoleOutCm, ChestAim), S, Camera ? &Lens : nullptr, &ElbowTurnL);

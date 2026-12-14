@@ -327,7 +327,7 @@ def motel():
     R("PillBottle", 386, 368, 57.9, 200, kg=0.03)
     R("IceBucket", 730, 258, 110.4, 30, kg=0.5)
     R("NoodleBox", 181, 264, 1.2, 70, kg=0.1)
-    R("Toothbrush", 619, 13, 89.2, 0, solid=True)
+    R("Toothbrush", 619, 13, 76.9, 0, solid=True)
     R("SoapPump", 538, 9.5, 80.3, -8, kg=0.25)
     for x, y, yaw, w, op in ((662, 96, 20, 70, 0.5), (640, 60, 130, 45, 0.45), (560, 92, 75, 60, 0.4)):
         mark(1620 + x, -390 + y, 301.5, WATER, w, w * 0.8, op, yaw, rough=0.1)

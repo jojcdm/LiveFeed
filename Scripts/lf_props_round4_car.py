@@ -48,7 +48,7 @@ def CarPlate():
     y, z = np.meshgrid(np.linspace(-15.2, 15.2, 13), np.linspace(-7.6, 7.6, 7))
     bend = .55 * smooth(6, 15, y) * smooth(2, -7.6, z) + .12 * np.sin(y / 4)                               # one corner pushed in
     # (+Y is on the left of someone looking at the nose, so U runs from +Y to -Y)
-    m.grid(np.stack([1.0 - bend, y, z], -1), "Plate", uv=np.stack([.5 - y / 30.4, .5 - z / 15.2], -1), out=(-90, 0, 0), C=[0, 0, 0])
+    m.grid(np.stack([1.0 - bend, y, z], -1), "Plate", uv=np.stack([.5 - y / 30.4, (.5 - z / 15.2) * .462], -1), out=(-90, 0, 0), C=[0, 0, 0])
     for a, b, c, d in ((0, 7.9, 33.0, 1.5), (0, -7.9, 33.0, 2.1), (15.9, 0, 1.3, 16.5), (-15.9, 0, 1.3, 16.5)):
         m.rbox((2.0, c, d), .35, "Holder", (.75, a, b), C0=None)
     m.rbox((1.0, 31, 15.5), .3, "Holder", (-.25, 0, 0))
@@ -65,6 +65,57 @@ def CarPlate():
                     q[1][:] = np.stack([N[:, 2], N[:, 0], N[:, 1]], -1)
     for P, N, UV, C, F, s in m.parts:
         C[:] = {"Holder": (.016, .016, .017), "Bolt": (.30, .27, .22), "Plate": (0, 0, 0)}[s]
+    return m
+
+
+def nose_x(y, z):
+    """The wagon's nose behind its grille (measured on the mesh): how far forward it reaches at (y, z)."""
+    return 235.1 - .0052 * y * y - .44 * (z - 67.0) + .0032 * np.abs(y) * (z - 67.0)
+
+
+@prop
+def CarGrille():
+    """A grille over the wagon's own crude one: rounded surround, even upright bars on a deep black panel, a plain oval badge."""
+    m = Mesh("SM_R4_CarGrille")
+    half = np.array([(0, 66.4), (12, 66.6), (21, 67.4), (30, 69.6), (37, 72.6), (41.5, 77.6), (43.6, 82.6), (42.6, 86.4), (39.6, 88.8), (30, 89.5), (15, 89.7), (0, 89.8)], float)
+    ring = np.concatenate([half, (half * (-1, 1))[::-1][1:-1]])
+    pts = np.concatenate([ring] * 3)
+    for _ in range(3):                                                                                     # corner cutting: smooth, same outline
+        n = np.roll(pts, -1, 0)
+        pts = np.stack([pts * .75 + n * .25, pts * .25 + n * .75], 1).reshape(-1, 2)
+    e = pts[len(pts) // 3: 2 * len(pts) // 3 + 1]
+    e[-1] = e[0]
+    c = np.array([0, 78.5])
+    q = np.linspace(0, 1, 13)
+    # surround: a rolled strip 2.3 cm wide whose middle stands 1.5 cm proud
+    Nn = norm(np.stack([np.gradient(e[:, 1]), -np.gradient(e[:, 0])], -1))
+    Nn *= np.sign(((e - c) * Nn).sum(1, keepdims=True).mean() or 1)
+    YZ = e[:, None] + Nn[:, None] * ((q - .62) * 2.3)[None, :, None]
+    X = nose_x(YZ[..., 0], YZ[..., 1]) + .3 + 1.5 * np.sin(q * np.pi)[None] ** .6
+    m.grid(np.concatenate([X[..., None], YZ], -1), "Chrome", both=True)
+    # panel behind the bars
+    w = np.linspace(0, 1, 9)
+    YZ = c + (e - c)[:, None] * w[None, :, None]
+    m.grid(np.concatenate([(nose_x(YZ[..., 0], YZ[..., 1]) + .25)[..., None], YZ], -1), "Panel", both=True)
+    top = lambda y: np.interp(abs(y), half[::-1][:4][:, 0], half[::-1][:4][:, 1])
+    bot = lambda y: np.interp(abs(y), half[:7][:, 0], half[:7][:, 1])
+    for y in np.arange(-39, 39.1, 3.0):
+        z = np.linspace(bot(y) + .2, top(y) - .2, 12)
+        a = np.linspace(0, 1, 9)
+        Y = y + (a - .5) * .75
+        YY, ZZ = np.meshgrid(Y, z)
+        X = nose_x(YY, ZZ) + .2 + 1.15 * np.sin(a * np.pi)[None] ** .45
+        m.grid(np.stack([X, YY, ZZ], -1), "Chrome", both=True)
+    # badge: a dark oval in a bright rim
+    t = np.linspace(0, 2 * np.pi, 49)
+    for r0, r1, lift, slot in ((0, .84, 1.9, "Panel"), (.80, 1.0, 2.2, "Chrome")):
+        a = np.linspace(r0, r1, 9)
+        A, TT = np.meshgrid(a, t)
+        Y, Z = 6.2 * A * np.cos(TT), 78.2 + 3.7 * A * np.sin(TT)
+        dome = .35 * (1 - A ** 2) if slot == "Panel" else .5 * np.sin((A - r0) / (r1 - r0) * np.pi) ** .7 - .5 * (A > .985)
+        m.grid(np.stack([nose_x(0 * Y, 0 * Z + 78.2) - .44 * (Z - 78.2) + lift + dome, Y, Z], -1), slot, both=True)
+    for P, N, UV, C, F, s in m.parts:
+        C[:] = {"Chrome": (.55, .55, .55), "Panel": (.010, .010, .011)}[s]
     return m
 
 

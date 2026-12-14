@@ -156,6 +156,20 @@ void FLFSuspectFall::Begin(USkeletalMeshComponent& Body, const FVector& Dir, int
 		{
 			V += Flat * (Name.StartsWith(TEXT("foot")) ? 190.f : 90.f) + FVector(0.f, 0.f, 55.f);
 		}
+		// No two sides alike: one arm goes out ahead, the other stays behind; one leg is drawn up, the other trails.
+		const bool bLeft = Name.EndsWith(TEXT("_l"));
+		if (bLeft || Name.EndsWith(TEXT("_r")))
+		{
+			const bool bLead = bLeft == (WeakLeg > 0.f);
+			if (Name.StartsWith(TEXT("hand")) || Name.StartsWith(TEXT("lowerarm")))
+			{
+				V += bLead ? Front * 150.f + Across * 60.f : Front * -110.f + Across * 45.f;
+			}
+			else if (Name.StartsWith(TEXT("foot")) || Name.StartsWith(TEXT("calf")))
+			{
+				V += bLead ? Front * 35.f : Front * -95.f + Across * 40.f;
+			}
+		}
 		BI->AddVelocityChangeImpulseAtLocation(V, At);
 	}
 	for (FConstraintInstance* C : Body.Constraints)
@@ -314,7 +328,7 @@ void FLFSuspectFall::Tick(USkeletalMeshComponent& Body, float Dt)
 			// Nothing in a dead man lifts him: whatever a contact or a joint throws back up into the trunk and the head dies at once.
 			if (Age > 0.3f && V.Z > 4.f && (Name == TEXT("head") || Is(Name, TEXT("neck")) || Is(Name, TEXT("spine"))))
 			{
-				const float Free = Name == TEXT("head") ? 22.f : 4.f;   // a skull knocks and comes up a finger's breadth
+				const float Free = Name == TEXT("head") ? 12.f : 4.f;   // a skull knocks and comes up a finger's breadth
 				V.Z = FMath::Min(V.Z, Free + (V.Z - Free) * 0.25f);
 				// Folded over his own legs, he slides off them sideways; the trunk does not unfold upwards again.
 				if (HeadZ > HeadLow + 4.f && HeadLow < 60.f)
@@ -364,6 +378,19 @@ void FLFSuspectFall::Tick(USkeletalMeshComponent& Body, float Dt)
 	// Fallen forward off his knees he would stay folded over them with his back up. Nothing balances a dead man there:
 	// hips and trunk roll off to one side and the legs come out from under him.
 	const bool bFolded = BackZ > 23.f && HeadZ < 45.f;
+	// Flat on his front or back with both hips square to the floor nobody comes to lie: going down, the hips roll onto one side.
+	if (!bSettled && !bFolded && Age > 0.35f && Age < 1.15f && BackZ < 60.f)
+	{
+		const FVector Off = FVector::CrossProduct(FVector::UpVector, Over) * WeakLeg;
+		for (const TCHAR* Part : { TEXT("pelvis"), TEXT("spine_01"), WeakLeg > 0.f ? TEXT("thigh_r") : TEXT("thigh_l") })
+		{
+			FBodyInstance* BI = Body.GetBodyInstance(Part);
+			if (BI && (BI->GetUnrealWorldVelocity() | Off) < 95.0)
+			{
+				BI->AddVelocityChangeImpulseAtLocation(Off * (900.f * Dt), BI->GetUnrealWorldTransform().GetLocation() + FVector(0.f, 0.f, 12.f));
+			}
+		}
+	}
 	if (!bSettled && bFolded && Age > 1.05f && Age < FMath::Max(Stirred, 0.f) + 4.f)
 	{
 		const FVector Off = FVector::CrossProduct(FVector::UpVector, Over) * WeakLeg;
@@ -400,14 +427,28 @@ void FLFSuspectFall::Hit(USkeletalMeshComponent& Body, FName Bone, const FVector
 	Quiet = 0.f;
 	Stirred = Age;
 	// 3 N s would hardly move him; the flesh jumps, and that is what you see. A heavy part moves less than a hand.
-	const float Speed = FMath::Clamp(330.f / FMath::Sqrt(FMath::Max(BI->GetBodyMass(), 0.5f)), 75.f, 175.f);
+	const float Speed = FMath::Clamp(380.f / FMath::Sqrt(FMath::Max(BI->GetBodyMass(), 0.5f)), 80.f, 195.f);
 	FVector V = Dir.GetSafeNormal() * Speed;
 	if (V.Z < 0.f)
 	{
 		V.Z *= -0.5f;   // into the floor it goes: the part jumps off it
 	}
+	V.Z = FMath::Max(V.Z, 0.3f * Speed);   // also one that lies wedged under another
 	BI->AddVelocityChangeImpulseAtLocation(V, BI->GetUnrealWorldTransform().GetLocation());
 	BI->AddImpulseAtPosition(V * (BI->GetBodyMass() * 0.3f), Point);   // and it turns a little
+	// The shock goes on into what hangs on it: a shin alone, held by a heavy thigh, would hardly stir.
+	for (FBodyInstance* Next : Body.Bodies)
+	{
+		if (Next && Next != BI && Next->IsValidBodyInstance())
+		{
+			const float Near = 1.f - float(FVector::Dist(Next->GetUnrealWorldTransform().GetLocation(), Point)) / 52.f;
+			if (Near > 0.f)
+			{
+				const float Light = FMath::Clamp(6.f / FMath::Max(Next->GetBodyMass(), 1.f), 0.35f, 1.f);
+				Next->AddVelocityChangeImpulseAtLocation(V * (0.8f * Near * Light), Next->GetUnrealWorldTransform().GetLocation());
+			}
+		}
+	}
 }
 
 bool FLFSuspectFall::Boots(USkeletalMeshComponent& Body, const FVector& Feet, const FVector& Vel)

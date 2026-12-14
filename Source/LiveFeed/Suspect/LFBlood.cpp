@@ -43,7 +43,7 @@ void FLFBloodSim::Ropes(const FVector& Pos, const FVector& Dir, int32 Count, flo
 		// Its line is straight or bent one way, once: every point is on its own smooth arc, so nothing can curl.
 		const FVector Side = FVector::CrossProduct(V, Rng.VRand()).GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector);
 		const float Bow = Speed * Rng.FRandRange(0.f, 0.16f);
-		const float Fat = Thick * FMath::Lerp(0.55f, 1.7f, FMath::Square(Rng.FRand())), Holds = Rng.FRandRange(0.06f, 0.17f);
+		const float Fat = Thick * FMath::Lerp(0.55f, 1.7f, FMath::Square(Rng.FRand())), Holds = Rng.FRandRange(0.17f, 0.31f);
 		for (int32 i = 0; i < N; ++i)
 		{
 			const float A = float(i) / float(N - 1);   // 0 = the front
@@ -52,13 +52,13 @@ void FLFBloodSim::Ropes(const FVector& Pos, const FVector& Dir, int32 Count, flo
 			B.Pos = Pos + V * (0.45f * (N - 1 - i));   // it comes out as a jet: the front is already on its way
 			B.Last = B.Pos;
 			// A fat head, a thin tail, and lumps between: that is where it will part.
-			B.Radius = Fat * FMath::Lerp(1.5f, 0.22f, FMath::Sqrt(A)) * Rng.FRandRange(0.6f, 1.35f);
+			B.Radius = FMath::Min(Fat * FMath::Lerp(1.15f, 0.42f, FMath::Sqrt(A)) * Rng.FRandRange(0.6f, 1.35f), 0.40f);   // a bigger head reads as a match, not as a strand
 			B.bLinked = i > 0;
 			if (i < N - 1)
 			{
 				const float T = B.Radius * Rng.FRandRange(0.6f, 0.9f);
 				B.Thread = UE_PI * T * T * 1.1f;         // as thick as that when 1.1 cm long
-				B.Snap = Rng.FRandRange(4.f, 13.f);
+				B.Snap = Rng.FRandRange(9.f, 24.f);
 				B.Until = Holds * Rng.FRandRange(0.6f, 1.15f);
 			}
 			Beads.Add(B);
@@ -632,7 +632,7 @@ void ULFBloodSubsystem::Burst(const FVector& Entry, const FVector& Exit, bool bE
 	const FVector Back = -D + FVector(0.f, 0.f, 0.12f);
 	A->Sim.Mist(Entry - D * 2.f, Back, N(22), 900.f, 8.f, 0.95f);
 	A->Sim.Spray(Entry - D, Back, N(120), 1100.f, 38.f);
-	A->Sim.Lobes(Entry - D, Back, 3, N(13), 120.f, 520.f, 20.f, 60.f, 0.30f);
+	A->Sim.Lobes(Entry - D, Back, 4, N(27), 110.f, 500.f, 18.f, 60.f, 0.36f);
 	A->Sim.Drops(Entry - D, Back, N(36), 70.f, 560.f, 50.f, 0.035f, 0.27f);
 	if (!bExit)
 	{
@@ -642,7 +642,7 @@ void ULFBloodSubsystem::Burst(const FVector& Entry, const FVector& Exit, bool bE
 	const FVector On = D + FVector(0.f, 0.f, 0.10f);
 	A->Sim.Mist(Exit + D * 3.f, On, N(34), 1500.f, 11.f, 1.f);
 	A->Sim.Spray(Exit + D, On, N(170), 1900.f, 32.f);
-	A->Sim.Lobes(Exit + D, On, 4, N(30), 190.f, 900.f, 12.f, 36.f, 0.36f);
+	A->Sim.Lobes(Exit + D, On, 5, N(48), 170.f, 800.f, 12.f, 36.f, 0.40f);
 	A->Sim.Drops(Exit + D, On, N(90), 150.f, 1050.f, 34.f, 0.04f, 0.34f);
 	// And on the wall behind him, if there is one near enough.
 	FHitResult H;

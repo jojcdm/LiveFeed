@@ -513,7 +513,7 @@ public:
 	 *  weapon-light washout (2026-12-08): 0.5 stopped the hotspot clipping but turned a lit near wall nearly black
 	 *  (frame median 153 -> 16) and did nothing for the target's contrast; the centre-weighted meter below did. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="0.1", ClampMax="1"))
-	float WdrHighlightContrast = 0.75f;
+	float WdrHighlightContrast = 0.62f;   // 0.75 -> 0.62 (round 3): skin at 1.5 to 3 m in the beam keeps its colour
 
 	/** The same for the shadows: below 1 lifts dark areas locally (black itself stays black). 0.8 = the project default. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="0.1", ClampMax="1"))
@@ -560,7 +560,7 @@ public:
 
 	/** Lens-pass highlight push to white; kept low, as the footage pass compresses highlights (~0.2% clip). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="1"))
-	float HighlightClip = 0.45f;   // 0.25 -> 0.1 (realism round 1): it pushed the weapon light's hotspot to a hard-edged white disc
+	float HighlightClip = 0.12f;   // 0.45 -> 0.12 (round 3): from 84% grey up it bled a face in the weapon light to paper white. 0.25 -> 0.1 (realism round 1): it pushed the weapon light's hotspot to a hard-edged white disc
 
 	/** 2026-12-09 (Jack's reference video: harder, greyer picture): 0.88 -> 0.8 and contrast 1.06 -> 1.12, checked
 	 *  against the real Axon mid-tones (median 67-85 of 255 on lit frames). Then (his side-by-side notes: cooler,
@@ -674,7 +674,7 @@ public:
 	/** Candela mode (2026-12-09, Jack's list 2): the hotspot and the spill set directly in candela (0 = share FlashlightLumens by
 	 *  FlashlightSpillFraction instead). The spill's inner cone is FlashlightSpillInnerCone; it casts no shadows. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="200000"))
-	float FlashlightHotspotCandela = 5000.f;   // 7500 -> 5000 (round 3, E3-02); 11000 -> 7500 (realism round 1): with the lower spill, keeps the hotspot about 5x the spill
+	float FlashlightHotspotCandela = 4200.f;   // 5000 -> 4200 (round 3, bleached faces at 2 m); 7500 -> 5000 (round 3, E3-02); 11000 -> 7500 (realism round 1): with the lower spill, keeps the hotspot about 5x the spill
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="50000"))
 	float FlashlightSpillCandela = 1500.f;   // 1700 -> 1500 (round 3, E3-02: wider, so less per degree); 2600 -> 1700 (realism round 1): the spill burnt the floor at the feet white
@@ -702,6 +702,11 @@ public:
 	 *  2026-12-08 (player feedback "up close it is super bright, way too bright, it should not be so solid"). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Flashlight", meta=(ClampMin="0", ClampMax="300"))
 	float FlashlightNearFieldCm = 110.f;   // 60 -> 110 (realism round 1): near things were flat white cut-outs (3.9% of the frame clipped; real 0.1-1%)
+
+	/** The same limit while the beam is on a person (round 3): a face at 2 m was about 1.5 stops over and lost its skin
+	 *  tone. 300 = a third of the light at 2 m, half at 3 m, nearly all from 8 m; empty rooms and the lot don't change. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Flashlight", meta=(ClampMin="0", ClampMax="600"))
+	float FlashlightPersonNearFieldCm = 300.f;
 
 	/** Visible beam shaft in the air. Keep 0 in clear air; raise for rain, fog or smoke. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="4"))

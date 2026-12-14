@@ -299,31 +299,3 @@ def DripStain():
     col = np.zeros((H, W, 3), np.float32) + np.array((.14, .125, .095), np.float32)
     col = mix(col, (.30, .165, .075), np.clip(rust, 0, 1))
     save("T_R4_DripStain", np.concatenate([col, np.clip(al, 0, .85)[..., None]], -1))
-
-
-@prop
-def Joints():
-    """E3-41: control joints across the walks, world coordinates: worn grooves every 140 to 150 cm with dirt in them, and a hairline crack here and there."""
-    m = Mesh("SM_R4_Joints")
-    r = np.random.default_rng(41)
-
-    def line(p, q, w, z, wob=.0, col=(.012, .012, .011)):
-        n = max(int(math.dist(p, q) / 5), 3)
-        t = np.linspace(0, 1, n)
-        d = norm(np.array([q[0] - p[0], q[1] - p[1]], float))
-        s = np.array([-d[1], d[0]])
-        off = np.cumsum(r.normal(0, wob, n)) * np.sin(t * math.pi) if wob else 0 * t
-        c = np.array(p)[None] * (1 - t[:, None]) + np.array(q)[None] * t[:, None] + s * off[:, None]
-        ww = w * np.clip(1 + .35 * np.sin(t * 13 + p[0]) + r.normal(0, .12, n), .25, 2)
-        P = np.stack([np.concatenate([c + s * (k * ww / 2)[:, None], np.full((n, 1), z)], 1) for k in (-1, 1)])
-        m.grid(P, "Dirt", out=(*c.mean(0), z - 500), C=np.array(col) * r.uniform(.8, 1.6))
-    for x in np.arange(-280, 1420, 146.0):
-        if x > 10:
-            line((x, -179), (x, -1), .8, 301.72)
-        line((x, -199), (x, -1), 1.0, 15.12)
-    for y in np.arange(-780, -190, 146.0):
-        line((1421, y), (1599, y), .8, 301.72)
-        line((1421, y), (1599, y), 1.0, 15.12)
-    for p, q, z in (((355, -178), (470, -2), 301.71), ((905, -60), (1012, -175), 301.71), ((1425, -420), (1597, -505), 301.71), ((120, -198), (205, -3), 15.11), ((1260, -150), (1390, -8), 15.11)):
-        line(p, q, .28, z, .55)
-    return m
