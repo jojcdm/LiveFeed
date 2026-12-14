@@ -15,7 +15,6 @@
 //   mannequin shows.
 
 #pragma once
-
 #include "CoreMinimal.h"
 #include "GameFramework/Pawn.h"
 #include "Suspect/LFSuspectFall.h"
@@ -23,6 +22,7 @@
 #include "Suspect/LFSuspectMind.h"
 #include "Weapon/LFGunSmoke.h"
 #include "Suspect/LFSuspectWounds.h"
+#include "Suspect/LF12Impact.h"
 #include "LFTestSuspect.generated.h"
 
 class UCapsuleComponent;
@@ -45,6 +45,7 @@ UCLASS()
 class LIVEFEED_API ALFTestSuspect : public APawn
 {
 	GENERATED_BODY()
+	FLF12Impact Impact12;
 
 public:
 	ALFTestSuspect();
@@ -128,8 +129,8 @@ public:
 
 	float GetHealth() const { return Health; }
 	bool IsDead() const { return bDead; }
-	bool IsReacting() const { return ReactRoot != NAME_None; }
-	FName GetReactionRoot() const { return ReactRoot; }
+	bool IsReacting() const { return Reactions.Num() > 0; }
+	FName GetReactionRoot() const { return Reactions.Num() > 0 ? Reactions.Last().Root : NAME_None; }
 	ELFHitRegion GetLastHitRegion() const { return LastRegion; }
 	USkeletalMeshComponent* GetBody() const { return Body; }
 	int32 GetTickCount() const { return NumTicks; }
@@ -176,7 +177,14 @@ protected:
 
 private:
 	void StartReaction(FName Bone, const FVector& Point, const FVector& Dir);
-	void EndReaction();
+	void EndReaction(FName Root);
+	void EndReactions();
+	void TickReactions(float Dt);
+	/** Where his shoulders, legs and wounds are now, for the mind. */
+	void FeelBody();
+	/** The nearest wall or post a lame man could get to, away from the officer. */
+	void FindSupport();
+	void TurnAbout(float Dt);
 	void GoRagdoll(FName Bone, const FVector& Point, const FVector& Dir, ELFFallCause Cause);
 	void Die(FName Bone, const FVector& Point, const FVector& Dir, ELFFallCause Cause);
 	void Walk(float Dt);
@@ -244,8 +252,13 @@ private:
 	void StartMind();
 	void PoseFace(const FReferenceSkeleton& Skeleton, TArray<FTransform>& Pose) const;
 	bool bFallLogged = false;
-	FName ReactRoot = NAME_None;
-	float ReactAge = 0.f;
+	/** The parts that are loose after a hit, each easing back into the pose on its own: a second hit never snaps the first. */
+	struct FReaction { FName Root; float Age = 0.f; };
+	TArray<FReaction, TInlineAllocator<4>> Reactions;
+	struct FHeldWound { FName Bone; FVector Local, LocalOut; };
+	TArray<FHeldWound, TInlineAllocator<4>> HeldWounds;   // the same four as the mind's
+	bool bSupport = false;
+	FVector SupportPoint = FVector::ZeroVector, SupportNormal = FVector::ZeroVector;
 	int32 NumTicks = 0;
 	ELFHitRegion LastRegion = ELFHitRegion::None;
 	FTransform HomeTransform;

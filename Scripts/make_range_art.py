@@ -5,6 +5,7 @@ or range. Output: Import/Range/*.png, imported by Scripts/range_set_dressing.py.
 Run: python Scripts/make_range_art.py
 """
 import os
+import sys
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
@@ -270,10 +271,10 @@ def cell(kind, v):
         crater = rr / (0.42 * ragged(sd, 0.34, 0.7))
         inner = rr / (0.15 * ragged(sd + 3, 0.4))
         cm = 1 - smooth(0.95, 1.02, crater)
-        rgb[:] = (0.34, 0.33, 0.31)
-        rgb *= (0.55 + 0.75 * n2)[..., None]
-        mix((0.46, 0.45, 0.42), cm * smooth(0.55, 0.75, n1) * 0.7)
-        mix((0.045, 0.045, 0.048), (1 - smooth(0.5, 1.5, inner)) * 0.93)
+        rgb[:] = (0.46, 0.45, 0.43)   # fresh broken stone is paler than any old face
+        rgb *= (0.6 + 0.7 * n2)[..., None]
+        mix((0.60, 0.59, 0.56), cm * smooth(0.5, 0.7, n1) * 0.7)
+        mix((0.10, 0.10, 0.10), (1 - smooth(0.4, 1.3, inner)) * 0.85)
         crack = np.zeros_like(rr)
         for _ in range(3):
             a = r.random() * 6.28
@@ -283,48 +284,53 @@ def cell(kind, v):
         dust = 0.22 * np.exp(-(rr / 0.5) ** 2) * (0.3 + 1.1 * n3)
         al = np.maximum.reduce([dust, cm * 0.98, crack * 0.75])
         ht = -1.0 * cm * (1 - crater.clip(0, 1) ** 2 * 0.75) + 0.3 * cm * n2 - 0.25 * crack
-    elif kind == 3:   # wood: dark hole, fibres torn along the grain (local X)
-        gr = noise(N, 90, sd + 4, 4)
-        st = nd.zoom(noise(N, 7, sd + 5, 3)[:, ::8], (1, 8), order=1)[:N, :N]   # streaks along X
-        hole = np.hypot(X - ox, (Y - oy) * 1.15) / (0.15 * ragged(sd, 0.3))
-        ln = 0.62 * (0.35 + 1.1 * st)
-        spl = np.hypot((X - ox) / ln, (Y - oy) / (0.25 * ragged(sd + 3, 0.35)))
-        sm, hm = 1 - smooth(0.85, 1.05, spl), 1 - smooth(0.82, 1.05, hole)
-        rgb[:] = (0.46, 0.32, 0.18)
-        rgb *= (0.45 + 0.95 * st)[..., None]
-        mix((0.62, 0.47, 0.29), sm * smooth(0.6, 0.8, st) * 0.6)
-        mix((0.05, 0.035, 0.025), (1 - smooth(0.95, 1.6, hole)) * 0.8)
-        mix((0.006, 0.005, 0.004), hm)
-        al = np.maximum(sm * (0.75 + 0.25 * gr), hm)
-        ht = -0.35 * sm + 0.5 * sm * st - 1.2 * hm
-    elif kind == 4:   # painted sheet metal: clean hole, thin bare ring, flaked paint
-        hole = rr / (0.20 * ragged(sd, 0.10, 0.4))
-        fl = rr / (0.36 * ragged(sd + 3, 0.5, 0.8))
-        hm, fm = 1 - smooth(0.92, 1.04, hole), 1 - smooth(0.96, 1.03, fl)
-        rgb[:] = (0.30, 0.30, 0.31)
-        rgb *= (0.6 + 0.6 * n2)[..., None]
-        mix((0.5, 0.5, 0.52), (1 - smooth(1.15, 1.35, hole)) * 0.8)
-        mix((0.006, 0.006, 0.006), hm)
-        al = np.maximum(fm * 0.95, hm)
-        ht = -0.8 * np.exp(-(rr / 0.42) ** 2) - 1.0 * hm + 0.05 * fm
-    elif kind == 5:   # rubber: a closed-up slit, dark, with a torn lip that barely catches the light
-        sl = np.zeros_like(rr)
-        lip = np.zeros_like(rr)
+    elif kind == 3:   # wood: a small dark hole, a dented dark rim, a few pale splinters standing out along the grain (local X)
+        hole = np.hypot(X - ox, (Y - oy) * 1.1) / (0.115 * ragged(sd, 0.22))
+        hm = 1 - smooth(0.85, 1.05, hole)
+        spl, shade = np.zeros_like(rr), np.zeros_like(rr)
+        for _ in range(int(r.integers(7, 13))):
+            side = r.choice([-1, 1])
+            L, wd, y0, tilt = r.uniform(0.12, 0.62), r.uniform(0.010, 0.032), r.normal(0, 0.075), r.normal(0, 0.10)
+            u = (X - ox) * side - 0.05
+            t = np.clip(u / L, 0, 1)
+            off = (Y - oy) - y0 - tilt * u + 0.03 * (n1 - 0.5)
+            m = (1 - smooth(0.6, 1.1, abs(off) / (wd * (1 - t) ** 0.7 * smooth(-0.03, 0.10, u) + 1e-4))) * (u > 0) * (u < L)
+            spl = np.maximum(spl, m * r.uniform(0.55, 1.0))
+            shade = np.maximum(shade, np.exp(-((off - wd * 1.3) / 0.018) ** 2) * (u > 0) * (u < L) * (1 - t))
+        rim = np.exp(-((hole - 1.25) / 0.4) ** 2)
+        rgb[:] = (0.05, 0.034, 0.022)
+        mix((0.40, 0.27, 0.15), spl)
+        rgb *= (0.7 + 0.6 * n2)[..., None]
+        mix((0.004, 0.0035, 0.003), hm)
+        al = np.maximum.reduce([hm, 0.65 * rim, 0.5 * shade, spl * 0.95])
+        ht = -1.2 * hm - 0.25 * rim + 0.45 * spl
+    elif kind == 4:   # painted sheet metal: clean hole, a thin bright ring of bare metal, a shallow dent round it
+        hole = rr / (0.17 * ragged(sd, 0.07, 0.3))
+        ring = rr / (0.245 * ragged(sd + 3, 0.16, 0.8))
+        hm, fm = 1 - smooth(0.94, 1.03, hole), 1 - smooth(0.97, 1.03, ring)
+        rgb[:] = (0.02, 0.02, 0.022)   # the dent's shade: only its bent reflection should tell
+        mix((0.34, 0.34, 0.35), fm)
+        mix((0.62, 0.62, 0.63), fm * np.exp(-((hole - 1.12) / 0.07) ** 2))
+        mix((0.004, 0.004, 0.004), hm)
+        dent = np.exp(-(rr / 0.40) ** 2) * (1 - smooth(0.6, 0.8, rr))
+        al = np.maximum.reduce([fm * 0.97, hm, dent * 0.45])
+        ht = -2.2 * np.exp(-(rr / 0.36) ** 2) - 0.7 * hm
+    elif kind == 5:   # rubber: closes behind the bullet to a small dark pucker with short slits
+        hm = 1 - smooth(0.7, 1.15, rr / (0.17 * ragged(sd, 0.35)))
         a0 = r.random() * 6.28
-        for k in range(int(r.integers(2, 5))):
-            a = a0 + k * 6.28 / 3 + r.normal(0, 0.45)
+        sl = np.zeros_like(rr)
+        for k in range(int(r.integers(3, 5))):
+            a = a0 + k * 1.7 + r.normal(0, 0.3)
             along = (X - ox) * np.cos(a) + (Y - oy) * np.sin(a)
-            across = -(X - ox) * np.sin(a) + (Y - oy) * np.cos(a) + 0.10 * (n1 - 0.5)
-            L = r.uniform(0.22, 0.6)
-            wd = 0.065 * np.clip(1 - along / L, 0, 1) * (along > -0.05)
-            sl = np.maximum(sl, 1 - smooth(0.7, 1.15, abs(across) / (wd + 1e-4)))
-            lip = np.maximum(lip, np.exp(-((abs(across) - wd - 0.03) / 0.03) ** 2) * (along > 0) * (along < L))
-        hm = np.maximum(sl, 1 - smooth(0.8, 1.1, rr / (0.11 * ragged(sd, 0.5))))
-        rgb[:] = (0.055, 0.054, 0.052)
-        rgb *= (0.5 + 1.0 * n2)[..., None]
-        mix((0.003, 0.003, 0.003), hm)
-        al = np.maximum(hm, 0.55 * lip * (0.3 + n1))
-        ht = -1.0 * hm + 0.4 * lip
+            across = -(X - ox) * np.sin(a) + (Y - oy) * np.cos(a) + 0.06 * (n1 - 0.5)
+            L = r.uniform(0.25, 0.5)
+            wd = 0.05 * np.clip(1 - along / L, 0, 1) * (along > -0.05)
+            sl = np.maximum(sl, 1 - smooth(0.6, 1.2, abs(across) / (wd + 1e-4)))
+        pk = np.exp(-((rr - 0.34) / 0.14) ** 2)
+        rgb[:] = (0.05, 0.05, 0.049)
+        mix((0.003, 0.003, 0.003), np.maximum(hm, sl))
+        al = np.maximum.reduce([hm, sl * 0.9, 0.4 * pk * (0.5 + 0.6 * n2)])
+        ht = -0.9 * np.maximum(hm, sl) + 0.5 * pk
     elif kind == 6:   # steel plate: a lead splash, grey on grey, rays thrown outwards
         rays = np.zeros_like(rr)
         for _ in range(26):
@@ -366,7 +372,8 @@ def impacts():
 
 
 if __name__ == "__main__":
-    signs()
-    divider_wear()
+    if "marks" not in sys.argv:   # "marks": only the bullet marks
+        signs()
+        divider_wear()
     impacts()
     print("range art written to", os.path.abspath(OUT))

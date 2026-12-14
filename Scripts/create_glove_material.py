@@ -135,14 +135,25 @@ return float4(normalize(n), r);
 """
 
 STITCH_HLSL = r"""
-// Seams along the hand (every ~1.9 cm across it), stitched in 3 mm dashes; the thread pulls the fabric into a groove.
-float a = P.y / 1.9 + P.z * 0.08;
-float seam = smoothstep(0.06, 0.0, abs(frac(a) - 0.5) - 0.0);
-float dash = step(0.45, frac(P.x / 0.3));
+// Knit and suede, not rubber (S3-14): a fine knit, sharp creases that run across the fingers and the back of the hand, and
+// seams along the hand (every ~1.9 cm across it), stitched in 3 mm dashes; the thread pulls the fabric into a groove.
+struct K { float h(float3 c) { return frac(sin(dot(c, float3(127.1, 311.7, 74.7))) * 43758.5453); }
+    float v(float3 p) { float3 i = floor(p), f = frac(p); f = f * f * (3.0 - 2.0 * f);
+        return lerp(lerp(lerp(h(i), h(i + float3(1,0,0)), f.x), lerp(h(i + float3(0,1,0)), h(i + float3(1,1,0)), f.x), f.y),
+                    lerp(lerp(h(i + float3(0,0,1)), h(i + float3(1,0,1)), f.x), lerp(h(i + float3(0,1,1)), h(i + float3(1,1,1)), f.x), f.y), f.z); }
+    float ridge(float3 p) { return abs(v(p) - 0.5) + 0.5 * abs(v(p * 2.1 + 9.0) - 0.5); } };
+K k;
 float3 n = N;
-n.x += seam * (frac(a) - 0.5) * 4.0;
-n.y += seam * dash * 0.35;
-float r = lerp(0.45, 0.68, saturate((V - 0.8) / 0.4) * 0.8 + seam * dash * 0.2);
+float3 q = float3(P.x * 1.5, P.y * 0.7, P.z * 1.7);
+float e = 0.06, r0 = k.ridge(q);
+n.xy += float2(k.ridge(q + float3(e, 0, 0)) - r0, k.ridge(q + float3(0, 0, e)) - r0) / e * 0.55;
+n.xy += float2(sin(P.x * 46.0 + P.y * 20.0), sin(P.z * 46.0 - P.y * 20.0)) * 0.16;
+float a = P.y / 1.9 + P.z * 0.08;
+float seam = smoothstep(0.09, 0.02, abs(frac(a) - 0.5));
+float dash = step(0.4, frac(P.x / 0.3));
+n.x += seam * sign(frac(a) - 0.5) * 0.7;
+n.y += seam * dash * 0.4;
+float r = lerp(0.74, 0.92, saturate((V - 0.8) / 0.4) * 0.8 + seam * dash * 0.2);
 return float4(normalize(n), r);
 """
 
@@ -185,9 +196,9 @@ def build_hands():
     st_n, st_r = detail(mat, STITCH_HLSL, pre, fab_n, fab_c, -600, 900, "GloveStitch")
     MEL.connect_material_property(st_n, "", unreal.MaterialProperty.MP_NORMAL)
     # The glove 0.45-0.68 (worn shine where the fabric is creased flat), the knit cuff rougher.
-    rough = lerp(mat, st_r, scalar(mat, "CuffRoughness", 0.85, -500, 160), cuff, -300, 120)
+    rough = lerp(mat, st_r, scalar(mat, "CuffRoughness", 0.95, -500, 160), cuff, -300, 120)
     MEL.connect_material_property(rough, "", unreal.MaterialProperty.MP_ROUGHNESS)
-    MEL.connect_material_property(scalar(mat, "GloveSpecular", 0.45, -500, 280), "", unreal.MaterialProperty.MP_SPECULAR)
+    MEL.connect_material_property(scalar(mat, "GloveSpecular", 0.22, -500, 280), "", unreal.MaterialProperty.MP_SPECULAR)
     MEL.recompile_material(mat)
     EAL.save_loaded_asset(mat)
     mi_path = f"{DIR}/MI_GloveHands"
@@ -241,10 +252,10 @@ return Keep * (1.0 - UniformOn * max(arm, step(P.z, 60.0)));
     MEL.connect_material_property(col, "", unreal.MaterialProperty.MP_BASE_COLOR)
 
     rip_n, rip_r = detail(mat, RIPSTOP_HLSL, pre, fab_n, fab_c, -600, 1250, "Ripstop")
-    glove_rough = lerp(mat, scalar(mat, "GloveRoughness", 0.55, -500, 100), scalar(mat, "CuffRoughness", 0.85, -500, 160), cuff, -300, 120)
+    glove_rough = lerp(mat, scalar(mat, "GloveRoughness", 0.82, -500, 100), scalar(mat, "CuffRoughness", 0.95, -500, 160), cuff, -300, 120)
     rough = lerp(mat, rip_r, glove_rough, mask, -100, 80)
     MEL.connect_material_property(rough, "", unreal.MaterialProperty.MP_ROUGHNESS)
-    spec = lerp(mat, scalar(mat, "Specular", 0.35, -500, 220, "Uniform"), scalar(mat, "GloveSpecular", 0.45, -500, 280), mask, -100, 240)
+    spec = lerp(mat, scalar(mat, "Specular", 0.35, -500, 220, "Uniform"), scalar(mat, "GloveSpecular", 0.22, -500, 280), mask, -100, 240)
     MEL.connect_material_property(spec, "", unreal.MaterialProperty.MP_SPECULAR)
 
     # The glove takes the body's normal map (knuckles, creases, the hand's shape), a touch stronger; flat on the sleeve.

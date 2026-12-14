@@ -6,12 +6,17 @@ light_on light 1 1.5
 door205 at 1460 -90 400 0 -6 0.6
 *door_walk walk 2.2
 *sus_aim aim 1 2.5
-sus_on suspect 120 0.6
+sus_on cmd lf.SuspectLook spine_04 0 5
+sus_hold wait 0.4
 *sus_one fire 1 1
 *sus_react wait 1.5
-sus_on2 suspect 118 0.4
+sus_on2 cmd lf.SuspectLook spine_03 0 0
+sus_hold2 wait 0.3
 *sus_more fire 4 3
 *sus_fall wait 4
+sus_on3 cmd lf.SuspectLook spine_02 0 0
+sus_hold3 wait 0.3
+*sus_dead fire 2 2
 *sus_walk walk 1.2
 sus_look look -50 1
 reload1 reload 3

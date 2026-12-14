@@ -25,29 +25,22 @@ struct FGas
 };
 FGas g;
 // The bore runs along +x, the muzzle is at about x = -0.42. The plane is twice as large as the gas.
+// A pistol's flash on a camera's sensor (S3-18) is a burnt-out patch without any drawing inside: lopsided, white to its rim, with a
+// soft, thin warm edge that the lens spreads. Nothing in it is sharp; only its outline differs from shot to shot.
 float2 p = (UV * 2.0 - 1.0) * 2.0;
 float2 s = float2(Seed * 3.71, Seed * 1.93);
-float2 warp = float2(g.F(p * 1.1 + s), g.F(p * 1.1 + s + 41.7)) - 0.5;
-float2 q = p + warp * 1.3;
-// Two or three puffs of unequal size that run into each other.
-float2 a = float2(-0.35, 0.0);
-float2 b = float2(0.15 + 0.3 * g.H(s), 0.5 * (g.H(s + 3.1) - 0.5));
-float2 c = float2(0.25 * (g.H(s + 7.7) - 0.5), 0.9 * (g.H(s + 9.2) - 0.5));
-float d = 1.15 * exp(-dot(q - a, q - a) * 4.2) + (0.45 + 0.5 * g.H(s + 5.0)) * exp(-dot(q - b, q - b) * 3.2)
-        + 0.5 * g.H(s + 6.0) * exp(-dot(q - c, q - c) * 5.5);
-float n = g.F(p * 2.6 + s * 1.7 + warp * 2.0);
-d *= lerp(0.35, 1.5, n) * lerp(0.75, 1.15, Burn);
-// Never reaches the plane's edge.
-d *= 1.0 - smoothstep(1.0, 1.9, length(p));
-float gas = smoothstep(0.10, 0.95, d);
-float heat = smoothstep(0.55, 1.25, d);
-// A faint glow of scattered light round it: it softens the line where the slide cuts the gas off.
-float glow = 0.05 * exp(-dot(p, p) * 1.6) * (1.0 - smoothstep(1.2, 1.9, length(p)));
-float3 edge = float3(1.0, 0.36, 0.08), mid = float3(1.0, 0.66, 0.32), hot = float3(1.0, 0.93, 0.80);
+float2 m = p - float2(-0.26 + 0.22 * g.H(s), 0.30 * (g.H(s + 3.1) - 0.5));
+float a = atan2(m.y, m.x);
+float lop = 1.0 + 0.24 * sin(a + 6.28 * g.H(s + 1.7)) + 0.20 * sin(2.0 * a + 6.28 * g.H(s + 5.3)) + 0.12 * sin(3.0 * a + 6.28 * g.H(s + 8.1));
+float r = length(m) / (0.62 * lop * lerp(0.75, 1.15, Burn));
+r *= lerp(0.8, 1.25, g.F(p * 1.3 + s));
+float core = exp(-r * r * 1.7);
+float heat = smoothstep(0.18, 0.75, core);
+float fade = 1.0 - smoothstep(1.15, 1.9, length(p));
+float glow = 0.16 * exp(-r * 1.5);
+float3 edge = float3(1.0, 0.42, 0.12), mid = float3(1.0, 0.74, 0.42), hot = float3(1.0, 0.95, 0.86);
 float3 col = lerp(lerp(edge, mid, saturate(heat * 2.0)), hot, saturate(heat * 2.0 - 1.0));
-// Thin at the rim and torn into wisps; only the heart is hot enough to burn the sensor out.
-float wisps = lerp(0.35, 1.0, smoothstep(0.30, 0.62, g.F(p * 4.5 + s * 2.3 + warp * 3.0)));
-return col * (gas * gas * wisps * (0.28 + 2.4 * heat * heat)) + edge * glow;
+return (col * (core * 0.5 + 4.5 * heat * heat) + edge * glow) * fade;
 """
 
 

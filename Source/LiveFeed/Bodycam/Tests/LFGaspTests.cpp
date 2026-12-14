@@ -225,6 +225,9 @@ bool FLFGaspAimedJogTest::RunTest(const FString&)
 			// The hip lift eases in (~0.1 s): settle it on this frame.
 			for (int32 i = 0; i < 40; ++i)
 			{
+				// The gun is posed from the shoulders every frame, as in the game: held still it was out of the arm's reach
+				// at the ends of the stride.
+				W.Tick(1.f / 60.f, Char);
 				Body->TickAnimation(0.f, false);
 				Body->RefreshBoneTransforms(nullptr);
 			}

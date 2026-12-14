@@ -21,7 +21,7 @@ int32 FLFDebrisSim::GetBursts(ELFImpactSurface Surface, FLFDebrisBurst Out[3])
 	auto Chips = [](ELFDebrisLook Look, int32 N)
 	{
 		FLFDebrisBurst B;
-		B.Look = Look; B.Count = N; B.SizeMin = 0.4f; B.SizeMax = 1.5f; B.Shape = FVector(1.f, 0.8f, 0.6f);
+		B.Look = Look; B.Count = N; B.SizeMin = 0.12f; B.SizeMax = 0.65f; B.Shape = FVector(1.f, 0.8f, 0.6f);
 		B.SpeedMin = 250.f; B.SpeedMax = 900.f; B.ConeDeg = 50.f; B.ReflectWeight = 0.35f; B.Drag = 0.4f; B.Bounce = 0.3f;
 		B.Life = 1.6f; B.Persist = 6.f; B.SpinMax = 40.f;
 		return B;
@@ -29,7 +29,7 @@ int32 FLFDebrisSim::GetBursts(ELFImpactSurface Surface, FLFDebrisBurst Out[3])
 	auto Grit = [](ELFDebrisLook Look, int32 N)
 	{
 		FLFDebrisBurst B;
-		B.Look = Look; B.Count = N; B.SizeMin = 0.15f; B.SizeMax = 0.45f; B.Shape = FVector(1.f, 0.8f, 0.7f);
+		B.Look = Look; B.Count = N; B.SizeMin = 0.05f; B.SizeMax = 0.18f; B.Shape = FVector(1.f, 0.8f, 0.7f);
 		B.SpeedMin = 400.f; B.SpeedMax = 1500.f; B.ConeDeg = 35.f; B.ReflectWeight = 0.4f; B.Drag = 1.5f; B.Bounce = 0.2f;
 		B.Life = 0.8f; B.Persist = 0.f; B.SpinMax = 30.f;
 		return B;
@@ -73,7 +73,7 @@ int32 FLFDebrisSim::GetBursts(ELFImpactSurface Surface, FLFDebrisBurst Out[3])
 	case ELFImpactSurface::Drywall:
 	{
 		FLFDebrisBurst C = Chips(ELFDebrisLook::Drywall, 12);
-		C.SizeMin = 0.4f; C.SizeMax = 1.8f; C.Shape = FVector(1.f, 0.8f, 0.5f); C.SpeedMin = 200.f; C.SpeedMax = 800.f;
+		C.SizeMin = 0.12f; C.SizeMax = 0.8f; C.Shape = FVector(1.f, 0.8f, 0.5f); C.SpeedMin = 200.f; C.SpeedMax = 800.f;
 		C.ConeDeg = 55.f; C.ReflectWeight = 0.2f; C.Drag = 0.5f; C.Bounce = 0.25f; C.Persist = 8.f;
 		Out[0] = C;
 		FLFDebrisBurst G = Grit(ELFDebrisLook::Drywall, 20);
@@ -84,20 +84,20 @@ int32 FLFDebrisSim::GetBursts(ELFImpactSurface Surface, FLFDebrisBurst Out[3])
 	case ELFImpactSurface::Steel:
 	{
 		FLFDebrisBurst S;
-		S.Look = ELFDebrisLook::Spark; S.Count = 5; S.SizeMin = 0.12f; S.SizeMax = 0.25f; S.Shape = FVector(1.f, 1.f, 1.f);
+		S.Look = ELFDebrisLook::Spark; S.Count = 6; S.SizeMin = 0.06f; S.SizeMax = 0.14f; S.Shape = FVector(1.f, 1.f, 1.f);
 		S.SpeedMin = 1500.f; S.SpeedMax = 4500.f; S.ConeDeg = 35.f; S.ReflectWeight = 0.75f; S.Drag = 1.2f; S.Bounce = 0.45f;
-		S.Life = 0.45f; S.Persist = 0.f; S.SpinMax = 0.f;
+		S.Life = 0.14f; S.Persist = 0.f; S.SpinMax = 0.f;
 		Out[0] = S;
 		return 1;
 	}
 	case ELFImpactSurface::SheetMetal:
 	{
 		FLFDebrisBurst S;
-		S.Look = ELFDebrisLook::Spark; S.Count = 8; S.SizeMin = 0.1f; S.SizeMax = 0.2f;
-		S.SpeedMin = 1200.f; S.SpeedMax = 3000.f; S.ConeDeg = 40.f; S.ReflectWeight = 0.6f; S.Drag = 1.5f; S.Bounce = 0.4f;
-		S.Life = 0.3f; S.SpinMax = 0.f;
+		S.Look = ELFDebrisLook::Spark; S.Count = 4; S.SizeMin = 0.05f; S.SizeMax = 0.12f;
+		S.SpeedMin = 500.f; S.SpeedMax = 1900.f; S.ConeDeg = 45.f; S.ReflectWeight = 0.5f; S.Drag = 7.f; S.Bounce = 0.4f;
+		S.Life = 0.13f; S.SpinMax = 0.f;
 		Out[0] = S;
-		FLFDebrisBurst P = Flakes(ELFDebrisLook::Paint, 8, 0.3f, 0.9f, 0.08f);
+		FLFDebrisBurst P = Flakes(ELFDebrisLook::Paint, 9, 0.08f, 0.3f, 0.12f);
 		P.Drag = 2.f; P.Flutter = 150.f; P.Life = 1.5f; P.Persist = 6.f; P.SpeedMax = 800.f;
 		Out[1] = P;
 		return 2;
@@ -105,7 +105,7 @@ int32 FLFDebrisSim::GetBursts(ELFImpactSurface Surface, FLFDebrisBurst Out[3])
 	case ELFImpactSurface::Rubber:
 	{
 		FLFDebrisBurst C = Chips(ELFDebrisLook::Rubber, 14);
-		C.SizeMin = 0.3f; C.SizeMax = 0.8f; C.SpeedMin = 150.f; C.SpeedMax = 600.f; C.ReflectWeight = 0.2f;
+		C.Count = 8; C.SizeMin = 0.08f; C.SizeMax = 0.3f; C.SpeedMin = 150.f; C.SpeedMax = 600.f; C.ReflectWeight = 0.2f;
 		C.Drag = 0.6f; C.Bounce = 0.55f; C.Life = 1.4f; C.Persist = 6.f;
 		Out[0] = C;
 		return 1;
@@ -145,12 +145,12 @@ int32 FLFDebrisSim::GetBursts(ELFImpactSurface Surface, FLFDebrisBurst Out[3])
 	case ELFImpactSurface::Water:
 	{
 		// A narrow column straight up and a low crown round it.
-		FLFDebrisBurst J = Grit(ELFDebrisLook::Water, 34);
-		J.SizeMin = 0.15f; J.SizeMax = 0.55f; J.Shape = FVector(1.6f, 0.5f, 0.5f); J.SpeedMin = 150.f; J.SpeedMax = 620.f;
-		J.ConeDeg = 14.f; J.ReflectWeight = 0.12f; J.Drag = 0.9f; J.Life = 1.1f; J.SpinMax = 4.f;
+		FLFDebrisBurst J = Grit(ELFDebrisLook::Water, 70);
+		J.SizeMin = 0.12f; J.SizeMax = 0.45f; J.Shape = FVector(1.8f, 0.5f, 0.5f); J.SpeedMin = 120.f; J.SpeedMax = 780.f;
+		J.ConeDeg = 8.f; J.ReflectWeight = 0.12f; J.Drag = 0.9f; J.Life = 1.1f; J.SpinMax = 4.f;
 		Out[0] = J;
 		FLFDebrisBurst K = J;
-		K.Count = 26; K.ConeDeg = 62.f; K.SpeedMin = 80.f; K.SpeedMax = 320.f; K.SizeMax = 0.4f;
+		K.Count = 34; K.ConeDeg = 58.f; K.SpeedMin = 80.f; K.SpeedMax = 320.f; K.SizeMax = 0.4f;
 		Out[1] = K;
 		Out[2] = Grit(ELFDebrisLook::Concrete, 8);
 		return 3;
@@ -174,6 +174,11 @@ int32 FLFDebrisSim::Emit(const FVector& Pos, const FVector& Normal, const FVecto
 	int32 Added = 0;
 	for (int32 i = 0; i < N; ++i)
 	{
+		// A pistol bullet through thin sheet throws sparks only now and then (S3-22).
+		if (Surface == ELFImpactSurface::SheetMetal && Bursts[i].Look == ELFDebrisLook::Spark && Rng.FRand() > 0.25f)
+		{
+			continue;
+		}
 		if (bInkFace && Bursts[i].Look == ELFDebrisLook::Paper)
 		{
 			// The printed face: most flakes carry the silhouette's ink (the paper's back is white).
@@ -632,8 +637,8 @@ void ULFImpactDebrisSubsystem::EmitMuzzleSparks(const FVector& Muzzle, const FVe
 	}
 	FLFDebrisBurst S;
 	S.Look = ELFDebrisLook::Spark; S.Count = FMath::RandRange(-2, 6); S.SizeMin = 0.03f; S.SizeMax = 0.07f;
-	S.SpeedMin = 900.f; S.SpeedMax = 4200.f; S.ConeDeg = 16.f; S.ReflectWeight = 0.f; S.Drag = 9.f; S.Bounce = 0.2f;
-	S.Life = 0.07f; S.SpinMax = 0.f;
+	S.SpeedMin = 400.f; S.SpeedMax = 1900.f; S.ConeDeg = 24.f; S.ReflectWeight = 0.f; S.Drag = 9.f; S.Bounce = 0.2f;
+	S.Life = 0.04f; S.SpinMax = 0.f;
 	A->GetSim().EmitBurst(S, Muzzle + Bore * 3.0, Bore, Bore, 1.f, Muzzle.Z - 300.f);
 	A->UpdateInstances();
 }
@@ -677,13 +682,14 @@ UDecalComponent* ULFImpactDebrisSubsystem::AddMark(ELFImpactMark Mark, const FVe
 	UDecalComponent* D = NewObject<UDecalComponent>(Owner);
 	D->SetDecalMaterial(MarkMaterial);
 	const float Half = WidthCm * 0.5f;
-	D->DecalSize = FVector(2.5f, Half * Rand.FRandRange(0.85f, 1.15f), Half * (Mark == ELFImpactMark::Dust ? 2.3f : Rand.FRandRange(0.85f, 1.15f)));
+	// Thin sheet has two faces a few millimetres apart: a mark reaches only a little way in, or the torn exit shows on the front.
+	D->DecalSize = FVector(0.7f, Half * Rand.FRandRange(0.85f, 1.15f), Half * (Mark == ELFImpactMark::Dust ? 2.3f : Rand.FRandRange(0.85f, 1.15f)));
 	D->SortOrder = -1;   // under the hole itself (M_ImpactDecal)
 	D->SetFadeScreenSize(0.0005f);
 	D->SetUsingAbsoluteLocation(true);
 	D->SetUsingAbsoluteRotation(true);
 	D->SetUsingAbsoluteScale(true);
-	D->SetWorldLocationAndRotation(Pos, Rot);
+	D->SetWorldLocationAndRotation(Pos + N * 0.3f, Rot);
 	D->RegisterComponent();
 	if (UMaterialInstanceDynamic* M = D->CreateDynamicMaterialInstance())
 	{
@@ -714,6 +720,22 @@ UDecalComponent* ULFImpactDebrisSubsystem::AddMark(ELFImpactMark Mark, const FVe
 	return D;
 }
 
+bool ULFImpactDebrisSubsystem::IsUnderFace(const FVector& Pos, const FVector& Normal)
+{
+	// The layers behind a face (the board behind the rubber) do not show on it: a decal reaches a little way both ways, so their
+	// marks piled up on the face as one splintered wound (S3-10). Only the first layer a bullet meets leaves a mark there.
+	const double Now = GetWorld()->GetTimeSeconds();
+	const bool bSame = Now - LastFaceTime < 0.02 && FVector::DotProduct(LastFaceNormal, Normal) > 0.5
+		&& FVector::DistSquared(LastFacePos, Pos) < FMath::Square(4.5);
+	if (!bSame)
+	{
+		LastFaceTime = Now;
+		LastFacePos = Pos;
+		LastFaceNormal = Normal;
+	}
+	return bSame;
+}
+
 void ULFImpactDebrisSubsystem::MarkImpact(const FVector& Pos, const FVector& Normal, const FVector& Dir, ELFImpactSurface Surface)
 {
 	const FVector N = Normal.GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector);
@@ -731,19 +753,22 @@ void ULFImpactDebrisSubsystem::MarkImpact(const FVector& Pos, const FVector& Nor
 		break;
 	case ELFImpactSurface::Dust:
 	case ELFImpactSurface::Concrete:
-		Width = R.FRandRange(7.f, 11.f);
+		Width = R.FRandRange(6.f, 12.f);
 		AddMark(ELFImpactMark::Concrete, Pos, N, Width, R);
 		Dust = FLinearColor(0.36f, 0.35f, 0.33f); DustOpacity = 0.45f;
 		break;
 	case ELFImpactSurface::Wood:
-		Width = bExit ? R.FRandRange(9.f, 12.f) : R.FRandRange(5.f, 7.f);
+		Width = bExit ? R.FRandRange(9.f, 13.f) : R.FRandRange(6.f, 9.f);
 		AddMark(ELFImpactMark::Wood, Pos, N, Width, R);
 		break;
 	case ELFImpactSurface::SheetMetal:
-		AddMark(ELFImpactMark::SheetMetal, Pos, N, R.FRandRange(3.6f, 5.f), R);
+		AddMark(ELFImpactMark::SheetMetal, Pos, N, R.FRandRange(4.6f, 5.8f), R);
 		break;
 	case ELFImpactSurface::Rubber:
-		AddMark(ELFImpactMark::Rubber, Pos, N, R.FRandRange(3.f, 5.5f), R);
+		AddMark(ELFImpactMark::Rubber, Pos, N, R.FRandRange(1.6f, 2.3f), R);
+		break;
+	case ELFImpactSurface::Water:
+		AddMark(ELFImpactMark::Concrete, Pos, N, R.FRandRange(9.f, 14.f), R);   // the pale crater in the wet asphalt (S3-12)
 		break;
 	case ELFImpactSurface::Steel:
 		AddMark(ELFImpactMark::Steel, Pos, N, R.FRandRange(5.f, 9.f), R);

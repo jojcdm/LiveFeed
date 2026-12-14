@@ -6,6 +6,8 @@
 #include "PhysicsEngine/BodyInstance.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "PhysicsEngine/ConstraintInstance.h"
+#include "PhysicsEngine/PhysicsAsset.h"
+#include "PhysicsEngine/PhysicsConstraintTemplate.h"
 
 static TAutoConsoleVariable<float> CVarFallBrake(TEXT("lf.SuspectFallBrake"), 8.f, TEXT("Joint brake of a falling suspect at full muscle tone, 1/s."));
 static TAutoConsoleVariable<float> CVarFallLimp(TEXT("lf.SuspectFallLimp"), 0.06f, TEXT("Share of the joint brake left once he is limp."));
@@ -32,7 +34,7 @@ namespace LFSuspectFall
 	}
 
 	/** Seconds of tone left after the hit, and how much of it there is at first. */
-	float ToneFor(ELFFallCause C) { return C == ELFFallCause::Head ? 0.f : C == ELFFallCause::Chest ? 0.34f : C == ELFFallCause::Faint ? 0.45f : 0.38f; }
+	float ToneFor(ELFFallCause C) { return C == ELFFallCause::Head ? 0.f : C == ELFFallCause::Chest ? 0.30f : 0.33f; }
 
 	FString NameOf(const FBodyInstance* BI) { return BI && BI->BodySetup.IsValid() ? BI->BodySetup->BoneName.ToString() : FString(); }
 
@@ -168,14 +170,6 @@ void FLFSuspectFall::Begin(USkeletalMeshComponent& Body, const FVector& Dir, int
 			C->SetSoftSwingLimitParams(false, 0.f, 0.f, 0.f, 1.f);
 			C->SetSoftTwistLimitParams(false, 0.f, 0.f, 0.f, 1.f);
 		}
-		// A dead neck lets the head hang: the asset's stops hold it up like a board (P2-16).
-		const FString Joint = C->ConstraintBone1.ToString();
-		if (Is(Joint, TEXT("neck")) || Joint == TEXT("head"))
-		{
-			const float Deg = Joint == TEXT("head") ? 26.f : 17.f;
-			C->SetAngularSwing1Limit(ACM_Limited, Deg);
-			C->SetAngularSwing2Limit(ACM_Limited, Deg);
-		}
 		C->SetOrientationDriveTwistAndSwing(false, false);
 		C->SetOrientationDriveSLERP(false);
 		C->SetAngularDriveMode(EAngularDriveMode::SLERP);
@@ -183,7 +177,55 @@ void FLFSuspectFall::Begin(USkeletalMeshComponent& Body, const FVector& Dir, int
 		C->SetAngularVelocityDriveSLERP(true);
 		C->SetAngularVelocityTarget(FVector::ZeroVector);
 	}
+	Loosen(Body);
 	SetBrake(Body, ToneFor(Cause) > 0.f ? 1.f : 0.f);
+}
+
+void FLFSuspectFall::Loosen(USkeletalMeshComponent& Body)
+{
+	using namespace LFSuspectFall;
+	for (FConstraintInstance* C : Body.Constraints)
+	{
+		if (!C)
+		{
+			continue;
+		}
+		const FString Child = C->ConstraintBone1.ToString(), Parent = C->ConstraintBone2.ToString();
+		auto Reach = [C](float Swing1, float Swing2, float Twist)
+		{
+			C->SetAngularSwing1Limit(ACM_Limited, Swing1);
+			C->SetAngularSwing2Limit(ACM_Limited, Swing2);
+			C->SetAngularTwistLimit(ACM_Limited, Twist);
+		};
+		const bool bCalf = Is(Child, TEXT("calf"));
+		if (bCalf && Parent == TEXT("pelvis"))
+		{
+			// A second joint across the hip, which would not let him fold up on his knees.
+			C->SetAngularSwing1Limit(ACM_Free, 0.f);
+			C->SetAngularSwing2Limit(ACM_Free, 0.f);
+			C->SetAngularTwistLimit(ACM_Free, 0.f);
+		}
+		else if (bCalf || Is(Child, TEXT("lowerarm")))
+		{
+			// A hinge that closes to 145 degrees and does not open past straight. The asset's is 60 or 70 either way of its middle.
+			const FVector P = Body.GetBoneLocation(C->ConstraintBone2), J = Body.GetBoneLocation(C->ConstraintBone1);
+			const FVector E = Body.GetBoneLocation(FName(*Child.Replace(TEXT("lowerarm"), TEXT("hand")).Replace(TEXT("calf"), TEXT("foot"))));
+			const float Flex = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(float((J - P).GetSafeNormal() | (E - J).GetSafeNormal()), -1.f, 1.f)));
+			const float Twist = FMath::RadiansToDegrees(C->GetCurrentTwist());
+			const float Middle = Twist + (Child == TEXT("lowerarm_r") ? -1.f : 1.f) * (70.f - Flex);
+			const FTransform F = C->GetRefFrame(EConstraintFrame::Frame1);
+			C->SetRefFrame(EConstraintFrame::Frame1, FTransform(F.GetRotation() * FQuat(FVector::ForwardVector, FMath::DegreesToRadians(-Middle)), F.GetLocation()));
+			Reach(8.f, 8.f, 76.f);
+		}
+		else if (Is(Child, TEXT("upperarm"))) { Reach(112.f, 112.f, 95.f); }
+		else if (Is(Child, TEXT("thigh")))    { Reach(115.f, 65.f, 50.f); }
+		else if (Is(Child, TEXT("clavicle"))) { Reach(24.f, 24.f, 24.f); }
+		else if (Is(Child, TEXT("hand")))     { Reach(60.f, 75.f, 70.f); }
+		else if (Is(Child, TEXT("foot")))     { Reach(25.f, 30.f, 45.f); }
+		else if (Is(Child, TEXT("spine")))    { Reach(17.f, 17.f, 15.f); }
+		else if (Is(Child, TEXT("neck")))     { Reach(24.f, 24.f, 22.f); }   // a dead neck lets the head hang (P2-16)
+		else if (Child == TEXT("head"))       { Reach(30.f, 30.f, 32.f); }
+	}
 }
 
 void FLFSuspectFall::SetBrake(USkeletalMeshComponent& Body, float Tone)
@@ -224,7 +266,7 @@ void FLFSuspectFall::Tick(USkeletalMeshComponent& Body, float Dt)
 	const FBodyInstance* Waist = Body.GetBodyInstance(TEXT("spine_02"));
 	const float BackZ = Hips && Waist ? float(FMath::Max(Hips->GetUnrealWorldTransform().GetLocation().Z, Waist->GetUnrealWorldTransform().GetLocation().Z)) - FloorZ : 0.f;
 	const bool bOverKnees = BackZ > 23.f && Age < FMath::Max(Stirred, 0.f) + 3.f;
-	const float Calm = DownTime > 0.f && !bOverKnees ? FMath::Clamp((Age - FMath::Max(DownTime + 0.45f, Stirred + 0.25f)) / 0.9f, 0.f, 1.f) : 0.f;
+	const float Calm = DownTime > 0.f && !bOverKnees ? FMath::Clamp((Age - FMath::Max(DownTime + 0.30f, Stirred + 0.25f)) / 0.6f, 0.f, 1.f) : 0.f;
 	if (FMath::Abs(Calm - Damp) > 0.06f || (Calm >= 1.f && Damp < 1.f))
 	{
 		Damp = Calm;
@@ -234,8 +276,8 @@ void FLFSuspectFall::Tick(USkeletalMeshComponent& Body, float Dt)
 			{
 				const FString Name = NameOf(BI);
 				const bool bEnd = Name.StartsWith(TEXT("hand")) || Name.StartsWith(TEXT("foot"));
-				BI->LinearDamping = FMath::Lerp(0.02f, 2.2f, Calm);
-				BI->AngularDamping = FMath::Lerp(bEnd ? 1.5f : 0.45f, 8.f, Calm);
+				BI->LinearDamping = FMath::Lerp(0.02f, 3.0f, Calm);
+				BI->AngularDamping = FMath::Lerp(bEnd ? 1.5f : 0.45f, 13.f, Calm);
 				BI->UpdateDampingProperties();
 			}
 		}
@@ -337,8 +379,9 @@ void FLFSuspectFall::Tick(USkeletalMeshComponent& Body, float Dt)
 		}
 	}
 	// Once he has come to rest he stays put: no creeping or trembling on the floor.
-	Quiet = Fastest < 6.f ? Quiet + Dt : 0.f;
-	if (!bSettled && Age > 1.2f && (!bFolded || Age > FMath::Max(Stirred, 0.f) + 4.f) && Age > Stirred + 0.5f && ((Quiet > 0.3f && DownTime > 0.f) || Quiet > 1.2f || Age > FMath::Max(Stirred + 2.5f, 7.f)))
+	Quiet = Fastest < 9.f ? Quiet + Dt : 0.f;
+	const bool bLate = DownTime > 0.f && Age > FMath::Max(DownTime, Stirred) + 2.f && Fastest < 30.f;
+	if (!bSettled && Age > 1.f && (!bFolded || Age > FMath::Max(Stirred, 0.f) + 4.f) && Age > Stirred + 0.5f && ((Quiet > 0.25f && DownTime > 0.f) || Quiet > 1.2f || bLate || Age > FMath::Max(Stirred + 2.5f, 7.f)))
 	{
 		bSettled = true;
 		Body.PutAllRigidBodiesToSleep();
@@ -357,7 +400,7 @@ void FLFSuspectFall::Hit(USkeletalMeshComponent& Body, FName Bone, const FVector
 	Quiet = 0.f;
 	Stirred = Age;
 	// 3 N s would hardly move him; the flesh jumps, and that is what you see. A heavy part moves less than a hand.
-	const float Speed = FMath::Clamp(480.f / FMath::Sqrt(FMath::Max(BI->GetBodyMass(), 0.5f)), 90.f, 260.f);
+	const float Speed = FMath::Clamp(330.f / FMath::Sqrt(FMath::Max(BI->GetBodyMass(), 0.5f)), 75.f, 175.f);
 	FVector V = Dir.GetSafeNormal() * Speed;
 	if (V.Z < 0.f)
 	{
@@ -423,12 +466,21 @@ bool FLFSuspectFall::Boots(USkeletalMeshComponent& Body, const FVector& Feet, co
 
 void FLFSuspectFall::End(USkeletalMeshComponent& Body)
 {
-	for (FConstraintInstance* C : Body.Constraints)
+	const UPhysicsAsset* Asset = Body.GetPhysicsAsset();
+	for (int32 i = 0; i < Body.Constraints.Num(); ++i)
 	{
-		if (C)
+		if (FConstraintInstance* C = Body.Constraints[i])
 		{
 			C->SetAngularVelocityDriveSLERP(false);
 			C->SetAngularDriveParams(0.f, 0.f, 0.f);
+			if (Asset && Asset->ConstraintSetup.IsValidIndex(i) && Asset->ConstraintSetup[i])
+			{
+				const FConstraintInstance& D = Asset->ConstraintSetup[i]->DefaultInstance;
+				C->SetRefFrame(EConstraintFrame::Frame1, D.GetRefFrame(EConstraintFrame::Frame1));
+				C->SetAngularSwing1Limit(D.GetAngularSwing1Motion(), D.GetAngularSwing1Limit());
+				C->SetAngularSwing2Limit(D.GetAngularSwing2Motion(), D.GetAngularSwing2Limit());
+				C->SetAngularTwistLimit(D.GetAngularTwistMotion(), D.GetAngularTwistLimit());
+			}
 		}
 	}
 	bSettled = false;

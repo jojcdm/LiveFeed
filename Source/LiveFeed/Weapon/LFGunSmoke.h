@@ -317,13 +317,13 @@ public:
 	// --- Bullet impacts (so a miss shows where it went). A 9 mm into concrete or a dirt berm kicks up a puff 20-40 cm
 	//     across within a quarter second; smaller than that it is under a few pixels at 15 m in the chest camera. ---
 	UPROPERTY(EditAnywhere, Category="Impact", meta=(ClampMin="0", ClampMax="30"))
-	int32 ImpactPuffs = 10;
+	int32 ImpactPuffs = 22;
 
 	UPROPERTY(EditAnywhere, Category="Impact", meta=(Units="cm/s"))
-	float ImpactSpeedMin = 150.f;
+	float ImpactSpeedMin = 60.f;
 
 	UPROPERTY(EditAnywhere, Category="Impact", meta=(Units="cm/s"))
-	float ImpactSpeedMax = 600.f;
+	float ImpactSpeedMax = 1500.f;
 
 	/** Half-angle of the puff around the surface normal. */
 	UPROPERTY(EditAnywhere, Category="Impact", meta=(ClampMin="0", ClampMax="89"))
@@ -333,19 +333,19 @@ public:
 	float ImpactDragSeconds = 0.05f;
 
 	UPROPERTY(EditAnywhere, Category="Impact", meta=(Units="cm"))
-	float ImpactStartSizeCm = 8.f;
+	float ImpactStartSizeCm = 3.f;
 
 	UPROPERTY(EditAnywhere, Category="Impact")
-	float ImpactGrowthCmPerSqrtSecond = 45.f;
+	float ImpactGrowthCmPerSqrtSecond = 30.f;
 
 	UPROPERTY(EditAnywhere, Category="Impact", meta=(Units="cm"))
-	float ImpactMaxSizeCm = 70.f;
+	float ImpactMaxSizeCm = 32.f;
 
 	UPROPERTY(EditAnywhere, Category="Impact", meta=(ClampMin="0", ClampMax="1"))
 	float ImpactOpacity = 0.4f;
 
 	UPROPERTY(EditAnywhere, Category="Impact", meta=(Units="s"))
-	float ImpactLifeSeconds = 1.6f;
+	float ImpactLifeSeconds = 0.85f;
 
 	/** Dust is heavier than smoke: it sinks slowly instead of rising. */
 	UPROPERTY(EditAnywhere, Category="Impact", meta=(Units="cm/s"))
@@ -363,14 +363,14 @@ public:
 	float ImpactSizeScale = 1.35f;
 
 	UPROPERTY(EditAnywhere, Category="Impact", meta=(ClampMin="0", ClampMax="10"))
-	float ImpactSparkScale = 2.5f;
+	float ImpactSparkScale = 0.1f;
 
 	/** Steel: a brief orange spark flash. */
 	UPROPERTY(EditAnywhere, Category="Impact", meta=(Units="lm"))
 	float SparkLumens = 2500.f;
 
 	UPROPERTY(EditAnywhere, Category="Impact", meta=(Units="s"))
-	float SparkSeconds = 0.045f;
+	float SparkSeconds = 0.02f;
 
 	// --- Look and budget ---
 	UPROPERTY(EditAnywhere, Category="Look")
@@ -458,7 +458,7 @@ struct LIVEFEED_API FLFSmokeSim
 	float ThreadAlphaOf(const FNode& N) const;
 
 	/** A bullet impact: a puff thrown off the surface along its normal. Strength scales the count and density. */
-	void EmitImpact(const FVector& Pos, const FVector& Normal, float Strength, float SizeScale = 1.f);
+	void EmitImpact(const FVector& Pos, const FVector& Normal, float Strength, float SizeScale = 1.f, float ConeScale = 1.f, float SpeedScale = 1.f);
 
 	/** One small, slow puff of the hot-barrel wisp. */
 	void EmitWisp(const FVector& Pos, const FVector& Dir, float Strength);
@@ -515,6 +515,11 @@ public:
 
 	/** Brief light at a point (steel sparks). */
 	void Flash(const FVector& Pos, float Lumens, float Seconds);
+	/** The player's weapon light does not light translucent cards itself (smoke at the muzzle burnt white), so the material works
+	 *  it out from the light's place, direction and strength. */
+	void PushBeam();
+	/** Impact dust: torn texture and the weapon light's full light; gun smoke takes a little of it (S3-06, S3-19). */
+	void SetDust(bool bInDust) { bDust = bInDust; }
 	FLFSmokeSim& GetSim() { return Sim; }
 
 	/** Rebuilds the cards now (also called after an emit so the smoke shows in the shot's own frame). */
@@ -526,6 +531,8 @@ public:
 
 private:
 	void UpdateThreadCards(const FVector& Cam);
+	bool bDust = false;
+	TWeakObjectPtr<class USpotLightComponent> Beams[2];
 
 	UPROPERTY(VisibleAnywhere, Category="Smoke")
 	TObjectPtr<UInstancedStaticMeshComponent> Cards;

@@ -77,7 +77,7 @@ ALFBodycamCharacter::ALFBodycamCharacter(const FObjectInitializer& Initializer)
 	Move->BrakingDecelerationWalking = 900.f;
 	Move->GroundFriction = 6.f;
 	Move->MaxAcceleration = 1100.f;
-	Move->JumpZVelocity = 280.f;   // 40 cm in boots, vest and belt (P2-09)
+	Move->JumpZVelocity = 228.f;   // 27 cm in boots, vest and belt, after a dip (P3-20)
 	Move->AirControl = 0.15f;
 	Move->bOrientRotationToMovement = false;
 
@@ -143,6 +143,20 @@ ALFBodycamCharacter::ALFBodycamCharacter(const FObjectInitializer& Initializer)
 	FlashlightBounce->bAffectTranslucentLighting = false;
 	FlashlightBounce->SetVolumetricScatteringIntensity(0.f);
 	FlashlightBounce->SetLightColor(FLinearColor(1.f, 0.97f, 0.92f));
+	FlashlightRoomBounce = CreateDefaultSubobject<USpotLightComponent>(TEXT("FlashlightRoomBounce"));
+	FlashlightRoomBounce->SetupAttachment(WeaponMount);
+	FlashlightRoomBounce->SetUsingAbsoluteLocation(true);
+	FlashlightRoomBounce->SetUsingAbsoluteRotation(true);
+	FlashlightRoomBounce->SetIntensityUnits(ELightUnits::Candelas);
+	FlashlightRoomBounce->SetIntensity(0.f);
+	FlashlightRoomBounce->SetAttenuationRadius(800.f);
+	FlashlightRoomBounce->SetInnerConeAngle(25.f);
+	FlashlightRoomBounce->SetOuterConeAngle(88.f);
+	FlashlightRoomBounce->SetSourceRadius(25.f);
+	FlashlightRoomBounce->SetCastShadows(false);
+	FlashlightRoomBounce->SetSpecularScale(0.f);
+	FlashlightRoomBounce->SetVolumetricScatteringIntensity(0.f);
+	FlashlightRoomBounce->SetLightColor(FLinearColor(1.f, 0.97f, 0.92f));
 
 	WeaponDynamics = CreateDefaultSubobject<ULFWeaponDynamicsComponent>(TEXT("WeaponDynamics"));
 
@@ -395,7 +409,7 @@ void ALFBodycamCharacter::SyncExternalLocomotion()
 		// Its speed tables (X forward, Y sideways, Z backwards), which it turns into the movement component's max speed every tick.
 		const ULFBodycamSettings* S = GetBodycamSettings();
 		PaceCap = 0.f;   // UpdateGroundPace writes them below
-		// The sample jumps 1.27 m (500 cm/s). An officer in boots, vest and belt: 40 cm (P2-09).
+		// The sample jumps 1.27 m (500 cm/s). An officer in boots, vest and belt: 27 cm (P3-20).
 		GetCharacterMovement()->JumpZVelocity = GetDefault<ALFBodycamCharacter>()->GetCharacterMovement()->JumpZVelocity;
 		// Its movement component never goes below MinAnalogWalkSpeed (150): keep that under our slowest walk.
 		GetCharacterMovement()->MinAnalogWalkSpeed = FMath::Min(GetCharacterMovement()->MinAnalogWalkSpeed,
@@ -505,8 +519,20 @@ void ALFBodycamCharacter::Tick(float DeltaSeconds)
 		if (Controller && !SmoothedMove.IsNearlyZero(0.01f))
 		{
 			const FRotator YawRot(0.f, Controller->GetControlRotation().Yaw, 0.f);
-			AddMovementInput(FRotationMatrix(YawRot).GetUnitAxis(EAxis::X), SmoothedMove.Y);
-			AddMovementInput(FRotationMatrix(YawRot).GetUnitAxis(EAxis::Y), SmoothedMove.X);
+			const FVector Wish = ShortOfWall(FRotationMatrix(YawRot).GetUnitAxis(EAxis::X) * SmoothedMove.Y + FRotationMatrix(YawRot).GetUnitAxis(EAxis::Y) * SmoothedMove.X);
+			if (!Wish.IsNearlyZero(0.01))
+			{
+				AddMovementInput(Wish.GetSafeNormal(), float(FMath::Min(Wish.Size(), 1.0)));
+			}
+		}
+		if (GetWorld()->GetTimeSeconds() < ReelUntil)
+		{
+			SmoothedMove = FVector2D::ZeroVector;
+		}
+		if (JumpAt > 0.0 && GetWorld()->GetTimeSeconds() >= JumpAt)
+		{
+			JumpAt = -1.0;
+			Jump();
 		}
 
 		// Sprint only when mostly moving forward.
@@ -556,6 +582,10 @@ void ALFBodycamCharacter::Tick(float DeltaSeconds)
 		const FVector Up = C.InverseTransformVectorNoScale(PistolMesh->GetComponentTransform().GetUnitAxis(EAxis::Z));
 		const FVector Bore = C.InverseTransformVectorNoScale(PistolMesh->GetComponentTransform().GetUnitAxis(EAxis::Y));
 		const FVector Notch = C.InverseTransformPosition(PistolMesh->GetComponentTransform().TransformPosition(LF9NotchInMesh));
+		// How far the front post stands off the notch, as the lens sees them, deg (right, up).
+		const FVector Front = C.InverseTransformPosition(PistolMesh->GetComponentTransform().TransformPosition(LF9FrontInMesh));
+		UE_LOG(LogTemp, Log, TEXT("CAPTURE gun post %.3f %.3f deg off the notch, post at %.2f %.2f"), Front.Rotation().Yaw - Notch.Rotation().Yaw,
+			Front.Rotation().Pitch - Notch.Rotation().Pitch, Front.Rotation().Yaw, Front.Rotation().Pitch);
 		UE_LOG(LogTemp, Log, TEXT("CAPTURE gun tilt %.2f deg (camera roll %.2f) bore %.2f %.2f notch %.1f %.1f %.1f slide %.2f kick %.2f cam %.3f %.3f t %.3f"),
 			FMath::RadiansToDegrees(FMath::Atan2(Up.Y, Up.Z)), C.Rotator().Roll, Bore.Rotation().Yaw, Bore.Rotation().Pitch,
 			Notch.X, Notch.Y, Notch.Z, WeaponDynamics->GetSlideOffsetCm(), WeaponDynamics->GetCameraKick().Pitch, C.Rotator().Pitch, C.Rotator().Yaw,
@@ -750,6 +780,7 @@ void ALFBodycamCharacter::SetFlashlightVisible(bool bOn)
 	Flashlight->SetVisibility(bOn && bGunVisible);
 	FlashlightSpill->SetVisibility(bOn && bGunVisible);
 	FlashlightBounce->SetVisibility(bOn && bGunVisible);
+	FlashlightRoomBounce->SetVisibility(bOn && bGunVisible);
 }
 
 void ALFBodycamCharacter::OnRep_FlashlightOn()
@@ -776,7 +807,38 @@ void ALFBodycamCharacter::Input_Flashlight()
 void ALFBodycamCharacter::Landed(const FHitResult& Hit)
 {
 	Super::Landed(Hit);
-	BodycamRig->AddLandingImpact(FMath::Abs(GetCharacterMovement()->Velocity.Z));
+	// Kit and all come down on bent knees: a deeper dip than the speed alone gives, never quite the same twice.
+	BodycamRig->AddLandingImpact(FMath::Abs(GetCharacterMovement()->Velocity.Z) * FMath::FRandRange(1.25f, 1.6f));
+	BodycamRig->AddBump(FMath::FRandRange(0.8f, 2.2f), FMath::FRandRange(-1.6f, 1.6f));
+}
+
+FVector ALFBodycamCharacter::ShortOfWall(const FVector& Wish) const
+{
+	FVector Out = Wish;
+	if (Wish.IsNearlyZero() || !GetWorld())
+	{
+		return Out;
+	}
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(LFShortOfWall), false, this);
+	const FVector D = Wish.GetSafeNormal2D();
+	const float Reach = GetCapsuleComponent()->GetScaledCapsuleRadius() + 20.f;
+	for (const float Z : { 42.f, 5.f })
+	{
+		FHitResult H;
+		const FVector From = GetActorLocation() + FVector(0.f, 0.f, bIsCrouched ? Z * 0.5f : Z);
+		// Walls only: what can be pushed (a door, a target) is walked into, and a table top lets him lean over it.
+		if (!GetWorld()->LineTraceSingleByChannel(H, From, From + D * Reach, ECC_Visibility, Q) || !H.GetComponent() || H.GetComponent()->Mobility == EComponentMobility::Movable || FMath::Abs(H.ImpactNormal.Z) > 0.3)
+		{
+			return Out;
+		}
+		const FVector N = FVector(H.ImpactNormal).GetSafeNormal2D();
+		const double Into = -(Out | N);
+		if (Into > 0.0)
+		{
+			Out += N * Into;
+		}
+	}
+	return Out;
 }
 
 void ALFBodycamCharacter::MoveBlockedBy(const FHitResult& Impact)
@@ -812,10 +874,16 @@ void ALFBodycamCharacter::MoveBlockedBy(const FHitResult& Impact)
 	const bool bLow = !GetWorld()->LineTraceSingleByChannel(High, Chest, Chest - N * 90.f, ECC_Visibility, Q);
 	const float Speed = FMath::Clamp(Into / 200.f, 0.5f, 2.f);
 	const float Side = FMath::RandBool() ? 1.f : -1.f;
-	BodycamRig->AddBump(bLow ? FMath::Min(6.f * Speed, 10.f) : 2.f * Speed, Side * Speed);
+	BodycamRig->AddBump(bLow ? FMath::Min(6.f * Speed, 10.f) : 2.4f * Speed * Speed, Side * 1.6f * Speed * Speed);
 	if (Into > 250.f)
 	{
-		GetCharacterMovement()->AddImpulse(N * FMath::FRandRange(60.f, 90.f), true);   // he bounces off it (P2-29)
+		// Hands and shoulder take it and throw him a hand's breadth or two back; a moment passes before he goes on (P3-12).
+		const float Hard = FMath::Clamp((Into - 250.f) / 300.f, 0.f, 1.f);
+		GetCharacterMovement()->Velocity = FVector::VectorPlaneProject(V, N) * 0.25f + FVector(0.f, 0.f, V.Z);
+		GetCharacterMovement()->AddImpulse(N * (FMath::Lerp(90.f, 190.f, Hard) * FMath::FRandRange(0.9f, 1.15f)), true);
+		ReelUntil = Now + FMath::Lerp(0.2f, 0.5f, Hard);
+		SmoothedMove = FVector2D::ZeroVector;
+		BodycamRig->AddLandingImpact(FMath::Lerp(60.f, 170.f, Hard));
 	}
 }
 
@@ -869,8 +937,28 @@ void ALFBodycamCharacter::HandleShot(const FLFShotInfo& Shot)
 	// The bullet leaves the real muzzle along the real barrel, which already carries sway and earlier recoil.
 	FVector Origin, Direction;
 	GetMuzzle(Origin, Direction);
+	if (bLF9 && SightAlpha > 0.5f)
+	{
+		// Down the sights the bullet lands where the front post stands, at any distance: the bore sits 17 mm under the
+		// sights, and the bullet drops, so the barrel of a zeroed gun is tilted by that little (under 0.4 deg at 3 m).
+		const FTransform& Gun = GunMesh()->GetComponentTransform();
+		const FVector Rear = Gun.TransformPosition(LF9NotchInMesh), Line = (Gun.TransformPosition(LF9FrontInMesh) - Rear).GetSafeNormal();
+		FHitResult Hit;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(LFSightZero), false, this);
+		const FVector From = Origin + FVector::DotProduct(Rear - Origin, Gun.GetUnitAxis(EAxis::Z)) * Gun.GetUnitAxis(EAxis::Z);
+		const double Dist = GetWorld()->LineTraceSingleByChannel(Hit, From, From + Line * 5000.0, ECC_Visibility, Params)
+			? FMath::Max(double(Hit.Distance), 50.0) : 5000.0;
+		const double FlightS = Dist / 36000.0;
+		Direction = (From + Line * Dist + FVector(0.0, 0.0, 0.5 * 981.0 * FlightS * FlightS) - Origin).GetSafeNormal();
+#if !UE_BUILD_SHIPPING
+		UE_LOG(LogTemp, Log, TEXT("CAPTURE sight shot: post on %s at %.0f cm, %s"), *(From + Line * Dist).ToCompactString(), Dist,
+			Hit.GetActor() ? *Hit.GetActor()->GetActorNameOrLabel() : TEXT("nothing"));
+#endif
+	}
 	PlayShotFX(Shot);
-	SpawnBrass();
+	// The slide has to open first: the case leaves about a hundredth of a second after the shot (S3-16).
+	FTimerHandle Eject;
+	GetWorldTimerManager().SetTimer(Eject, this, &ALFBodycamCharacter::SpawnBrass, 0.012f, false);
 	EmitGunSmoke();
 	const double Now = GetWorld()->GetTimeSeconds();
 	LastSplit = LastShotTime >= 0.0 ? float(Now - LastShotTime) : 0.f;
@@ -938,6 +1026,8 @@ void ALFBodycamCharacter::TickFlashlightNearField()
 		if (GetWorld()->LineTraceSingleByChannel(Hit, From, From + Flashlight->GetForwardVector() * MaxCm, ECC_Visibility, Params))
 		{
 			FlashlightHitCm = Hit.Distance;
+			FlashlightHitAt = Hit.ImpactPoint;
+			FlashlightHitNormal = Hit.ImpactNormal;
 			// Typical diffuse reflectance (the bounce scales with it): black car paint and glass return almost
 			// nothing, painted drywall and paper most of it.
 			switch (ULFBallisticsSubsystem::Classify(Hit))
@@ -973,6 +1063,23 @@ void ALFBodycamCharacter::TickFlashlightNearField()
 	const float BounceCd = FlashlightHitCm < 1.0e4f ? FMath::Min(S->FlashlightBounceCd * FMath::Square(200.f / FMath::Max(FlashlightHitCm, 25.f)), 8.f * S->FlashlightBounceCd)
 		* (FlashlightHitAlbedo / 0.5f) : 0.f;
 	FlashlightBounce->SetIntensity(BounceCd * FlashlightNearScale);
+	// The room bounce: the hotspot's flux (about 0.18 sr) times the reflectance, spread over the half space. Faded out
+	// towards the end of the trace, and eased so sweeping across an edge doesn't step it.
+	{
+		const float Dt = GetWorld()->GetDeltaSeconds();
+		const bool bHit = FlashlightHitCm < 1.0e4f;
+		const float Fade = bHit && Near > 0.f ? 1.f - FMath::SmoothStep(3.5f * Near, 6.f * Near, FlashlightHitCm) : 0.f;
+		const float Cd = S->FlashlightRoomBounce * FlashlightHitAlbedo * FlashlightMainCd * 0.18f / PI * FlashlightNearScale * Fade;
+		FlashlightRoomBounce->SetIntensity(FMath::FInterpTo(FlashlightRoomBounce->Intensity, Cd, Dt, 10.f));
+		if (bHit)
+		{
+			const FVector At = FlashlightHitAt + FlashlightHitNormal * 12.f;
+			const FVector Was = FlashlightRoomBounce->GetComponentLocation();
+			const bool bFar = FVector::DistSquared(Was, At) > FMath::Square(400.f);
+			FlashlightRoomBounce->SetWorldLocationAndRotation(bFar ? At : FMath::VInterpTo(Was, At, Dt, 14.f),
+				FMath::RInterpTo(FlashlightRoomBounce->GetComponentRotation(), FlashlightHitNormal.Rotation(), bFar ? 0.f : Dt, 14.f));
+		}
+	}
 	if (!FMath::IsNearlyEqual(Scale, FlashlightNearScale, 0.002f))
 	{
 		// Eased, so sweeping the beam off a near edge doesn't step the light.
@@ -1201,7 +1308,7 @@ void ALFBodycamCharacter::MulticastImpactFX_Implementation(FVector_NetQuantize P
 			const UMaterialInterface* Ground = Struck.GetComponent()->GetMaterialFromCollisionFaceIndex(Struck.FaceIndex, Section);
 			float Wet = 0.f, Puddle = 0.f;
 			if (Ground && Ground->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("Wet")), Wet)
-				&& Ground->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("Puddle")), Puddle) && Wet > 0.9f && Puddle > 0.f)
+				&& Ground->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("Puddle")), Puddle) && Wet > 0.5f && Puddle > 0.f)
 			{
 				Surface = ELFImpactSurface::Water;
 			}
@@ -1258,7 +1365,9 @@ void ALFBodycamCharacter::MulticastImpactFX_Implementation(FVector_NetQuantize P
 					}
 				}
 			}
-			Debris->EmitImpact(FVector(Point), FVector(Normal), FVector(Dir), Surface, EnergyJ, bInk);
+			const bool bUnder = Debris->IsUnderFace(FVector(Point), FVector(Normal));
+			bOwnHoles |= bUnder;
+			Debris->EmitImpact(FVector(Point), FVector(Normal), FVector(Dir), Surface, EnergyJ, bInk, !bUnder);
 		}
 	}
 	if (ULFBallisticsSubsystem* Ballistics = GetWorld()->GetSubsystem<ULFBallisticsSubsystem>())
@@ -1498,7 +1607,17 @@ void ALFBodycamCharacter::Input_JumpStart()
 {
 	if (!bVaulting && !TryVault())
 	{
-		Jump();
+		const UCharacterMovementComponent* Move = GetCharacterMovement();
+		if (Move && Move->IsMovingOnGround() && !bIsCrouched && JumpAt < 0.0)
+		{
+			// The knees bend first (P3-20).
+			BodycamRig->AddLandingImpact(FMath::FRandRange(130.f, 165.f));
+			JumpAt = GetWorld()->GetTimeSeconds() + 0.17;
+		}
+		else if (JumpAt < 0.0)
+		{
+			Jump();
+		}
 	}
 }
 
@@ -1708,6 +1827,8 @@ void ALFBodycamCharacter::SetupPistol()
 	if (bLF9 && PistolMesh->GetBoneIndex(TEXT("RearSightNotch")) != INDEX_NONE)
 	{
 		LF9NotchInMesh = PistolMesh->GetBoneLocationByName(TEXT("RearSightNotch"), EBoneSpaces::ComponentSpace);
+		LF9FrontInMesh = PistolMesh->GetBoneIndex(TEXT("FrontSightTop")) != INDEX_NONE
+			? PistolMesh->GetBoneLocationByName(TEXT("FrontSightTop"), EBoneSpaces::ComponentSpace) : LF9NotchInMesh + FVector(0.f, 16.5f, 0.f);
 	}
 	if (bLF9 && GetNetMode() != NM_DedicatedServer)
 	{
@@ -1837,7 +1958,35 @@ FVector ALFBodycamCharacter::GetSightEye() const
 {
 	const ULFBodycamSettings* S = GetBodycamSettings();
 	const FQuat BodyQ = FRotator(0.f, GetActorRotation().Yaw, 0.f).Quaternion();
-	return GetMesh()->GetBoneLocation(TEXT("head")) + BodyQ.RotateVector(S->EyeOffsetFromHead + S->SightViewEyeTrim);
+	return GetMesh()->GetBoneLocation(TEXT("head")) + BodyQ.RotateVector(S->EyeOffsetFromHead + S->SightViewEyeTrim) + GetSightLeanShift() - GetBodyShift();
+}
+
+FVector ALFBodycamCharacter::GetSightLeanShift() const
+{
+	const float Lean = IsLocallyControlled() && BodycamRig ? BodycamRig->GetCurrentLean() * SightAlpha : 0.f;
+	return FRotator(0.f, GetActorRotation().Yaw, 0.f).RotateVector(FVector(0.f, Lean * GetBodycamSettings()->LeanDistanceCm, -4.f * FMath::Abs(Lean)));
+}
+
+FVector ALFBodycamCharacter::GetWallPush() const
+{
+	return IsLocallyControlled() && BodycamRig ? BodycamRig->GetWallPush() : FVector::ZeroVector;
+}
+
+FVector ALFBodycamCharacter::GetBodyShift() const
+{
+	const ULFBodyMeshComponent* Own = Cast<ULFBodyMeshComponent>(GetMesh());
+	return Own ? Own->GetBodyShift() : FVector::ZeroVector;
+}
+
+FVector ALFBodycamCharacter::GetWallShift() const
+{
+	const FVector Push = GetWallPush();
+	return Push - FVector(0.f, 0.f, 0.7f * Push.Size() * (1.f - SightAlpha));   // not down the sights: they stay on the eye
+}
+
+FVector ALFBodycamCharacter::GetSightEyeForView() const
+{
+	return bHandgunPoseValid ? SightEyeUsed + (GetActorLocation() - PoseActorLocation) : GetSightEye();
 }
 
 void ALFBodycamCharacter::EndPlay(const EEndPlayReason::Type Reason)
@@ -2077,6 +2226,13 @@ namespace LFHandgun
 	}
 }
 
+/** The reload's beats, as fractions of its length: release, old magazine clear, new one in hand, off the belt, under the well,
+ *  seated, hand off it. The rounds count at 0.75 (TickGunState). */
+namespace LFReload
+{
+	constexpr float ReleaseU = 0.13f, DropU = 0.19f, GraspU = 0.31f, LiftU = 0.34f, LinedUpU = 0.52f, SeatU = 0.61f, LetGoU = 0.635f;
+}
+
 USkeletalMeshComponent* ALFBodycamCharacter::MakeMagazineOnly(UObject* Outer, FName Name) const
 {
 	// A copy of the gun mesh in its reference pose (magazine seated) with every part but the magazine hidden.
@@ -2169,7 +2325,7 @@ void ALFBodycamCharacter::UpdateReloadMagazines(float U, float D, const FTransfo
 	MagState.HandMagOutCm = 0.f;
 	MagazineDropCm = 0.f;
 
-	constexpr float ReleaseU = 0.13f, DropU = 0.19f, GraspU = 0.36f, LiftU = 0.42f, LinedUpU = 0.60f, SeatU = 0.70f, LetGoU = 0.72f;
+	using namespace LFReload;
 	if (U >= ReleaseU && U < DropU)
 	{
 		const float Fall = (U - ReleaseU) * D;
@@ -2234,6 +2390,16 @@ void ALFBodycamCharacter::UpdateReloadMagazines(float U, float D, const FTransfo
 	MagState.HandMagTopWorld = MagFrameWorld.GetLocation();
 	// Before it has the magazine the hand is on its way to the pouch.
 	MagState.HandOnMagWorld = U < GraspU ? BodyFrame.TransformPosition(S->MagPouch) : MagFrameWorld.TransformPosition(S->LF9HandOnMagCm);
+	if (!bReloadTactical && U >= LetGoU)
+	{
+		// From under the seated magazine round the left side to the top of the slide, then back with it.
+		const FVector Under = MeshWorld.TransformPosition(MagFrameInMesh.TransformPosition(S->LF9HandOnMagCm));
+		const FVector Beside = MeshWorld.TransformPosition(FVector(11.f, -4.f, 3.f));
+		const float Pull = Phase(U, 0.71f, 0.75f);
+		const FVector Over = MeshWorld.TransformPosition(FVector(6.5f, -4.f - 3.f * Pull, 10.f));
+		const float A = Phase(U, LetGoU, 0.71f);
+		MagState.HandOnMagWorld = FMath::Lerp(FMath::Lerp(Under, Beside, A), FMath::Lerp(Beside, Over, A), A);
+	}
 	MagState.HandMagTopInBody = BodyFrame.InverseTransformPosition(MagState.HandMagTopWorld);
 	if (HandMagazine)
 	{
@@ -2338,18 +2504,24 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 	const FRotator Aim(AimView.Pitch + FreeAim.Y, AimView.Yaw + FreeAim.X, AimView.Roll);
 	const float AimPitch = FMath::Clamp(FRotator::NormalizeAxis(Aim.Pitch), -80.f, 80.f);
 	const FQuat BodyQ = FRotator(0.f, GetActorRotation().Yaw, 0.f).Quaternion();
-	const FTransform BodyFrame(BodyQ, 0.5f * (Body->GetBoneLocation(UpperL) + Body->GetBoneLocation(UpperR)));
+	// The shoulders as the animation has them: in the wearer's own view they may have been moved (LFBodyMeshComponent).
+	const ULFBodyMeshComponent* OwnBody = Cast<ULFBodyMeshComponent>(Body);
+	const FVector ArmShift = OwnBody ? OwnBody->GetArmShift() : FVector::ZeroVector;
+	const FTransform BodyFrame(BodyQ, 0.5f * (Body->GetBoneLocation(UpperL) + Body->GetBoneLocation(UpperR)) - ArmShift);
+	PoseActorLocation = GetActorLocation();
+	SightEyeUsed = GetSightEye();
 
 	// Raise to aim / compressed ready: eased ramps of AimRaiseSeconds.
 	const bool bCanAim = GunState == ELFGunState::Ready;
 	// The reload's last stretch already pushes back out to the aim if it is held, instead of dipping to low ready first.
 	const float ReloadDuration = bReloadTactical ? WeaponDynamics->GetProfile().TacticalReloadSeconds : WeaponDynamics->GetProfile().EmptyReloadSeconds;
 	const bool bReaim = GunState == ELFGunState::Reloading && GunStateTime >= 0.8f * ReloadDuration;
-	AimRaw = FMath::FInterpConstantTo(AimRaw, bAimHeld && (bCanAim || bReaim) ? 1.f : 0.f, DeltaSeconds, 1.f / FMath::Max(S->AimRaiseSeconds, 0.05f));
+	// With the aim held the reload starts from the aim and goes back to it: by way of low ready the gun sank out of the picture.
+	AimRaw = FMath::FInterpConstantTo(AimRaw, bAimHeld && (bCanAim || GunState == ELFGunState::Reloading) ? 1.f : 0.f, DeltaSeconds, 1.f / FMath::Max(S->AimRaiseSeconds, 0.05f));
 	AimAlpha = FMath::SmoothStep(0.f, 1.f, AimRaw);
 	CompressedRaw = FMath::FInterpConstantTo(CompressedRaw, bCompressedReady ? 1.f : 0.f, DeltaSeconds, 1.f / 0.3f);
 	// Sight view: only while aiming (low ready and walking stay on the chest camera).
-	SightRaw = FMath::FInterpConstantTo(SightRaw, bSightView && bAimHeld && bCanAim && IsLocallyControlled() ? 1.f : 0.f,
+	SightRaw = FMath::FInterpConstantTo(SightRaw, bSightView && bAimHeld && (bCanAim || bReaim) && IsLocallyControlled() ? 1.f : 0.f,
 		DeltaSeconds, 1.f / FMath::Max(S->SightViewSeconds, 0.05f));
 	SightAlpha = FMath::SmoothStep(0.f, 1.f, SightRaw);
 	// The sight-view settle: a bump of SightSettleOvershootDeg that peaks ~60 ms after the gun arrives and dies away.
@@ -2370,7 +2542,7 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 	FPose Aimed = Low;
 	{
 		// In sight view the sights come up onto the aiming eye's line, further out (arms nearly straight).
-		FVector Eye = FMath::Lerp(Body->GetBoneLocation(HeadBone) + BodyQ.RotateVector(S->EyeOffsetFromHead), GetSightEye(), SightAlpha);
+		FVector Eye = FMath::Lerp(Body->GetBoneLocation(HeadBone) - GetBodyShift() + BodyQ.RotateVector(S->EyeOffsetFromHead), GetSightEye(), SightAlpha);
 		const FVector Look = Aim.Vector();
 		const FVector Up = FRotationMatrix(Aim).GetUnitAxis(EAxis::Z);
 		// Chest-camera aim: the sights are placed from the lens, not the head, whose place against the lens differs
@@ -2442,6 +2614,8 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 #endif
 			AimPoint = bHit ? CamLoc + Fwd * FMath::Max(double(Hit.Distance), double(SightDistance) + 100.0) : End;
 		}
+		// Sight view: the eye, the notch, the front post and the aim are one line.
+		AimPoint = FMath::Lerp(AimPoint, Eye + Look * 5000.f, SightAlpha);
 		const float AngScale = FMath::Clamp(S->LagAngularScale, 0.05f, 1.f);
 		FVector Barrel = S->AimSpringStiffness > 0.f
 			? AimSpring.Step(AimPoint - Sight, DeltaSeconds, S->AimSpringStiffness / (AngScale * AngScale), S->AimSpringDamping / AngScale)
@@ -2453,6 +2627,8 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 			const FVector Side = FVector::CrossProduct(Barrel, Up).GetSafeNormal();
 			Barrel = FQuat(Side, FMath::DegreesToRadians(-Bump)).RotateVector(Barrel);
 		}
+		// The spring's lag in a turn would swing the post out of the notch; the gun's weight is shown below instead.
+		Barrel = FMath::Lerp(Barrel.GetSafeNormal(), Look, 0.85f * SightAlpha).GetSafeNormal();
 		FVector Sight2 = Sight, Up2 = Up;
 		{
 			// The gun's weight: it trails the view when turning and drifts with the stride (see FLFAimLag). It turns
@@ -2465,19 +2641,21 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 			const FVector Right = FRotationMatrix(Aim).GetUnitAxis(EAxis::Y);
 			const float Strafe = FMath::Clamp(-1.5f * FVector::DotProduct(V, Right) / FMath::Max(S->WalkSpeed, 1.f), -3.f, 3.f);
 			const FVector2D Target = FLFAimLag::Sway(StridePhase, 1.f * Amp, 0.7f * Amp) + FVector2D(Strafe * S->MoveSwayScale, 0.f);
-			const FVector2D L = AimLag.Step(FVector2D(Aim.Yaw, AimPitch), Target, DeltaSeconds, S->AimLagFreqHz, S->AimLagDamping, S->AimLagMaxDeg);
+			const FVector2D L = FMath::Lerp(1.f, S->SightViewLagScale, SightAlpha) * AimLag.Step(FVector2D(Aim.Yaw, AimPitch), Target, DeltaSeconds, S->AimLagFreqHz, S->AimLagDamping, S->AimLagMaxDeg);
 			const FQuat AimQ = FRotator(AimPitch, Aim.Yaw, 0.f).Quaternion();
 			const FQuat LagQ = AimQ * FRotator(L.Y, L.X, 0.f).Quaternion() * AimQ.Inverse();
 			// The whole gun trails the turn as it would swinging about the forearms; only LagAngularScale of the lag
 			// turns it, about a point near the muzzle, so the grip end swings and the muzzle stays close to the view.
-			const FVector Pivot = Sight - Look * (0.4f * SightDistance);
+			// In sight view it all swings about the eye, so the sights drift over the target in line, the post only
+			// a hair behind the notch.
+			const FVector Pivot = FMath::Lerp(Sight - Look * (0.4f * SightDistance), Eye, SightAlpha);
 			const FVector Trail = Pivot + LagQ.RotateVector(Sight - Pivot) - Sight;
-			const FQuat TurnQ = FQuat::Slerp(FQuat::Identity, LagQ, AngScale);
-			const FVector Front = Sight + Barrel.GetSafeNormal() * S->LagPivotForwardCm;
+			const FQuat TurnQ = FQuat::Slerp(FQuat::Identity, LagQ, FMath::Lerp(AngScale, 1.f, SightAlpha));
+			const FVector Front = Sight + Barrel.GetSafeNormal() * (S->LagPivotForwardCm * (1.f - SightAlpha));
 			// Strafe start / stop: the gun trails the change of sideways speed by up to WeaponStrafeLagCm.
 			const float Vy = FVector::DotProduct(V, Right);
 			StrafeLagVel = FMath::FInterpTo(StrafeLagVel, Vy, DeltaSeconds, S->WeaponStrafeLagRate);
-			const float LagCm = FMath::Clamp((StrafeLagVel - Vy) / FMath::Max(S->WalkSpeed, 1.f), -1.f, 1.f) * S->WeaponStrafeLagCm;
+			const float LagCm = FMath::Clamp((StrafeLagVel - Vy) / FMath::Max(S->WalkSpeed, 1.f), -1.f, 1.f) * S->WeaponStrafeLagCm * (1.f - SightAlpha);
 			Sight2 = Front + TurnQ.RotateVector(Sight - Front) + Trail + Right * LagCm;
 			Barrel = TurnQ.RotateVector(Barrel);
 			Up2 = TurnQ.RotateVector(Up);
@@ -2501,10 +2679,20 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 		ReloadRotation = FRotator(V(3), V(4), V(5));
 	}
 #endif
-	const FPose ReloadPose = Make(ReloadGrip, ReloadRotation);
+	FPose ReloadPose = Make(ReloadGrip, ReloadRotation);
+	if (bReloadTactical)
+	{
+		// Topping up: the gun stays lower and flatter, the eyes on the threat.
+		ReloadPose = Make(ReloadGrip + S->TacticalReloadGripOffset, S->TacticalReloadRotation);
+	}
+	HandlingTurn = FRotator::ZeroRotator;
+	HandlingDropCm = 0.f;
 	const FPose Holster = Make(S->HolsterGrip, FRotator(-88.f, 0.f, 0.f));
 	const FPose Cleared = Make(S->HolsterGrip + FVector(0.f, 0.f, 14.f), FRotator(-88.f, 0.f, 0.f));
-	const FPose Chest = Make(S->SupportHandChest + FVector(4.f, 7.f, 2.f), FRotator(-15.f, 0.f, 0.f));
+	// Where the hands meet on the draw: in front of the breastbone, at the bottom of the chest camera's picture.
+	const FPose Chest = Make(S->DrawJoinGrip, FRotator(AimPitch * 0.5f + 4.f, -7.f, 12.f));
+	// Pushed out in front of the lens, before it drops to the ready if the aim isn't held.
+	const FPose Presented = Blend(Ready, Aimed, 0.75f);
 
 	FPose Out = Ready;
 	ElbowTuckAlpha = AimAlpha * (1.f - SightAlpha);
@@ -2524,25 +2712,40 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 		break;
 	case ELFGunState::Drawing:
 	{
-		// Hand to the holster, grip and clear, rotate the muzzle forward at the chest (support hand meets it), push out.
+		// The shoulder drops and the elbow goes back for the grip, the gun comes out and up the side, turns forward and
+		// meets the support hand in front of the chest, both push out, and it settles to the ready (or the aim).
 		const float U = GunStateTime / FMath::Max(S->DrawSeconds, 0.1f);
 		bGunVisible = U >= 0.22f;
-		Out = Blend(Holster, Cleared, Phase(U, 0.22f, 0.35f));
-		Out = Blend(Out, Chest, Phase(U, 0.35f, 0.65f));
-		Out = Blend(Out, Ready, Phase(U, 0.65f, 1.f));
-		OnGun = Phase(U, 0.5f, 0.7f);
-		Support = FMath::Lerp(S->MagPouch, S->SupportHandChest, Phase(U, 0.1f, 0.45f));
+		Out = Blend(Holster, Cleared, Phase(U, 0.22f, 0.36f));
+		Out = Blend(Out, Chest, Phase(U, 0.33f, 0.55f));
+		Out = Blend(Out, Presented, Phase(U, 0.52f, 0.76f));
+		Out = Blend(Out, Ready, Phase(U, 0.78f, 1.f));
+		// A push that stops hard: the muzzle dips and comes back.
+		const float Stop = FMath::Clamp((U - 0.74f) / 0.16f, 0.f, 1.f);
+		Out.Rot = (FRotator(-2.5f * FMath::Sin(PI * Stop) * (1.f - Stop), 0.f, 0.f).Quaternion() * Out.Rot).GetNormalized();
+		OnGun = Phase(U, 0.46f, 0.6f);
+		Support = FMath::Lerp(S->MagPouch, S->DrawJoinGrip + FVector(-5.f, -8.f, -4.f), Phase(U, 0.05f, 0.4f));
+		ElbowTuckAlpha = FMath::Max(ElbowTuckAlpha, Phase(U, 0.4f, 0.6f) * (1.f - Phase(U, 0.8f, 1.f)));
+		const float Reach = Phase(U, 0.f, 0.17f) * (1.f - Phase(U, 0.28f, 0.52f)), Push = Phase(U, 0.5f, 0.7f) * (1.f - Phase(U, 0.72f, 0.95f));
+		HandlingTurn = FRotator(-2.5f * Reach + 1.6f * Push, 4.5f * Reach - 1.2f * Push, 5.f * Reach - 1.f * Push);
+		HandlingDropCm = 2.2f * Reach;
 		break;
 	}
 	case ELFGunState::Holstering:
 	{
+		// Back to the chest in both hands, the support hand lets go, the gun goes down the side and home with a push.
 		const float U = GunStateTime / FMath::Max(S->HolsterSeconds, 0.1f);
-		Out = Blend(Ready, Chest, Phase(U, 0.f, 0.35f));
-		Out = Blend(Out, Cleared, Phase(U, 0.35f, 0.65f));
-		Out = Blend(Out, Holster, Phase(U, 0.65f, 0.8f));
+		Out = Blend(Ready, Chest, Phase(U, 0.f, 0.3f));
+		Out = Blend(Out, Cleared, Phase(U, 0.34f, 0.62f));
+		Out = Blend(Out, Holster, Phase(U, 0.64f, 0.8f));
 		bGunVisible = U < 0.8f;
-		OnGun = 1.f - Phase(U, 0.3f, 0.45f);
-		Support = FMath::Lerp(S->SupportHandChest, S->MagPouch, Phase(U, 0.45f, 0.9f));
+		OnGun = 1.f - Phase(U, 0.26f, 0.4f);
+		Support = FMath::Lerp(S->DrawJoinGrip + FVector(-5.f, -8.f, -4.f), S->MagPouch, Phase(U, 0.5f, 0.95f));
+		ElbowTuckAlpha = FMath::Max(ElbowTuckAlpha, Phase(U, 0.f, 0.2f) * (1.f - Phase(U, 0.35f, 0.5f)));
+		const float Reach = Phase(U, 0.3f, 0.58f) * (1.f - Phase(U, 0.84f, 1.f));
+		const float Home = FMath::Sin(PI * FMath::Clamp((U - 0.74f) / 0.14f, 0.f, 1.f));
+		HandlingTurn = FRotator(-3.5f * Reach - 1.f * Home, 4.5f * Reach, 4.5f * Reach + 0.8f * Home);
+		HandlingDropCm = 1.8f * Reach + 0.5f * Home;
 		break;
 	}
 	case ELFGunState::Reloading:
@@ -2550,23 +2753,48 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 		// Gun in close to the lens; the support hand strips/drops the magazine, goes to the pouch and seats a new one.
 		const float D = bReloadTactical ? P.TacticalReloadSeconds : P.EmptyReloadSeconds;
 		const float U = GunStateTime / FMath::Max(D, 0.1f);
-		const float InPose = Phase(U, 0.f, 0.15f) * (1.f - Phase(U, 0.85f, 1.f));
+		const float InPose = Phase(U, 0.f, 0.13f) * (1.f - Phase(U, 0.84f, 1.f));
 		Out = Blend(Ready, ReloadPose, InPose);
 		ElbowTuckAlpha = FMath::Max(ElbowTuckAlpha, InPose * S->ReloadElbowTuck);
 		Support = S->MagPouch;
+		{
+			// Hands at work are never still: the wrist rolls to shake the old magazine out, then turns the well to meet
+			// the new one, over a small unrest of the whole arm.
+			const float T = GunStateTime;
+			const float Flick = FMath::Sin(PI * FMath::Clamp((U - 0.10f) / 0.14f, 0.f, 1.f)), Meet = Phase(U, 0.22f, 0.5f);
+			const float Nose = FMath::PerlinNoise1D(T * 2.3f + 5.f), Side = FMath::PerlinNoise1D(T * 1.9f + 31.f), Turn = FMath::PerlinNoise1D(T * 2.1f + 77.f);
+			// Up into the picture while the new magazine goes in, down again before the hand works the slide (its sleeve
+			// would cross the lens).
+			const float Lift = Phase(U, 0.15f, 0.32f) * (1.f - Phase(U, 0.56f, 0.69f));
+			Out.Loc += InPose * FVector(1.2f * Side - 2.5f * Meet, 1.6f * Nose + 1.2f * Meet, 1.4f * Turn + 1.8f * Flick - 2.2f * Meet + 6.5f * Lift);
+			Out.Rot = (FRotator(InPose * (6.f * Nose + 7.f * Flick - 5.f * Meet), InPose * (5.f * Side - 4.f * Meet), InPose * (7.f * Turn - 12.f * Flick + 9.f * Meet)).Quaternion()
+				* Out.Rot).GetNormalized();
+			// The left shoulder goes down to the belt for the new magazine and comes back up with it.
+			const float Reach = Phase(U, 0.12f, 0.28f) * (1.f - Phase(U, 0.36f, 0.58f));
+			HandlingTurn = FRotator(-1.6f * Reach, -3.2f * Reach + 0.8f * Side * InPose, -3.5f * Reach + 0.8f * Turn * InPose);
+			HandlingDropCm = 1.5f * Reach;
+		}
 		if (bLF9 && HandMagazine)
 		{
 			// The magazine is slapped home (SeatU in UpdateReloadMagazines): the gun jumps up for an eighth of a second.
-			const float SinceSeat = (U - 0.70f) * D;
+			const float SinceSeat = (U - LFReload::SeatU) * D;
 			if (SinceSeat > 0.f && SinceSeat < 0.12f)
 			{
 				const float Jolt = FMath::Sin(PI * FMath::Sqrt(SinceSeat / 0.12f));
-				Out.Loc.Z += 1.2f * Jolt;
-				Out.Rot = (FRotator(3.f * Jolt, 0.f, 0.f).Quaternion() * Out.Rot).GetNormalized();
+				Out.Loc.Z += 2.2f * Jolt;
+				HandlingDropCm -= 0.4f * Jolt;
+				Out.Rot = (FRotator(5.f * Jolt, 0.f, 2.f * Jolt).Quaternion() * Out.Rot).GetNormalized();
 			}
 			// The support hand leaves the gun at the magazine release, fetches the new magazine and carries it into the
 			// well (UpdateReloadMagazines, once the gun's place is known), then goes back onto the gun.
-			OnGun = FMath::Clamp(1.f - Phase(U, 0.12f, 0.24f) + Phase(U, 0.72f, 0.84f), 0.f, 1.f);
+			if (!bReloadTactical)
+			{
+				// Empty: the hand goes over the slide, pulls it off the catch and lets it fly (it goes home at 0.75).
+				const float Rack = FMath::Clamp((U - 0.70f) / 0.05f, 0.f, 1.f), Home = FMath::Clamp((U - 0.75f) / 0.04f, 0.f, 1.f);
+				const float Nose = 3.5f * Rack * (1.f - Home) - 4.f * FMath::Sin(PI * Home);
+				Out.Rot = (FRotator(Nose, 0.f, 0.f).Quaternion() * Out.Rot).GetNormalized();
+			}
+			OnGun = FMath::Clamp(1.f - Phase(U, 0.11f, 0.2f) + (bReloadTactical ? Phase(U, LFReload::LetGoU, 0.8f) : Phase(U, 0.78f, 0.89f)), 0.f, 1.f);
 			break;
 		}
 		OnGun = FMath::Clamp(1.f - Phase(U, 0.15f, 0.3f) + Phase(U, 0.45f, 0.62f), 0.f, 1.f);
@@ -2602,11 +2830,14 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 	// While aiming the hold is steadier than the profile's raw sway (AimSwayScale; the camera's own motion is not
 	// touched). Shots still go where the barrel points, so they get the same, smaller sway.
 	const FRotator RawSway = WeaponDynamics->GetSwayDeviation();
-	const FRotator Sway = RawSway * FMath::Lerp(1.f, S->AimSwayScale, AimAlpha);
+	const FRotator Sway = RawSway * FMath::Lerp(1.f, S->AimSwayScale, AimAlpha) * FMath::Lerp(1.f, S->SightViewSwayScale, SightAlpha);
 	AppliedSway = Sway;
 	FTransform Grip = FLFHoldMotion::Apply(FTransform(BodyQ * Out.Rot, BodyFrame.TransformPosition(Out.Loc)),
-		FRotator(Dev.Pitch - RawSway.Pitch, Dev.Yaw - RawSway.Yaw, 0.f), WeaponDynamics->GetCantDeg(), Sway, S->SwayPivotBackCm,
+		FRotator(Dev.Pitch - RawSway.Pitch, Dev.Yaw - RawSway.Yaw, 0.f), WeaponDynamics->GetCantDeg(), Sway,
+		// In sight view the sway turns the gun about the eye: the sights wander over the target in line.
+		FMath::Lerp(S->SwayPivotBackCm, FMath::Max(S->SwayPivotBackCm, float(FVector::Dist(BodyFrame.TransformPosition(Out.Loc), SightEyeUsed))), SightAlpha),
 		-WeaponDynamics->GetWeaponOffset().GetLocation().X);
+	Grip.AddToTranslation(GetWallShift());
 	Grip = ApplyObstruction(Grip, BodyFrame, DeltaSeconds);
 
 	HandgunGrip = Grip;
@@ -2648,8 +2879,11 @@ bool ALFBodycamCharacter::GetHandgunIK(FTransform& OutGrip, FVector& OutSupportH
 		return false;
 	}
 	// HandgunGrip is where the gun goes; the hand socket sits PistolInHandOffsetCm away from it (in the gun's frame).
+	// Posed before this frame's movement ran: carried along with it, or the gun trails a frame behind the eye while walking.
+	const FVector Moved = GetActorLocation() - PoseActorLocation;
 	OutGrip = FTransform(FQuat::Identity, -GetBodycamSettings()->PistolInHandOffsetCm) * HandgunGrip;
-	OutSupportHand = SupportHandTarget;
+	OutGrip.AddToTranslation(Moved);
+	OutSupportHand = SupportHandTarget + Moved;
 	OutSupportOnGun = SupportOnGun;
 	return true;
 }
@@ -2832,40 +3066,9 @@ void ALFBodycamCharacter::ShatterTemperedPane(const FHitResult& Probe, const FVe
 	{
 		return;
 	}
-	const FVector N = Probe.ImpactNormal.GetSafeNormal();
-	float Radius = 60.f;
-	D->GetScalarParameterValue(FName(TEXT("HoleRadius")), Radius);
-	int32 Free = INDEX_NONE;
-	for (int32 i = 3; i >= 0; --i)
+	if (ULFBreakablesSubsystem* Breakables = GetWorld()->GetSubsystem<ULFBreakablesSubsystem>())
 	{
-		FLinearColor C, HN;
-		D->GetVectorParameterValue(FName(*FString::Printf(TEXT("HoleC%d"), i)), C);
-		D->GetVectorParameterValue(FName(*FString::Printf(TEXT("HoleN%d"), i)), HN);
-		const FVector HV(HN.R, HN.G, HN.B);
-		if (HV.SizeSquared() < 0.5f)
-		{
-			Free = i;
-		}
-		else if (FVector::Dist(FVector(C.R, C.G, C.B), Probe.ImpactPoint) < Radius && FMath::Abs(FVector::DotProduct(HV, N)) > 0.8f)
-		{
-			return;   // this pane is already out
-		}
-	}
-	if (Free == INDEX_NONE)
-	{
-		return;
-	}
-	D->SetVectorParameterValue(FName(*FString::Printf(TEXT("HoleC%d"), Free)), FLinearColor(Probe.ImpactPoint.X, Probe.ImpactPoint.Y, Probe.ImpactPoint.Z, 1.f));
-	D->SetVectorParameterValue(FName(*FString::Printf(TEXT("HoleN%d"), Free)), FLinearColor(N.X, N.Y, N.Z, 1.f));
-	UE_LOG(LogTemp, Log, TEXT("CAPTURE shatter %s pane %d at %s"), *Car->GetName(), Free, *Probe.ImpactPoint.ToString());
-	if (ULFImpactDebrisSubsystem* Debris = GetWorld()->GetSubsystem<ULFImpactDebrisSubsystem>())
-	{
-		// The cubes pour out of the frame: a few bursts spread across the pane, mostly falling, some inward.
-		for (int32 i = 0; i < 4; ++i)
-		{
-			const FVector P = Probe.ImpactPoint + FVector(FMath::FRandRange(-25.f, 25.f), FMath::FRandRange(-25.f, 25.f), FMath::FRandRange(-15.f, 15.f));
-			Debris->EmitImpact(P, Probe.ImpactNormal, Dir, ELFImpactSurface::Glass, 400.f, false);
-		}
+		Breakables->ShatterCarPane(Probe, Section, D, Dir);
 	}
 }
 
@@ -2915,7 +3118,7 @@ void ALFBodycamCharacter::SpawnBrass()
 	const FVector Port = bLF9 && PistolMesh->DoesSocketExist(TEXT("ShellEject"))
 		? PistolMesh->GetSocketLocation(TEXT("ShellEject")) : Gun.TransformPosition(FVector(-1.5f, 3.f, 3.f));
 	// Every case flies a little differently; now and then one kicks back past the lens.
-	const float Sp = S->BrassEjectSpread;
+	const float Sp = FMath::Max(S->BrassEjectSpread, 0.34f);   // a hand's width and more apart (S3-26)
 	FVector Eject = S->BrassEjectVelocity * FVector(FMath::FRandRange(1.f - Sp, 1.f + Sp), FMath::FRandRange(1.f - Sp, 1.f + Sp), FMath::FRandRange(1.f - Sp, 1.f + Sp));
 	if (FMath::FRand() < S->BrassBackKickChance)
 	{
@@ -2935,7 +3138,7 @@ void ALFBodycamCharacter::SpawnBrass()
 	Case->SetStaticMesh(Cylinder);
 	// 9x19 mm case: 9.9 mm across, 19.2 mm long (engine cylinder is 100 cm). Lies across the bore, mouth forward.
 	Case->SetWorldScale3D(FVector(0.0099f, 0.0099f, 0.0192f));
-	Case->SetWorldLocationAndRotation(Port, (Gun.GetRotation() * FRotator(90.f, 0.f, 0.f).Quaternion()));
+	Case->SetWorldLocationAndRotation(Port, (Gun.GetRotation() * FRotator(90.f + FMath::FRandRange(-35.f, 35.f), FMath::FRandRange(-40.f, 40.f), 0.f).Quaternion()));
 	if (BrassMat)
 	{
 		Case->SetMaterial(0, BrassMat);   // polished brass: flashes in the light as it tumbles
@@ -2968,7 +3171,7 @@ void ALFBodycamCharacter::SpawnBrass()
 	Case->SetMassOverrideInKg(NAME_None, 0.004f, true);
 	Case->SetPhysicsLinearVelocity(Velocity);
 	// Tumbles end over end (mostly about the gun's barrel axis), with some wobble.
-	Case->SetPhysicsAngularVelocityInDegrees(Gun.TransformVectorNoScale(FVector(FMath::FRandRange(-300.f, 300.f), FMath::FRandRange(-200.f, 200.f), FMath::FRandRange(900.f, 2200.f))));
+	Case->SetPhysicsAngularVelocityInDegrees(Gun.TransformVectorNoScale(FVector(FMath::FRandRange(-900.f, 900.f), FMath::FRandRange(-600.f, 600.f), FMath::FRandRange(500.f, 3200.f))));
 	// Cases stay where they land (the real floor of a range is covered in them); only the oldest beyond the cap goes.
 	BrassOnFloor.RemoveAll([](const TWeakObjectPtr<AActor>& A) { return !A.IsValid(); });
 	BrassOnFloor.Add(Brass);

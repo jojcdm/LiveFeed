@@ -18,9 +18,40 @@
 #include "Suspect/LFSuspectAnim.h"
 #include "Weapon/LFImpactDebris.h"
 #include "GroomAsset.h"
+#include "Components/LODSyncComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "HAL/IConsoleManager.h"
 #include "GroomBindingAsset.h"
 #include "GroomComponent.h"
 #include "Materials/MaterialInterface.h"
+
+#if !UE_BUILD_SHIPPING
+static FAutoConsoleCommandWithWorldAndArgs GLFSuspectRevive(TEXT("lf.SuspectRevive"), TEXT("Stands every suspect up again, whole (for the test routes)."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>&, UWorld* World)
+	{
+		for (TActorIterator<ALFTestSuspect> It(World); It; ++It)
+		{
+			It->Revive();
+		}
+	}));
+
+static FAutoConsoleCommandWithWorldAndArgs GLFSuspectLook(TEXT("lf.SuspectLook"), TEXT("lf.SuspectLook <bone> [cm up] [cm to his left]: turns the player's view to that part of the nearest suspect, where it is now, dead or alive."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+		const APawn* Pawn = PC ? PC->GetPawn() : nullptr;
+		const ALFTestSuspect* Best = nullptr;
+		for (TActorIterator<ALFTestSuspect> It(World); It && Pawn; ++It)
+		{
+			Best = !Best || FVector::DistSquared(It->GetActorLocation(), Pawn->GetActorLocation()) < FVector::DistSquared(Best->GetActorLocation(), Pawn->GetActorLocation()) ? *It : Best;
+		}
+		if (Best && Args.Num() > 0)
+		{
+			const FVector At = Best->GetBody()->GetBoneLocation(FName(*Args[0])) + FVector(0.f, 0.f, Args.Num() > 1 ? FCString::Atof(*Args[1]) : 0.f) + Best->GetBody()->GetForwardVector() * (Args.Num() > 2 ? FCString::Atof(*Args[2]) : 0.f);
+			PC->SetControlRotation((At - (Pawn->GetActorLocation() + FVector(0.f, 0.f, 60.f))).Rotation());   // as the route step "suspect" does it
+		}
+	}));
+#endif
 
 ALFTestSuspect::ALFTestSuspect()
 {
@@ -217,11 +248,36 @@ void ALFTestSuspect::SetupMetaHuman()
 		Look->SetActorEnableCollision(false);
 		// Hair as cards: the strands broke up into speckles on a moving head at this range (R0-29).
 		TArray<UGroomComponent*> Hairs;
+		int32 CardsFrom = 0;
 		Look->GetComponents(Hairs);
 		for (UGroomComponent* H : Hairs)
 		{
 			H->SetUseCards(true);
 			H->SetReceivesDecals(false);   // a decal blackens the whole head of hair
+			if (const UGroomAsset* G = H->GroomAsset)
+			{
+				for (const FHairGroupsLOD& Group : G->GetHairGroupsLOD())
+				{
+					for (int32 i = 0; i < Group.LODs.Num(); ++i)
+					{
+						if (Group.LODs[i].GeometryType == EGroomGeometryType::Cards)
+						{
+							CardsFrom = FMath::Max(CardsFrom, i);
+							break;
+						}
+					}
+				}
+			}
+		}
+		UE_LOG(LogTemp, Log, TEXT("LIVE FEED: suspect hair at level %d"), CardsFrom);
+		// Past five metres his grey hair turned into the far model's brown helmet: he keeps the near one, he is never far off.
+		if (ULODSyncComponent* Sync = Look->FindComponentByClass<ULODSyncComponent>())
+		{
+			Sync->ForcedLOD = CardsFrom;
+		}
+		for (UGroomComponent* H : Hairs)
+		{
+			H->SetForcedLOD(CardsFrom);
 		}
 		TArray<USkeletalMeshComponent*> Meshes;
 		Look->GetComponents(Meshes);
@@ -275,6 +331,7 @@ void ALFTestSuspect::EndPlay(const EEndPlayReason::Type Reason)
 void ALFTestSuspect::BeginPlay()
 {
 	Super::BeginPlay();
+	Impact12.Prepare(*Body);
 	Health = MaxHealth;
 	HomeTransform = GetActorTransform();
 	PhysicalAnimation->SetSkeletalMeshComponent(Body);
@@ -374,23 +431,25 @@ void ALFTestSuspect::Sense()
 void ALFTestSuspect::PoseFace(const FReferenceSkeleton& Skeleton, TArray<FTransform>& Pose) const
 {
 	// The lids are joints at the centre of each eye: turning them about it closes the eye. Dead: half shut, the eyes still.
-	const float Lids = bDead ? FMath::Min(Fall.GetAge() * 1.2f, 0.15f + 0.55f * float(GetTypeHash(GetFName()) % 100) * 0.01f) : Mind.Lids;
+	const float Lids = bDead ? FMath::Min(Fall.GetAge() * 1.2f, 0.15f + 0.55f * float(GetTypeHash(GetFName()) % 100) * 0.01f) : Impact12.Lid(Mind.Lids);
 	const int32 Head = Skeleton.FindBoneIndex(TEXT("head"));
 	if (!Pose.IsValidIndex(Head))
 	{
 		return;
 	}
 	// The first man's own head comes with a broader chest than the hoodie was cut for: drawn in, so no skin shows through it.
-	const int32 Chest = Skeleton.FindBoneIndex(TEXT("spine_05")), Neck = Skeleton.FindBoneIndex(TEXT("neck_01"));
-	if (Garments.Num() > 0 && MetaHumanLook.IsValid() && Pose.IsValidIndex(Chest) && Neck != INDEX_NONE)
+	// (The skin under the collarbones hangs on spine_04 too: left out, it stood through the cloth as a square hole, P3-06.)
+	const int32 Chest = Skeleton.FindBoneIndex(TEXT("spine_04")), Neck = Skeleton.FindBoneIndex(TEXT("neck_01"));
+	const int32 Mid = Skeleton.FindBoneIndex(TEXT("spine_05"));
+	if (Garments.Num() > 0 && MetaHumanLook.IsValid() && Pose.IsValidIndex(Chest) && Pose.IsValidIndex(Mid) && Neck != INDEX_NONE)
 	{
-		const FVector C = Pose[Chest].GetLocation();
+		const FVector C = Pose[Mid].GetLocation();
 		for (int32 b = Chest; b < Pose.Num(); ++b)
 		{
 			if ((b == Chest || Skeleton.BoneIsChildOf(b, Chest)) && b != Neck && !Skeleton.BoneIsChildOf(b, Neck))
 			{
-				Pose[b].SetLocation(C + (Pose[b].GetLocation() - C) * 0.8f);
-				Pose[b].SetScale3D(FVector(0.8f));
+				Pose[b].SetLocation(C + (Pose[b].GetLocation() - C) * 0.55f);
+				Pose[b].SetScale3D(FVector(0.55f));
 			}
 		}
 	}
@@ -578,7 +637,26 @@ void ALFTestSuspect::MulticastHitReact_Implementation(FName Bone, FVector_NetQua
 	const ELFWoundPlace Place = ELFWoundPlace(FMath::Min<uint8>(InPlace, uint8(ELFWoundPlace::Leg)));
 	StartReaction(Bone, FVector(Point), FVector(Dir));
 	const FTransform Me = Body->GetComponentTransform();
-	Mind.Hurt(Me.InverseTransformPosition(FVector(Point)), Place, Me.InverseTransformVectorNoScale(FVector(Dir)));
+	bool bForearm = false;
+	if (Place == ELFWoundPlace::Arm)
+	{
+		for (FName B = Bone; B != NAME_None && !bForearm; B = Body->GetParentBone(B))
+		{
+			const FString S = B.ToString();
+			bForearm = S.StartsWith(TEXT("hand")) || S.StartsWith(TEXT("lowerarm"));
+		}
+	}
+	Mind.Hurt(Me.InverseTransformPosition(FVector(Point)), Place, Me.InverseTransformVectorNoScale(FVector(Dir)), bForearm);
+	if (HeldWounds.Num() == 4)
+	{
+		HeldWounds.RemoveAt(0);
+	}
+	const FTransform Part = Body->GetBoneTransform(Bone);
+	HeldWounds.Add({ Bone, Part.InverseTransformPosition(FVector(Point)), Part.InverseTransformVectorNoScale(-FVector(Dir)) });
+	if (Place == ELFWoundPlace::Leg)
+	{
+		FindSupport();
+	}
 	// The steps he has to take: a bullet hardly pushes, but a man who is hit throws himself away from it.
 	const float Shove = Place == ELFWoundPlace::Chest ? 105.f : Place == ELFWoundPlace::Shoulder ? 85.f : Place == ELFWoundPlace::Gut ? 60.f : Place == ELFWoundPlace::Arm ? 50.f : 35.f;
 	const FVector Flat = FVector(Dir.X, Dir.Y, 0.f).GetSafeNormal();
@@ -588,6 +666,7 @@ void ALFTestSuspect::MulticastHitReact_Implementation(FName Bone, FVector_NetQua
 
 void ALFTestSuspect::MulticastWound_Implementation(FName Bone, FVector_NetQuantize Point, FVector_NetQuantizeNormal Dir, uint8 InPlace, bool bArtery)
 {
+	Impact12.Burst(*Body, Bone, FVector(Point), FVector(Dir), bRagdoll);
 	const ELFWoundPlace Place = ELFWoundPlace(FMath::Min<uint8>(InPlace, uint8(ELFWoundPlace::Leg)));
 	const FVector P(Point), D = FVector(Dir).GetSafeNormal();
 	if (bRagdoll)
@@ -706,7 +785,7 @@ void ALFTestSuspect::Kick(FName Bone, const FVector& Point, const FVector& Dir, 
 	FBodyInstance* BI = Bone != NAME_None ? Body->GetBodyInstance(Bone) : nullptr;
 	if (!BI || !BI->IsInstanceSimulatingPhysics())
 	{
-		Bone = ReactRoot != NAME_None ? ReactRoot : FName(TEXT("spine_03"));
+		Bone = Reactions.Num() > 0 ? Reactions.Last().Root : FName(TEXT("spine_03"));
 		BI = Body->GetBodyInstance(Bone);
 	}
 	if (BI && BI->IsInstanceSimulatingPhysics())
@@ -727,12 +806,20 @@ void ALFTestSuspect::StartReaction(FName Bone, const FVector& Point, const FVect
 	{
 		return;
 	}
-	if (ReactRoot != NAME_None && ReactRoot != Root)
+	// Inside a part that is loose already (an arm while the trunk swings): that one starts again. Around one: it takes it over.
+	// Anything else goes its own way beside it.
+	auto Within = [this](FName Child, FName Parent) { for (FName B = Child; B != NAME_None; B = Body->GetParentBone(B)) { if (B == Parent) { return true; } } return false; };
+	for (FReaction& R : Reactions)
 	{
-		EndReaction();
+		if (R.Root != Root && Within(Root, R.Root))
+		{
+			R.Age = 0.f;
+			Kick(Bone, Point, Dir, HitKickCmS * (Region == ELFHitRegion::Arm ? 1.5f : 1.2f));
+			return;
+		}
 	}
-	ReactRoot = Root;
-	ReactAge = 0.f;
+	Reactions.RemoveAll([&](const FReaction& R) { return Within(R.Root, Root); });
+	Reactions.Add({ Root, 0.f });
 
 	// Motors pull each simulated part towards its animated orientation relative to its parent (so the part swings
 	// and recovers rather than going limp).
@@ -751,22 +838,121 @@ void ALFTestSuspect::StartReaction(FName Bone, const FVector& Point, const FVect
 	Kick(Bone, Point, Dir, HitKickCmS * Scale);
 }
 
-void ALFTestSuspect::EndReaction()
+void ALFTestSuspect::EndReaction(FName Root)
 {
-	if (ReactRoot == NAME_None)
+	Body->SetAllBodiesBelowSimulatePhysics(Root, false, true);
+	Body->SetAllBodiesBelowPhysicsBlendWeight(Root, 0.f, false, true);
+	PhysicalAnimation->ApplyPhysicalAnimationSettingsBelow(Root, FPhysicalAnimationData(), true);
+}
+
+void ALFTestSuspect::EndReactions()
+{
+	for (const FReaction& R : Reactions)
+	{
+		EndReaction(R.Root);
+	}
+	Reactions.Reset();
+}
+
+void ALFTestSuspect::TickReactions(float Dt)
+{
+	for (int32 i = Reactions.Num() - 1; i >= 0; --i)
+	{
+		FReaction& R = Reactions[i];
+		R.Age += Dt;
+		const float T = R.Age - ReactHoldSeconds;
+		if (T >= ReactBlendSeconds)
+		{
+			EndReaction(R.Root);
+			Reactions.RemoveAt(i);
+			continue;
+		}
+		const float A = T <= 0.f ? 0.f : T / ReactBlendSeconds;
+		Body->SetAllBodiesBelowPhysicsBlendWeight(R.Root, 1.f - A * A * (3.f - 2.f * A), false, true);   // smooth back to animation
+	}
+}
+
+void ALFTestSuspect::FeelBody()
+{
+	const FTransform Me = Body->GetComponentTransform();
+	auto At = [&](const TCHAR* Bone) { return Me.InverseTransformPosition(Body->GetBoneLocation(Bone)); };
+	FLFSuspectBodyNow B;
+	B.bValid = true;
+	B.Shoulder[0] = At(TEXT("upperarm_l")); B.Shoulder[1] = At(TEXT("upperarm_r"));
+	B.Hip[0] = At(TEXT("thigh_l"));         B.Hip[1] = At(TEXT("thigh_r"));
+	B.Knee[0] = At(TEXT("calf_l"));         B.Knee[1] = At(TEXT("calf_r"));
+	for (int32 i = 0; i < HeldWounds.Num(); ++i)
+	{
+		const FTransform Part = Body->GetBoneTransform(HeldWounds[i].Bone);
+		B.Wound[i] = Me.InverseTransformPosition(Part.TransformPosition(HeldWounds[i].Local));
+		B.WoundOut[i] = Me.InverseTransformVectorNoScale(Part.TransformVectorNoScale(HeldWounds[i].LocalOut));
+	}
+	Mind.SetBody(B);
+	Mind.SetSupport(bSupport, Me.InverseTransformPosition(SupportPoint), Me.InverseTransformVectorNoScale(SupportNormal));
+}
+
+void ALFTestSuspect::FindSupport()
+{
+	bSupport = false;
+	const FVector From = GetActorLocation() + FVector(0.f, 0.f, 112.f);
+	const FVector Officer = Body->GetComponentTransform().TransformPosition(Senses.OfficerEyes);
+	const FVector ToHim = Senses.bOfficer ? ((Officer - From) * FVector(1.f, 1.f, 0.f)).GetSafeNormal() : FVector::ZeroVector;
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(LFSuspectSupport), false, this);
+	float Best = 330.f;
+	for (int32 i = 0; i < 24; ++i)
+	{
+		const FVector D = FVector(1.f, 0.f, 0.f).RotateAngleAxis(i * 15.f, FVector::UpVector);
+		FHitResult H, Low;
+		if ((D | ToHim) > 0.35 || !GetWorld()->LineTraceSingleByChannel(H, From, From + D * Best, ECC_Visibility, Q) || H.bStartPenetrating || FMath::Abs(H.ImpactNormal.Z) > 0.3
+			|| !H.GetComponent() || H.GetComponent()->Mobility == EComponentMobility::Movable || (D | H.ImpactNormal) > -0.6)
+		{
+			continue;
+		}
+		// Solid from the hip up: not the edge of a table, not a hanging sign.
+		const FVector Down(0.f, 0.f, -30.f), UpBy(0.f, 0.f, 32.f);
+		if (GetWorld()->LineTraceSingleByChannel(Low, From + Down, From + Down + D * (H.Distance + 15.f), ECC_Visibility, Q) && GetWorld()->LineTraceSingleByChannel(Low, From + UpBy, From + UpBy + D * (H.Distance + 15.f), ECC_Visibility, Q))
+		{
+			Best = H.Distance;
+			bSupport = true;
+			SupportPoint = H.ImpactPoint;
+			SupportNormal = H.ImpactNormal;
+		}
+	}
+}
+
+void ALFTestSuspect::TurnAbout(float Dt)
+{
+	// Lame, he half turns the way he is going and looks back over his shoulder; standing he comes round to the gun again.
+	if (!Senses.bOfficer || Mind.GetLevel() > 0)
 	{
 		return;
 	}
-	Body->SetAllBodiesBelowSimulatePhysics(ReactRoot, false, true);
-	Body->SetAllBodiesBelowPhysicsBlendWeight(ReactRoot, 0.f, false, true);
-	PhysicalAnimation->ApplyPhysicalAnimationSettingsBelow(ReactRoot, FPhysicalAnimationData(), true);
-	ReactRoot = NAME_None;
-	ReactAge = 0.f;
+	const FTransform Me = Body->GetComponentTransform();
+	const FVector Wish = Me.TransformVectorNoScale(Mind.GetWish());
+	const FVector ToHim = (Me.TransformPosition(Senses.OfficerEyes) - Me.GetLocation()) * FVector(1.f, 1.f, 0.f);
+	const float Now = float(Me.TransformVectorNoScale(FVector::RightVector).Rotation().Yaw), Him = float(ToHim.Rotation().Yaw);
+	float Want, Rate;
+	if (Mind.IsHobbling())
+	{
+		Want = Him + FMath::Clamp(FMath::FindDeltaAngleDegrees(Him, float(Wish.Rotation().Yaw)), -105.f, 105.f);
+		Rate = 95.f;
+	}
+	else
+	{
+		Want = Him + FMath::Clamp(FMath::FindDeltaAngleDegrees(Him, Now), -40.f, 40.f);
+		Rate = 45.f;
+	}
+	const float D = FMath::FindDeltaAngleDegrees(Now, Want);
+	if (FMath::Abs(D) > 1.f)
+	{
+		SetActorRotation(GetActorRotation() + FRotator(0.f, FMath::Clamp(D, -Rate * Dt, Rate * Dt) * FMath::Min(FMath::Abs(D) / 15.f, 1.f), 0.f));
+	}
 }
 
 void ALFTestSuspect::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	Impact12.Update(*Body, DeltaSeconds, bRagdoll);
 	++NumTicks;
 	Wounds.Tick(*Body, DeltaSeconds, bRagdoll ? Fall.GetAge() : 0.f, !bRagdoll || Fall.GetAge() < 1.6f);
 	if (HasAuthority() && !bDead && BleedPerSecond > 0.f)
@@ -797,7 +983,9 @@ void ALFTestSuspect::Tick(float DeltaSeconds)
 			NextLook = 0.05f;
 			Sense();
 		}
+		TurnAbout(DeltaSeconds);
 		Walk(DeltaSeconds);
+		FeelBody();
 		Mind.SetWeak(FMath::Clamp((1.f - Blood) / 0.8f, 0.f, 1.f));
 		const ELFSuspectMood Before = Mind.GetMood();
 		Mind.Tick(DeltaSeconds, Senses);
@@ -808,23 +996,14 @@ void ALFTestSuspect::Tick(float DeltaSeconds)
 		if (ULFSuspectAnimInstance* A = Cast<ULFSuspectAnimInstance>(Body->GetAnimInstance()))
 		{
 			A->Pose = Mind.GetPose();
+	Impact12.Animate(A->Pose);
 			A->Pose.RootLift = Garments.Num() > 0 ? 2.f : 0.f;   // the soles of his shoes
 		}
 	}
-	if (ReactRoot == NAME_None || bRagdoll)
+	if (!bRagdoll)
 	{
-		return;
+		TickReactions(DeltaSeconds);
 	}
-	ReactAge += DeltaSeconds;
-	const float T = ReactAge - ReactHoldSeconds;
-	if (T >= ReactBlendSeconds)
-	{
-		EndReaction();
-		return;
-	}
-	const float A = T <= 0.f ? 0.f : T / ReactBlendSeconds;
-	const float W = 1.f - A * A * (3.f - 2.f * A);   // smooth back to animation
-	Body->SetAllBodiesBelowPhysicsBlendWeight(ReactRoot, W, false, true);
 }
 
 void ALFTestSuspect::Walk(float Dt)
@@ -902,7 +1081,7 @@ void ALFTestSuspect::GoRagdoll(FName Bone, const FVector& Point, const FVector& 
 	{
 		return;
 	}
-	EndReaction();
+	EndReactions();
 	bRagdoll = true;
 	// The hit reactions' motors go altogether: their hidden target bodies keep following the idle.
 	PhysicalAnimation->SetSkeletalMeshComponent(nullptr);
@@ -917,7 +1096,8 @@ void ALFTestSuspect::GoRagdoll(FName Bone, const FVector& Point, const FVector& 
 
 void ALFTestSuspect::StandUp()
 {
-	EndReaction();
+	Impact12.Reset();
+	EndReactions();
 	Wounds.Clear();
 	if (bRagdoll)
 	{
@@ -935,5 +1115,7 @@ void ALFTestSuspect::StandUp()
 	SetActorTransform(HomeTransform, false, nullptr, ETeleportType::ResetPhysics);
 	Body->SetWorldTransform(HomeTransform, false, nullptr, ETeleportType::ResetPhysics);
 	Mind = FLFSuspectMind();
+	HeldWounds.Reset();
+	bSupport = false;
 	StartMind();
 }

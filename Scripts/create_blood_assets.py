@@ -91,17 +91,24 @@ def mist():
         d.set_editor_property("data_index", i)
         data.append(d)
     o = custom(m, HASH + r"""
+// Droplets too small to see one by one, drawn out along their way (the picture's x): specks of three sizes in a thin haze.
 float2 p = UV * 2 - 1;
 float r = length(p);
 float n = sin(p.x * 5.3 + T * 3 + sin(p.y * 6.1 + T)) * sin(p.y * 4.7 + T * 5 + sin(p.x * 5.9));
-float soft = saturate(1 - r - n * 0.22);
-// Fine specks in it: it is droplets, not smoke.
-float2 q = p * 17 + T * 9;
-float2 f = frac(q) - 0.5 + (float2(H(floor(q)), H(floor(q) + 7.7)) - 0.5) * 0.6;
-float speck = smoothstep(0.26, 0.12, length(f)) * step(0.45, H(floor(q) + 3.1));
-return saturate(D * (soft * soft * 0.55 + speck * soft * 0.9));
+float soft = saturate(1 - r - n * 0.30);
+float sum = 0;
+float3 scale = float3(9, 17, 29);
+for (int i = 0; i < 3; ++i)
+{
+    float2 q = float2(p.x * 0.45, p.y) * scale[i] + T * (9 + 4 * i);
+    float2 c = floor(q);
+    float2 f = frac(q) - 0.5 + (float2(H(c), H(c + 7.7)) - 0.5) * 0.62;
+    float s = 0.10 + 0.20 * H(c + 1.9);
+    sum += smoothstep(s, s * 0.4, length(f)) * step(0.50, H(c + 3.1)) * (0.5 + 0.5 * H(c + 5.3));
+}
+return saturate(D * (soft * soft * 0.30 + sum * soft * 0.75));
 """, {"UV": (uv, ""), "D": (data[0], ""), "T": (data[1], "")}, 1, -600, 0, "Mist")
-    MEL.connect_material_property(const(m, (0.15, 0.010, 0.008), -200), "", MP.MP_BASE_COLOR)
+    MEL.connect_material_property(const(m, (0.085, 0.0042, 0.0032), -200), "", MP.MP_BASE_COLOR)
     MEL.connect_material_property(const(m, 0.6, -100), "", MP.MP_ROUGHNESS)
     MEL.connect_material_property(o, "", MP.MP_OPACITY)
     done(m)
@@ -119,7 +126,7 @@ def decal(name, code, params, rough_wet=0.07):
     dry = scalar(m, "Dry", 0.0, 600)
     s = custom(m, HASH + code.replace("RETURN(", "return float4(0, 0, "), ins, 4, -600, 0, name)
     col = custom(m, r"""
-float3 c = lerp(float3(0.055, 0.0038, 0.0030), float3(0.013, 0.0010, 0.0008), saturate(S.w));
+float3 c = lerp(float3(0.075, 0.0046, 0.0034), float3(0.017, 0.0010, 0.0008), saturate(S.w));
 return lerp(c, float3(0.020, 0.0050, 0.0034), Dry * 0.8);
 """, {"S": (s, ""), "Dry": (dry, "")}, 3, -200, -100, "Colour")
     ro = custom(m, f"return lerp(lerp(0.30, {rough_wet}, saturate(S.w * 1.6)), 0.5, Dry * 0.8);", {"S": (s, ""), "Dry": (dry, "")}, 1, -200, 100, "Rough")
@@ -135,9 +142,10 @@ float2 p = (UV * 2 - 1) * Box;
 float r = length(p), a = atan2(p.y, p.x);
 float n = sin(p.x * 0.21 + Seed + sin(p.y * 0.17)) * sin(p.y * 0.24 + Seed * 1.7 + sin(p.x * 0.19));
 float f = sin(p.x * 0.9 + sin(p.y * 0.7 + Seed)) * sin(p.y * 0.8 + sin(p.x * 0.6));
-float edge = Grow * (1 + 0.17 * sin(a * 2 + Seed) + 0.11 * sin(a * 3 + Seed * 2.3) + 0.05 * sin(a * 7 + Seed) + 0.14 * n) + f * min(Grow * 0.05, 0.8);
+// Surface tension rounds it: only broad bulges, and one or two tongues where the floor leads it on.
+float edge = Grow * (1 + 0.16 * sin(a + Seed * 1.3) + 0.13 * sin(a * 2 + Seed) + 0.06 * sin(a * 3 + Seed * 2.3) + 0.09 * n) + f * min(Grow * 0.012, 0.2);
 float d = edge - r;
-RETURN(smoothstep(0.0, 0.55, d), d / 3.5);
+RETURN(smoothstep(0.0, 0.35, d), pow(saturate(d / (2.5 + Grow * 0.22)), 0.8));
 """
 
 SPLASH = r"""
@@ -215,10 +223,10 @@ RETURN(best * smoothstep(1.0, 0.92, max(abs(p.x), abs(p.y))), lerp(thick, 1, hol
 
 if not EAL.does_directory_exist(DIR):
     EAL.make_directory(DIR)
-wet("M_Blood", (0.024, 0.0011, 0.0009), 0.22)   # darker (round 3): under the weapon light the threads went pink
-wet("M_BloodSpot", (0.048, 0.0030, 0.0024), 0.20)
+wet("M_Blood", (0.0115, 0.00045, 0.00035), 0.13)   # nearly black but for its highlights: under the weapon light anything lighter reads as red yarn
+wet("M_BloodSpot", (0.034, 0.0019, 0.0015), 0.24)
 mist()
-decal("M_BloodPool", POOL, {"Grow": 10.0, "Box": 40.0, "Seed": 0.0}, 0.045)
+decal("M_BloodPool", POOL, {"Grow": 10.0, "Box": 40.0, "Seed": 0.0}, 0.13)   # a sharper mirror sparkled like snow where body and light meet (P3-17)
 decal("M_BloodSplash", SPLASH, {"Grow": 0.5, "Thin": 0.0, "Seed": 0.0})
 decal("M_BloodSmear", SMEAR, {"Seed": 0.0}, 0.15)
 decal("M_BloodSkin", SKIN, {"Grow": 0.5, "Seed": 0.0})

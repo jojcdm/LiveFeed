@@ -1,4 +1,5 @@
 """Build /Game/LiveFeed/Maps/Lvl_Range: a 25 m, 6-lane indoor police range for checking gun mechanics.
+# After a rebuild of this map run Scripts/place_round3.py: it swaps in the round 3 props, shops, stair, lamps, trap and cloth.
 
 Layout (cm, +X is downrange, the firing line is X = 0):
   - concrete floor, painted block side walls, acoustic ceiling at 3.2 m

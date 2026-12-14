@@ -195,10 +195,15 @@ public:
 
 	const FLFDebrisSim* GetSim() const;
 
+	/** A layer right behind a face this bullet has just marked (S3-10): no mark of its own. */
+	bool IsUnderFace(const FVector& Pos, const FVector& Normal);
+
 	FLFOnImpactFX OnImpactFX;
 
 private:
 	/** The marks one impact leaves: the torn or chipped surround, and on walls the dust that ran down below it. */
+	double LastFaceTime = -1.0;
+	FVector LastFacePos = FVector::ZeroVector, LastFaceNormal = FVector::UpVector;
 	void MarkImpact(const FVector& Pos, const FVector& Normal, const FVector& Dir, ELFImpactSurface Surface);
 
 	ALFImpactDebrisActor* GetActor();

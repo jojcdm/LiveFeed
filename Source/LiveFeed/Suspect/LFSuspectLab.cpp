@@ -87,6 +87,12 @@ FString ULFSuspectLab::DropTest(FName Bone, float Seconds, int32 Variant, bool b
 		}
 		for (const FConstraintInstance* C : Body->Constraints)
 		{
+			const FVector P = Body->GetBoneLocation(C->ConstraintBone1), Q = Body->GetBoneLocation(C->ConstraintBone2);
+			const FString Child = C->ConstraintBone1.ToString();
+			const FVector E = Body->GetBoneLocation(FName(*Child.Replace(TEXT("lowerarm"), TEXT("hand")).Replace(TEXT("calf"), TEXT("foot"))));
+			Out += FString::Printf(TEXT("now %s<-%s flex %.0f twist %.0f swing %.0f %.0f\n"), *Child, *C->ConstraintBone2.ToString(),
+				FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp((P - Q).GetSafeNormal() | (E - P).GetSafeNormal(), -1.0, 1.0))),
+				FMath::RadiansToDegrees(C->GetCurrentTwist()), FMath::RadiansToDegrees(C->GetCurrentSwing1()), FMath::RadiansToDegrees(C->GetCurrentSwing2()));
 			Out += FString::Printf(TEXT("joint %s<-%s s1 %d %.0f s2 %d %.0f tw %d %.0f | child x %s y %s\n"), *C->ConstraintBone1.ToString(), *C->ConstraintBone2.ToString(), int32(C->GetAngularSwing1Motion()), C->GetAngularSwing1Limit(),
 				int32(C->GetAngularSwing2Motion()), C->GetAngularSwing2Limit(), int32(C->GetAngularTwistMotion()), C->GetAngularTwistLimit(), *C->PriAxis1.ToCompactString(), *C->SecAxis1.ToCompactString());
 		}

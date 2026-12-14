@@ -80,13 +80,13 @@ void FLFPaneCracks::Build(const FVector2D& InHalf, const FVector2D& Hit, FRandom
 		}
 		S.Poly = MoveTemp(Poly);
 		// The bullet's own hole.
-		S.bGone = FVector2D::Distance(S.Centre, Hit) < 1.3;
+		S.bGone = S.bHole = FVector2D::Distance(S.Centre, Hit) < 1.3;
 		Shards.Add(MoveTemp(S));
 	}
 	// Whatever its size, the piece the bullet went through is open.
 	if (const int32 Under = Find(Hit); Under != INDEX_NONE)
 	{
-		Shards[Under].bGone = true;
+		Shards[Under].bGone = Shards[Under].bHole = true;
 	}
 }
 
@@ -210,11 +210,27 @@ void ALFBrokenPane::Init(const FTransform& Frame, const FVector2D& Half, float T
 		return D;
 	};
 	UMaterialInterface* Edge = Flat(FLinearColor(0.55f, 0.60f, 0.58f), 0.25f);   // the broken edge: white, a little green
+	// A window keeps what hangs behind it: the glass works its curtain or blind out from where the whole pane stood (S3-01),
+	// draws the round hole with its crushed rim and short cracks, and the same room is seen without the glass in the gaps.
+	UMaterialInterface* Behind = nullptr;
+	if (Pane.IsValid() && Glass && Glass->GetMaterial() && Glass->GetMaterial()->GetName().Contains(TEXT("MotelGlass")))
+	{
+		for (int32 i = 0; i < 2; ++i)
+		{
+			UMaterialInstanceDynamic* D = UMaterialInstanceDynamic::Create(Glass, this);
+			D->SetVectorParameterValue(TEXT("PaneAt"), FLinearColor(Pane->Bounds.Origin));
+			D->SetScalarParameterValue(TEXT("PaneOn"), 1.f);
+			D->SetScalarParameterValue(TEXT("Open"), float(i));
+			WindowMIDs.Add(D);
+		}
+		Glass = WindowMIDs[0];
+		Behind = WindowMIDs[1];
+	}
 	for (UDynamicMeshComponent* C : { Standing.Get(), FallingMesh.Get() })
 	{
 		C->SetMaterial(0, Glass);
 		C->SetMaterial(1, Edge);
-		C->SetMaterial(2, Flat(Backing, 1.f));
+		C->SetMaterial(2, Behind ? Behind : Flat(Backing, 1.f));
 	}
 	FHitResult Floor;
 	FCollisionQueryParams Q(SCENE_QUERY_STAT(LFPaneFloor), false, this);
@@ -233,17 +249,52 @@ bool ALFBrokenPane::Hit(const FVector& World, const FVector& Dir)
 		for (int32 i = 0; i < Cracks.Shards.Num(); ++i)
 		{
 			// Each piece now sits at its own slight angle, so the reflection breaks up along the cracks.
-			Tilt.Add(FRotator(R.FRandRange(-0.5f, 0.5f), R.FRandRange(-0.5f, 0.5f), 0.f).Quaternion());
+			const float Off = WindowMIDs.Num() ? 0.25f : 0.5f;
+			Tilt.Add(FRotator(R.FRandRange(-Off, Off), R.FRandRange(-Off, Off), 0.f).Quaternion());
 		}
-		Rebuild();
+		AddHole(World);
+		TArray<int32> Loose;
+		if (WindowMIDs.Num())
+		{
+			// Thin window glass seldom keeps everything: a few small pieces beside the hole drop out at once.
+			for (int32 i = 0; i < Cracks.Shards.Num() && Loose.Num() < 4; ++i)
+			{
+				FLFPaneCracks::FShard& S = Cracks.Shards[i];
+				const double D = FVector2D::Distance(S.Centre, P);
+				if (!S.bGone && D > 2.5 && D < 13.0 && R.FRand() < 0.28f)
+				{
+					S.bGone = true;
+					Loose.Add(i);
+				}
+			}
+		}
+		LetFall(Loose, P, Dir);
 		return true;
 	}
 	if (Cracks.Find(P) == INDEX_NONE)
 	{
 		return false;
 	}
+	AddHole(World);
+	LetFall(Cracks.Drop(P, R), P, Dir);
+	return true;
+}
+
+void ALFBrokenPane::AddHole(const FVector& World)
+{
+	for (UMaterialInstanceDynamic* D : WindowMIDs)
+	{
+		D->SetVectorParameterValue(FName(*FString::Printf(TEXT("Hole%d"), Holes % 4)), FLinearColor(World.X, World.Y, World.Z, 1.f + float(Holes) * 1.7f));
+	}
+	++Holes;
+	ShakeTime = 0.f;
+	SetActorTickEnabled(true);
+}
+
+void ALFBrokenPane::LetFall(const TArray<int32>& Loose, const FVector2D& P, const FVector& Dir)
+{
 	const FVector N = GetActorTransform().GetUnitAxis(EAxis::X);
-	for (int32 i : Cracks.Drop(P, R))
+	for (int32 i : Loose)
 	{
 		const FLFPaneCracks::FShard& S = Cracks.Shards[i];
 		FFalling F;
@@ -257,9 +308,8 @@ bool ALFBrokenPane::Hit(const FVector& World, const FVector& Dir)
 		F.Wait = Near > 0.4 ? 0.f : R.FRandRange(0.f, 0.22f);
 		Falling.Add(F);
 	}
-	SetActorTickEnabled(Falling.Num() > 0);
+	SetActorTickEnabled(Falling.Num() > 0 || WindowMIDs.Num() > 0);
 	Rebuild();
-	return true;
 }
 
 void ALFBrokenPane::AppendShard(const FLFPaneCracks::FShard& S, const FTransform& X, FLFPaneMesh& Out) const
@@ -295,7 +345,8 @@ void ALFBrokenPane::Rebuild()
 	{
 		const FLFPaneCracks::FShard& S = Cracks.Shards[i];
 		bOpen |= S.bGone;
-		if (!S.bGone)
+		// The first bullet's own hole is drawn by the glass (round, not the shape of a piece).
+		if (!S.bGone || (S.bHole && Cracks.Hits.Num() == 1 && WindowMIDs.Num()))
 		{
 			AppendShard(S, FTransform(Tilt[i], FVector(0.0, S.Centre.X, S.Centre.Y)), Out);
 		}
@@ -320,7 +371,21 @@ void ALFBrokenPane::Rebuild()
 			{
 				D = FMath::Min(D, FVector2D::Distance(0.5 * (A + B), P));
 			}
-			const double W = FMath::GetMappedRangeValueClamped(FVector2D(2.0, 45.0), FVector2D(0.09, 0.03), D);
+			double W = FMath::GetMappedRangeValueClamped(FVector2D(2.0, 45.0), FVector2D(0.09, 0.03), D);
+			if (WindowMIDs.Num())
+			{
+				// Cracks run out from the hole. The ones across them, which made it a spider's web, are mostly left out, and no
+				// two have the same width.
+				const FVector2D Out2 = (0.5 * (A + B) - Cracks.Hits[0]).GetSafeNormal();
+				const double Along = FMath::Abs((B - A).GetSafeNormal().Dot(Out2));
+				const uint32 H2 = GetTypeHash(FIntPoint(FMath::RoundToInt32((A.X + B.X) * 10.0), FMath::RoundToInt32((A.Y + B.Y) * 10.0)));
+				const double Rnd = double(H2 % 1000) / 1000.0;
+				if (Along < 0.75 && Rnd < 0.85)
+				{
+					continue;
+				}
+				W *= 0.4 + 1.1 * Rnd;
+			}
 			const FVector2D Side = FVector2D(-(B - A).Y, (B - A).X).GetSafeNormal() * W;
 			const double X = Thick * 0.5 + 0.06;
 			Out.Poly({ FVector(X, A.X, A.Y), FVector(X, B.X, B.Y), FVector(X, B.X + Side.X, B.Y + Side.Y), FVector(X, A.X + Side.X, A.Y + Side.Y) },
@@ -334,6 +399,13 @@ void ALFBrokenPane::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	ULFImpactDebrisSubsystem* Debris = GetWorld()->GetSubsystem<ULFImpactDebrisSubsystem>();
+	// The curtain twitches where the bullet went through it.
+	ShakeTime += DeltaSeconds;
+	const float Shake = ShakeTime < 1.2f ? 2.2f * FMath::Exp(-3.5f * ShakeTime) * FMath::Sin(17.f * ShakeTime) : 0.f;
+	for (UMaterialInstanceDynamic* D : WindowMIDs)
+	{
+		D->SetScalarParameterValue(TEXT("Shake"), Shake);
+	}
 	FLFPaneMesh Out;
 	const FTransform Inv = GetActorTransform();
 	for (int32 i = Falling.Num() - 1; i >= 0; --i)
@@ -360,7 +432,7 @@ void ALFBrokenPane::Tick(float DeltaSeconds)
 		AppendShard(Cracks.Shards[F.Shard], FTransform(F.Rot, F.Pos).GetRelativeTransform(Inv), Out);
 	}
 	FallingMesh->SetMesh(MoveTemp(Out.M));
-	SetActorTickEnabled(Falling.Num() > 0);
+	SetActorTickEnabled(Falling.Num() > 0 || (WindowMIDs.Num() > 0 && ShakeTime < 1.2f));
 }
 
 // ------------------------------------------------------------------------------------------------------------------
@@ -376,9 +448,45 @@ TStatId ULFBreakablesSubsystem::GetStatId() const
 	RETURN_QUICK_DECLARE_CYCLE_STAT(ULFBreakablesSubsystem, STATGROUP_Tickables);
 }
 
+void ULFBreakablesSubsystem::OnWorldBeginPlay(UWorld& World)
+{
+	Super::OnWorldBeginPlay(World);
+	int32 N = 0;
+	for (TObjectIterator<UStaticMeshComponent> It; It; ++It)
+	{
+		if (It->GetWorld() == &World && It->GetOwner() && It->GetOwner()->ActorHasTag(TEXT("ParkedCar")) && It->GetStaticMesh()
+			&& It->GetStaticMesh()->GetName().Contains(TEXT("Wheel")) && It->GetCollisionEnabled() != ECollisionEnabled::QueryAndPhysics)
+		{
+			It->SetCollisionProfileName(TEXT("BlockAll"));
+			++N;
+		}
+	}
+	UE_CLOG(N > 0, LogTemp, Log, TEXT("LIVE FEED: %d car wheels made solid"), N);
+}
+
 void ULFBreakablesSubsystem::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+	for (FCarPane& P : CarPanes)
+	{
+		if (P.Age > 3.f || !P.Mat.IsValid())
+		{
+			continue;
+		}
+		P.Age += DeltaTime;
+		SendCarPane(P);
+		// The crumbs pour out of the opening, first round the hole, then from the top of the frame.
+		ULFImpactDebrisSubsystem* Debris = GetWorld()->GetSubsystem<ULFImpactDebrisSubsystem>();
+		while (Debris && P.Bursts < 12 && P.Age > CarPaneFalls + 0.035f * P.Bursts)
+		{
+			const int32 k = FMath::RandRange(0, 15);
+			const float A = k * UE_TWO_PI / 16.f, R = P.Edge[k] * FMath::FRandRange(0.1f, 0.9f);
+			const FVector At = P.At + (P.U * FMath::Cos(A) + P.V * FMath::Sin(A)) * R;
+			const FVector Out = P.Bursts % 3 == 0 ? P.N : -P.N;
+			Debris->EmitImpact(At, (Out * 0.25 - FVector::UpVector).GetSafeNormal(), -FVector::UpVector, ELFImpactSurface::Glass, 120.f, false, false);
+			++P.Bursts;
+		}
+	}
 	for (const TWeakObjectPtr<ULightComponent>& L : Dead)
 	{
 		if (L.IsValid() && L->IsVisible())
@@ -388,9 +496,107 @@ void ULFBreakablesSubsystem::Tick(float DeltaTime)
 	}
 }
 
+float ULFBreakablesSubsystem::FCarPane::Reach(const FVector& World) const
+{
+	const FVector D = World - At;
+	if (FMath::Abs(D.Dot(N)) > 12.0)
+	{
+		return 100.f;
+	}
+	const double X = D.Dot(U), Y = D.Dot(V);
+	double K = FMath::Atan2(Y, X) / UE_TWO_PI * 16.0;
+	K += K < 0.0 ? 16.0 : 0.0;
+	const int32 i = int32(K) % 16;
+	return float(FMath::Sqrt(X * X + Y * Y) / FMath::Max(FMath::Lerp(Edge[i], Edge[(i + 1) % 16], float(K - FMath::FloorToDouble(K))), 1.f));
+}
+
+void ULFBreakablesSubsystem::SendCarPane(const FCarPane& P) const
+{
+	UMaterialInstanceDynamic* M = P.Mat.Get();
+	if (!M)
+	{
+		return;
+	}
+	M->SetVectorParameterValue(FName(*FString::Printf(TEXT("HoleC%d"), P.Slot)), FLinearColor(P.At.X, P.At.Y, P.At.Z, FMath::Max(P.Age, 0.001f)));
+	M->SetVectorParameterValue(FName(*FString::Printf(TEXT("HoleN%d"), P.Slot)), FLinearColor(P.N.X, P.N.Y, P.N.Z, P.Seed));
+}
+
+void ULFBreakablesSubsystem::ShatterCarPane(const FHitResult& Probe, int32 Section, UMaterialInstanceDynamic* Mat, const FVector& Dir)
+{
+	UPrimitiveComponent* Comp = Probe.GetComponent();
+	if (!Comp || !Mat)
+	{
+		return;
+	}
+	int32 Used = 0;
+	for (FCarPane& P : CarPanes)
+	{
+		Used += P.Mat.Get() == Mat ? 1 : 0;
+		if (P.Comp.Get() == Comp && P.Reach(Probe.ImpactPoint) < 1.05f)
+		{
+			P.Age = FMath::Max(P.Age, CarPaneFalls);   // a second round: it lets go now
+			return;
+		}
+	}
+	if (Used >= 4)
+	{
+		return;
+	}
+	FCarPane& P = CarPanes.AddDefaulted_GetRef();
+	P.Mat = Mat;
+	P.Comp = Comp;
+	P.Slot = Used;
+	P.At = Probe.ImpactPoint;
+	P.N = Probe.ImpactNormal.GetSafeNormal();
+	P.U = FVector::CrossProduct(P.N, FVector::UpVector).GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+	P.V = FVector::CrossProduct(P.U, P.N);
+	P.Seed = FMath::FRandRange(1.f, 50.f);
+	P.Dir = Dir;
+	// How far this pane goes: feel along it until the face under the probe is no longer this glass.
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(LFCarPane), true);
+	Q.bReturnFaceIndex = true;
+	for (int32 k = 0; k < 16; ++k)
+	{
+		const double A = k * UE_TWO_PI / 16.0;
+		const FVector D = P.U * FMath::Cos(A) + P.V * FMath::Sin(A);
+		float R = 2.f;
+		FVector N = P.N, At = P.At;
+		for (; R < 110.f; R += 2.f)
+		{
+			// Side glass is curved: each step starts from the last one's own face.
+			const FVector Next = At + FVector::VectorPlaneProject(D, N).GetSafeNormal() * 2.0;
+			FHitResult H;
+			int32 S = INDEX_NONE;
+			if (!Comp->LineTraceComponent(H, Next + N * 3.0, Next - N * 3.0, Q) || H.FaceIndex < 0
+				|| !Comp->GetMaterialFromCollisionFaceIndex(H.FaceIndex, S) || S != Section || H.ImpactNormal.Dot(N) < 0.9)
+			{
+				break;
+			}
+			At = H.ImpactPoint;
+			N = H.ImpactNormal;
+		}
+		P.Edge[k] = FMath::Max(float(FVector::Dist(FVector::VectorPlaneProject(At - P.At, P.N), FVector::ZeroVector)), 3.f);
+	}
+	for (int32 k = 0; k < 4; ++k)
+	{
+		Mat->SetVectorParameterValue(FName(*FString::Printf(TEXT("Edge%d%d"), P.Slot, k)), FLinearColor(P.Edge[k * 4], P.Edge[k * 4 + 1], P.Edge[k * 4 + 2], P.Edge[k * 4 + 3]));
+	}
+	SendCarPane(P);
+	UE_LOG(LogTemp, Log, TEXT("CAPTURE shatter %s pane %d at %s, reach %.0f %.0f %.0f %.0f cm"), *GetNameSafe(Probe.GetActor()), P.Slot, *P.At.ToString(),
+		P.Edge[0], P.Edge[4], P.Edge[8], P.Edge[12]);
+}
+
 bool ULFBreakablesSubsystem::Hit(const FHitResult& Probe, const FVector& Dir)
 {
 	bLastWasPane = bLastWasGap = false;
+	for (const FCarPane& P : CarPanes)
+	{
+		if (P.Comp.Get() == Probe.GetComponent() && P.Age > CarPaneFalls + 0.3f && P.Reach(Probe.ImpactPoint) < 0.95f)
+		{
+			bLastWasPane = bLastWasGap = true;   // the window is out
+			return false;
+		}
+	}
 	UStaticMeshComponent* Comp = Cast<UStaticMeshComponent>(Probe.GetComponent());
 	if (!Comp || !Comp->GetStaticMesh() || GetWorld()->GetNetMode() == NM_DedicatedServer)
 	{

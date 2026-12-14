@@ -416,7 +416,7 @@ public:
 
 	/** How much light leaks into the streaks/glare (convolution Scatter Dispersion). Higher = smearier image. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="0", ClampMax="1"))
-	float StreakScatter = 0.035f;
+	float StreakScatter = 0.014f;
 
 	/** Bare lamps are the brightest thing in a night frame by a factor of thousands, but a lamp mesh here is only a few
 	 *  tens of times white. Anything this many times over white (StreakLampMin) is taken for a lamp and boosted by
@@ -424,13 +424,13 @@ public:
 	 *  night clips has both. Facing a near surface (the meter's near range) BloomPreFilterMax is the cap instead, so the
 	 *  weapon light's own hotspot never becomes a white blob. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="1", ClampMax="100"))
-	float StreakLampMin = 6.f;
+	float StreakLampMin = 16.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="8", ClampMax="2000"))
-	float StreakLampMax = 600.f;
+	float StreakLampMax = 220.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens", meta=(ClampMin="1", ClampMax="100"))
-	float StreakLampBoost = 40.f;
+	float StreakLampBoost = 14.f;
 
 	/** Applies the three values above, just before the bloom (UE 5.8 no longer reads the bloom pre-filter settings). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="5 Lens")
@@ -504,10 +504,10 @@ public:
 	/** The metering window when the camera faces a near surface (closer than MeterNearCm, blended out by MeterFarCm):
 	 *  the lit wall fills much of the frame, so the meter averages more of it and the hotspot doesn't run to white. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="50", ClampMax="100"))
-	float MeterNearLowPercent = 96.f;   // 90 -> 96 (realism round 1): a person in the beam at 2 m is ~8% of the frame and burnt out
+	float MeterNearLowPercent = 93.f;   // 90 -> 96 (realism round 1): a person in the beam at 2 m is ~8% of the frame and burnt out
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="50", ClampMax="100"))
-	float MeterNearHighPercent = 99.5f;   // 98 -> 99.5 (realism round 1), same reason
+	float MeterNearHighPercent = 99.f;   // 98 -> 99.5 (realism round 1), same reason
 
 	/** Local highlight compression (engine local exposure; 1 = off, 0.8 = the project default). Tried for the
 	 *  weapon-light washout (2026-12-08): 0.5 stopped the hotspot clipping but turned a lit near wall nearly black
@@ -517,7 +517,7 @@ public:
 
 	/** The same for the shadows: below 1 lifts dark areas locally (black itself stays black). 0.8 = the project default. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="0.1", ClampMax="1"))
-	float WdrShadowContrast = 0.72f;
+	float WdrShadowContrast = 0.64f;
 
 	/** Local detail kept inside the compressed highlights (1 = as rendered). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="6 Exposure", meta=(ClampMin="0", ClampMax="4"))
@@ -560,7 +560,7 @@ public:
 
 	/** Lens-pass highlight push to white; kept low, as the footage pass compresses highlights (~0.2% clip). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="7 Sensor", meta=(ClampMin="0", ClampMax="1"))
-	float HighlightClip = 0.1f;   // 0.25 -> 0.1 (realism round 1): it pushed the weapon light's hotspot to a hard-edged white disc
+	float HighlightClip = 0.45f;   // 0.25 -> 0.1 (realism round 1): it pushed the weapon light's hotspot to a hard-edged white disc
 
 	/** 2026-12-09 (Jack's reference video: harder, greyer picture): 0.88 -> 0.8 and contrast 1.06 -> 1.12, checked
 	 *  against the real Axon mid-tones (median 67-85 of 255 on lit frames). Then (his side-by-side notes: cooler,
@@ -656,7 +656,7 @@ public:
 
 	/** Outer half-angle of the reflector spill, in degrees. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="10", ClampMax="89"))
-	float FlashlightSpillCone = 64.f;   // 36 -> 48 (2026-12-09, Jack's list 2); before that 29 -> 36, edge 4 -> 24 deg, spill 0.55 -> 0.35 (2026-12-09, Jack's notes: no hard cut-out circle)
+	float FlashlightSpillCone = 80.f;   // 64 -> 80 (round 3, E3-02: black beside the pool); 36 -> 48 (2026-12-09, Jack's list 2); before that 29 -> 36, edge 4 -> 24 deg, spill 0.55 -> 0.35 (2026-12-09, Jack's notes: no hard cut-out circle)
 
 	/** Angular width of the spill's feathered outer rim. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0.5", ClampMax="30"))
@@ -666,16 +666,21 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="8"))
 	float FlashlightBounce = 1.5f;
 
+	/** What the beam's lit patch gives back to the room, times the physical amount (reflectance x flux / pi): a shadowless
+	 *  half-space light on the surface the beam meets. Lumen alone left everything outside the pool black. 0 = off. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="10"))
+	float FlashlightRoomBounce = 7.f;
+
 	/** Candela mode (2026-12-09, Jack's list 2): the hotspot and the spill set directly in candela (0 = share FlashlightLumens by
 	 *  FlashlightSpillFraction instead). The spill's inner cone is FlashlightSpillInnerCone; it casts no shadows. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="200000"))
-	float FlashlightHotspotCandela = 7500.f;   // 11000 -> 7500 (realism round 1): with the lower spill, keeps the hotspot about 5x the spill
+	float FlashlightHotspotCandela = 5000.f;   // 7500 -> 5000 (round 3, E3-02); 11000 -> 7500 (realism round 1): with the lower spill, keeps the hotspot about 5x the spill
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="50000"))
-	float FlashlightSpillCandela = 1700.f;   // 2600 -> 1700 (realism round 1): the spill burnt the floor at the feet white
+	float FlashlightSpillCandela = 1500.f;   // 1700 -> 1500 (round 3, E3-02: wider, so less per degree); 2600 -> 1700 (realism round 1): the spill burnt the floor at the feet white
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon", meta=(ClampMin="0", ClampMax="80"))
-	float FlashlightSpillInnerCone = 8.f;
+	float FlashlightSpillInnerCone = 20.f;   // 8 -> 20 (round 3, E3-02)
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="8 Weapon")
 	bool bFlashlightSpillShadows = false;
@@ -1071,6 +1076,17 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
 	FRotator ReloadRotation = FRotator(15.f, -16.f, -30.f);   // muzzle 30 -> 15 deg up: pointed downrange-ish, not at the ceiling
+
+	/** Topping up a part-full gun: the gun's place against ReloadGrip and its barrel direction (it stays lower, flatter). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	FVector TacticalReloadGripOffset = FVector(-2.f, -1.f, -5.f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	FRotator TacticalReloadRotation = FRotator(6.f, -9.f, 24.f);
+
+	/** Draw and holster: where the hands meet, in front of the breastbone (body frame, cm, as the other grips). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun")
+	FVector DrawJoinGrip = FVector(43.f, 5.f, -19.f);
 
 	/** 0..1: how far the reload tucks the elbows down and in (the ChestAimElbowPole* values), so the forearms do
 	 *  not lie across the chest. */
@@ -1566,6 +1582,28 @@ public:
 	/** Sight view: the eye moves with the body too, this fraction of the chest camera's breathing, sway and flinch. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="19 Hold Shake", meta=(ClampMin="0", ClampMax="1.5"))
 	float SightViewHeadFollow = 0.6f;
+
+	/** Sight view: how much of the gun's lag behind a turn and its walking swing is left (1 = as in the chest view). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="18 Sight view", meta=(ClampMin="0", ClampMax="1"))
+	float SightViewLagScale = 0.4f;
+
+	/** Sight view: the hold sway, as a fraction of the aimed chest view's. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="18 Sight view", meta=(ClampMin="0", ClampMax="2"))
+	float SightViewSwayScale = 0.6f;
+
+	/** Sight view: the eye's own bob against the gun with the steps and the recoil, as a fraction. Small, or the post
+	 *  leaves the notch at every step. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="18 Sight view", meta=(ClampMin="0", ClampMax="1"))
+	float SightViewEyeBob = 0.08f;
+
+	/** The wearer's own view: no part of an arm comes nearer to the lens than this, cm (the elbow swings aside). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="40"))
+	float ArmLensClearanceCm = 17.f;
+
+	/** The wearer's own view: how much of an upward look the shoulders turn with, about the lens, so the arms come from
+	 *  the bottom of the picture as they do when level instead of across it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="11 Handgun", meta=(ClampMin="0", ClampMax="1"))
+	float ArmPitchFollow = 1.f;
 
 	/** Sight view: the head comes back with the recoil this fraction of the chest's push. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="19 Hold Shake", meta=(ClampMin="0", ClampMax="1.5"))

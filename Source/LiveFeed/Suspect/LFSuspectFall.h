@@ -48,6 +48,8 @@ public:
 
 private:
 	void SetBrake(USkeletalMeshComponent& Body, float Tone);
+	/** Gives the joints the reach of a limp man's: the asset's own hold an arm up in the air (P3-02). */
+	static void Loosen(USkeletalMeshComponent& Body);
 
 	float Age = 0.f;
 	float Quiet = 0.f;

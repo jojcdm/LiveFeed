@@ -285,6 +285,25 @@ WALL_H = NOISE + r"""
         float dx = (p.x - x0 + 0.25 * (v(float2(p.y * 0.3, a * 90.0)) - 0.5)) / (0.20 + 0.16 * t * t);
         return exp(-dx * dx) * smoothstep(0.0, 0.2, t) * (1.0 - smoothstep(0.94, 1.0, t));
     }
+    // How open a block's face is: a third nearly smooth, most ordinary, a few coarse (E3-06).
+    float coarse(float b) { return b < 0.34 ? 0.10 : (b < 0.86 ? 0.32 + 0.4 * h(float2(b * 91.0, 3.0)) : 1.0); }
+    // Round pinholes half filled with paint: one at most per cell, three sizes, in loose clusters. Depth in cm.
+    float pin(float2 p, float cs, float chance, float seed)
+    {
+        float2 c = floor(p / cs);
+        if (h(c + seed) > chance) return 0.0;
+        float k = h(c + seed + 4.7);
+        float r = cs * lerp(0.07, 0.21, k * k);
+        float2 q = p - (c + 0.27 + 0.46 * float2(h(c + seed + 1.3), h(c + seed + 2.9))) * cs;
+        q.x *= lerp(0.75, 1.3, h(c + seed + 8.8));
+        return r * 0.42 * (1.0 - smoothstep(0.35, 1.0, length(q) / r + 0.35 * (v(p * 7.0 + seed) - 0.5)));
+    }
+    float pins(float2 p, float b)
+    {
+        float g = coarse(b) * (0.35 + 1.3 * smoothstep(0.35, 0.75, v(p * 0.16 + b * 40.0)));
+        p += b * 317.0;
+        return max(pin(p, 0.95, 0.42 * g, 1.0), max(pin(p + 3.3, 1.7, 0.34 * g, 17.0), pin(p * float2(0.94, 1.04) + 7.1, 3.1, 0.20 * g, 31.0)));
+    }
     // Surface height, cm. Fine = how much of the small relief the pixel can still show.
     float H(float2 p, float Fine)
     {
@@ -294,7 +313,8 @@ WALL_H = NOISE + r"""
         float b = h(id + 11.3);
         float z = -0.42 * j + (b - 0.5) * 0.12 * (1.0 - j);
         z += 0.0035 * dot(p - (id + float2(0.5, 0.5)) * float2(40.64, 20.32), float2(h(id + 2.1) - 0.5, h(id + 5.9) - 0.5)) * (1.0 - j);
-        z += Fine * (0.045 * fb(p * 2.6) - 0.16 * smoothstep(0.70, 0.86, v(p * 1.7 + b * 60.0)) * (1.0 - 0.6 * j));
+        // The roller's stipple, the block's own soft sand grain under the paint, the pinholes.
+        z += Fine * (0.016 * v(p * 5.2) + (0.012 + 0.022 * coarse(b)) * fb(p * 1.5 + b * 60.0) - 1.15 * pins(p, b) * (1.0 - 0.7 * j));
         z += 0.13 * drip(p);
         return z;
     }
@@ -319,11 +339,16 @@ float edge = BandH + 0.5 * (n.v(float2(uv.x * 0.35, 4.0)) - 0.5);
 float band = 1.0 - smoothstep(-0.12 - px, 0.12 + px, uv.y - edge);
 float3 c = lerp(Upper, Lower, band);
 c *= lerp(1.0, dot(tex, 0.333) / max(dot(mean, 0.333), 0.02), Contrast);
-c *= 0.965 + 0.07 * n.h(id + 1.7);
+c *= 0.955 + 0.09 * n.h(id + 1.7);
+// Roller lanes: 23 cm wide, each lap a little denser at its edge; a few blocks touched up later in a near match.
+float lap = frac((uv.x + 3.0 * n.v(float2(uv.x * 0.02, uv.y * 0.01))) / 23.0);
+c *= 1.0 - 0.030 * exp(-pow((lap - 0.5) / 0.07, 2.0)) + 0.022 * (n.v(float2(uv.x * 0.9, uv.y * 0.05)) - 0.5);
+c *= lerp(1.0, 1.05, step(0.955, n.h(id + 44.0)) * smoothstep(0.30, 0.45, n.fb(uv * 0.11)));
 float lo = n.fb(uv * 0.012 + 3.0);
 c *= 0.90 + 0.20 * lo;
 // Dirt: in the joints and pores, rising from the floor, soot settling on the walls downrange.
-float dirt = 0.22 * j + Fine * 0.16 * smoothstep(0.70, 0.86, n.v(uv * 1.7 + n.h(id + 11.3) * 60.0));
+float pb = n.h(id + 11.3);
+float dirt = 0.22 * j + lerp(0.035 * n.coarse(pb), 0.55 * smoothstep(0.015, 0.10, n.pins(uv, pb)), Fine);
 dirt += 0.45 * exp(-max(uv.y - 10.0, 0.0) / (9.0 + 14.0 * n.v(float2(uv.x * 0.04, 1.0))));
 dirt += 0.16 * smoothstep(0.55, 0.85, n.fb(float2(uv.x * 0.06, uv.y * 0.011) + 9.0));   // old run marks
 c *= 1.0 - saturate(dirt);
@@ -344,7 +369,7 @@ if (sh < 0.30 && uv.y < 125.0)
 // Chips in the paint at the block edges, down to older coats.
 float chip = smoothstep(0.80, 0.84, n.fb(uv * 0.42 + 31.0)) * smoothstep(0.50, 0.62, n.fb(uv * 0.02 + 70.0));
 c = lerp(c, float3(0.33, 0.32, 0.30), chip * 0.75);
-float r = lerp(0.50, 0.60, lo) + 0.20 * j + 0.25 * chip + 0.10 * saturate(dirt) - 0.05 * band;
+float r = lerp(0.42, 0.56, lo) + 0.10 * n.coarse(pb) + 0.20 * j + 0.25 * chip + 0.10 * saturate(dirt) - 0.05 * band;
 return float4(max(c, 0.0), saturate(r));
 """
 
@@ -451,13 +476,19 @@ CEIL_H = NOISE + r"""
         float2 f = frac(q) * 60.0;
         return min(min(f.x, 60.0 - f.x), min(f.y, 60.0 - f.y));
     }
+    // Each tile is laid in one of four turns from its own part of the pattern. Fine pinholes, hairline fissures; the
+    // odd newer tile has pinholes only (E3-23).
     float pits(float2 p, float2 id)
     {
-        float2 q = h(id + 9.0) > 0.5 ? p.yx : p;
+        float t = floor(h(id + 9.0) * 4.0);
+        float2 q = t < 1.0 ? p : (t < 2.0 ? p.yx : (t < 3.0 ? -p : float2(-p.y, p.x)));
         q += h(id) * 300.0;
-        float worm = smoothstep(0.66, 0.80, v(float2(q.x * 0.55, q.y * 1.7) + 0.8 * v(q * 0.5)));
-        float pin = smoothstep(0.74, 0.84, v(q * 3.1));
-        return max(worm, 0.7 * pin);
+        float old = step(0.05, h(id + 7.0));
+        float2 w = q + 0.9 * float2(v(q * 0.9), v(q * 0.9 + 40.0));
+        float worm = smoothstep(0.74, 0.86, v(float2(w.x * 1.5, w.y * 5.2))) * smoothstep(0.30, 0.62, v(q * 0.35 + 5.0));
+        float2 c = floor(q / 0.8);
+        float pin = (1.0 - smoothstep(0.35, 1.0, length(frac(q / 0.8) - 0.3 - 0.4 * float2(h(c), h(c + 3.1))) / lerp(0.06, 0.17, h(c + 6.1)))) * step(h(c + 8.4), 0.6);
+        return max(worm * old, 0.8 * pin);
     }
     float H(float2 p, float Fine)
     {
@@ -466,8 +497,8 @@ CEIL_H = NOISE + r"""
         float tile = smoothstep(1.2, 1.5, d);
         // Seen from below: the grid stands proud, the tile sits back behind it, some a little crooked.
         float z = -0.7 * tile * (1.0 - 0.4 * smoothstep(1.5, 2.6, d));
-        z += tile * 0.010 * dot(frac(p / 60.0 + float2(0.0, 0.5)) - 0.5, float2(h(id + 2.0) - 0.5, h(id + 3.0) - 0.5)) * 60.0;
-        return z - tile * Fine * 0.12 * pits(p, id);
+        z += tile * (h(id + 15.0) > 0.93 ? 0.030 : 0.009) * dot(frac(p / 60.0 + float2(0.0, 0.5)) - 0.5, float2(h(id + 2.0) - 0.5, h(id + 3.0) - 0.5)) * 60.0;
+        return z - tile * Fine * 0.055 * pits(p, id);
     }
 };
 FRangeN n;
@@ -482,16 +513,21 @@ float d = n.edge(p, id);
 float tile = smoothstep(1.2 - 0.3 * px, 1.35 + 0.3 * px, d);
 float3 c = Color * (0.95 + 0.07 * n.h(id + 4.0)) * (0.97 + 0.06 * n.fb(p * 0.05));
 // The pits average out to a slightly darker tile with distance instead of shimmering.
-c *= 1.0 - lerp(0.07, 0.55 * n.pits(p, id), Fine);
+c *= 1.0 - lerp(0.045, 0.50 * n.pits(p, id), Fine);
 float a = n.h(id + 7.0);
-if (a > 0.955)      // an old leak: pale tan with a thin darker rim, not black
+if (a > 0.945)      // an old leak, never the same twice: from an edge, a corner or the middle, one to three tide lines, dark at the rim
 {
-    float2 q = (frac(p / 60.0 + float2(0.0, 0.5)) - 0.35 - 0.3 * float2(n.h(id + 1.0), n.h(id + 2.0))) * 60.0;
-    float r = length(q) / 17.0 + 0.8 * (n.fb(p * 0.09) - 0.5);
-    float ring = exp(-pow((r - 0.92) / 0.07, 2.0));
-    c *= lerp(1.0, float3(0.80, 0.70, 0.54), 0.45 * (1.0 - smoothstep(0.85, 1.0, r)) + 0.5 * ring);
+    float k = n.h(id + 23.0), k2 = n.h(id + 29.0);
+    float2 f = frac(p / 60.0 + float2(0.0, 0.5));
+    float2 at = k < 0.35 ? float2(k2, k < 0.18 ? 0.02 : 0.98) : (k < 0.65 ? float2(k < 0.5 ? 0.03 : 0.97, step(0.5, k2)) : 0.3 + 0.4 * float2(k2, n.h(id + 31.0)));
+    float2 q = (f - at) * 60.0 * float2(lerp(0.6, 1.5, k2), lerp(1.4, 0.7, n.h(id + 37.0)));
+    float r = length(q) / lerp(11.0, 34.0, n.h(id + 41.0)) + 1.1 * (n.fb(p * 0.07 + id * 3.0) - 0.5) + 0.22 * (n.v(p * 0.45) - 0.5);
+    float rim = exp(-pow((r - 0.93) / 0.045, 2.0)) + 0.6 * exp(-pow((r - 0.66) / 0.05, 2.0)) * step(0.3, k2) + 0.4 * exp(-pow((r - 0.42) / 0.06, 2.0)) * step(0.6, k2);
+    rim *= 0.45 + 0.8 * n.v(p * 0.11 + 9.0);
+    c *= lerp(1.0, float3(0.80, 0.69, 0.50), saturate(0.30 * (1.0 - smoothstep(0.80, 0.97, r)) * (0.5 + n.fb(p * 0.12)) + 0.75 * rim));
+    c *= 1.0 - 0.35 * smoothstep(0.62, 0.85, n.v(p * 0.9)) * (1.0 - smoothstep(0.2, 0.6, r)) * step(0.7, k);   // mould in the wettest part
 }
-else if (a < 0.05) { c *= 1.07; }   // replaced later: whiter than its neighbours
+else if (a < 0.05) { c *= 1.12; }   // replaced later: whiter than its neighbours
 c = lerp(Color * 1.04, c, tile);
 // The reveal: a thin shadow where the tile drops on to the bar.
 c *= 1.0 - 0.45 * exp(-pow((d - 1.55) / (0.28 + 0.4 * px), 2.0)) / (1.0 + 0.5 * px);

@@ -50,8 +50,50 @@ void FLFSuspectMind::Start(int32 Seed)
 	SurrenderAfter = Rng.FRandRange(0.7f, 1.6f);
 }
 
-void FLFSuspectMind::Hurt(const FVector& At, ELFWoundPlace Place, const FVector& Dir)
+void FLFSuspectMind::ChooseHolds()
 {
+	HoldWhich[0] = HoldWhich[1] = -1;
+	bHoldSecond[0] = bHoldSecond[1] = false;
+	// The latest wound first: it hurts most. An arm is held by the other hand, a leg by the hand on its side, the trunk by the
+	// nearer one with the other on top.
+	for (int32 i = Held.Num() - 1; i >= 0; --i)
+	{
+		const int32 Near = Held[i].At.X >= 0.f ? 0 : 1;
+		const int32 Want = Held[i].Place == ELFWoundPlace::Arm || Held[i].Place == ELFWoundPlace::Shoulder ? 1 - Near : Near;
+		const bool bEither = Held[i].Place == ELFWoundPlace::Gut || Held[i].Place == ELFWoundPlace::Chest || Held[i].Place == ELFWoundPlace::Head;
+		for (const int32 h : { Want, 1 - Want })
+		{
+			if ((h == Want || bEither) && HoldWhich[h] < 0 && ArmLimp[h] < 0.5f)
+			{
+				HoldWhich[h] = i;
+				break;
+			}
+		}
+	}
+	// A hand with nothing to hold goes on top of the one that does, if it is the trunk or a leg.
+	for (int32 h = 0; h < 2; ++h)
+	{
+		const int32 i = HoldWhich[1 - h];
+		if (HoldWhich[h] < 0 && ArmLimp[h] < 0.5f && i >= 0 && Held[i].Place != ELFWoundPlace::Arm && Held[i].Place != ELFWoundPlace::Shoulder)
+		{
+			HoldWhich[h] = i;
+			bHoldSecond[h] = true;
+		}
+	}
+}
+
+void FLFSuspectMind::Hurt(const FVector& At, ELFWoundPlace Place, const FVector& Dir, bool bForearm)
+{
+	if (Held.Num() == 4)
+	{
+		Held.RemoveAt(0);
+	}
+	FHurtAt New;
+	New.Place = Place;
+	New.At = At;
+	New.bForearm = bForearm;
+	Held.Add(New);
+	TrunkHits += Place == ELFWoundPlace::Leg || Place == ELFWoundPlace::Arm ? 0 : 1;
 	Wound = At;
 	HitAt = Place;
 	HurtLeft = 1.e6f;   // nobody goes back to standing about with a bullet in him
@@ -73,16 +115,13 @@ void FLFSuspectMind::Hurt(const FVector& At, ELFWoundPlace Place, const FVector&
 	case ELFWoundPlace::Arm:
 		TwistE.V += Turned * 5.f;
 		JoltSide.V += (Hs == 0 ? 1.f : -1.f) * 2.f;
-		ArmLimp[Hs] = 1.f;
+		ArmLimp[Hs] = bForearm ? FMath::Max(ArmLimp[Hs], 0.3f) : 1.f;   // a shot forearm is drawn in to the belly, an upper arm hangs
 		break;
 	case ELFWoundPlace::Leg:
 		LegHurt[Hs] = 1.f;
 		Buckle.V += 14.f;
 		JoltBend.V += 3.f;
-		if (LegHurt[1 - Hs] > 0.5f || Rng.FRand() < 0.35f)
-		{
-			KneelFor = FMath::Max(KneelFor, Rng.FRandRange(2.5f, 5.f));   // it doesn't hold him
-		}
+		KneelFor = FMath::Max(KneelFor, Rng.FRandRange(0.45f, 0.7f));   // it gives way, he is nearly down on it, and pushes himself up again
 		break;
 	case ELFWoundPlace::Gut:
 		JoltBend.V += 7.f;
@@ -94,7 +133,22 @@ void FLFSuspectMind::Hurt(const FVector& At, ELFWoundPlace Place, const FVector&
 		Buckle.V += 5.f;
 		break;
 	}
-	WalkFor = Place == ELFWoundPlace::Gut ? 0.8f : Rng.FRandRange(2.2f, 3.6f);   // away from where it came from
+	WalkFor = Place == ELFWoundPlace::Gut ? 0.8f : Place == ELFWoundPlace::Leg ? Rng.FRandRange(5.5f, 8.f) : Rng.FRandRange(2.2f, 3.6f);   // away from where it came from
+	if (Hits == 1)
+	{
+		Veer = Rng.FRandRange(-0.45f, 0.45f);
+		bGivesUp = Rng.FRand() < 0.6f;
+	}
+	// Both legs shot: nothing left to stand on. Two in the trunk, or three anywhere, and he stays down too.
+	if (LegHurt[0] > 0.5f && LegHurt[1] > 0.5f)
+	{
+		Level = 2;
+	}
+	else if (TrunkHits >= 2 || Hits >= 3)
+	{
+		Level = FMath::Max(Level, 1);
+	}
+	ChooseHolds();
 }
 
 void FLFSuspectMind::Scare(float Amount)
@@ -153,6 +207,7 @@ void FLFSuspectMind::Tick(float Dt, const FLFSuspectSenses& S)
 		NextShift = Rng.FRandRange(3.5f, 9.f);
 	}
 	const float Still = 1.f - 0.6f * UpL.X;
+	UpFor = UpL.X > 0.5f ? UpFor + Dt : FMath::Max(UpFor - 3.f * Dt, 0.f);
 	// Off a hurt leg and onto the other one, for good.
 	const float Off = LegHurt[1] - LegHurt[0];   // + = the weight goes to his left
 	const float Sh = Shift.To(FMath::Abs(Off) > 0.3f ? Off * 1.5f : ShiftTarget, 2.4f, Dt);
@@ -163,9 +218,15 @@ void FLFSuspectMind::Tick(float Dt, const FLFSuspectSenses& S)
 	const bool bChest = HitAt == ELFWoundPlace::Chest || HitAt == ELFWoundPlace::Head, bGut = HitAt == ELFWoundPlace::Gut;
 	const bool bLeg = HitAt == ELFWoundPlace::Leg, bArm = HitAt == ELFWoundPlace::Arm || HitAt == ELFWoundPlace::Shoulder;
 	const float Tired = SagE.To(bHurt ? Weak : 0.f, 1.5f, Dt);
-	const bool bKneel = bHurt && (KneelFor > 0.f || Weak > 0.45f || (bChest && Hits > 1 && HurtFor > 0.7f));
-	const float Kn = Kneel.To(bKneel && HurtFor > 0.25f ? 1.f : 0.f, bKneel ? 7.f : 3.f, Dt);
+	if (bHurt)
+	{
+		Level = FMath::Max(Level, Weak > 0.74f ? 2 : Weak > 0.45f ? 1 : 0);
+	}
+	// Down is down: only the one time a leg gives way does he push himself up again, slowly.
+	const bool bKneel = bHurt && (KneelFor > 0.f || Level > 0);
+	const float Kn = Kneel.To(Level > 0 ? 1.f : bKneel ? 0.85f : 0.f, bKneel ? 8.f : 2.6f, Dt);
 	Pose.Kneel = FMath::Clamp(Kn, 0.f, 1.f);
+	Pose.Sit = FMath::Clamp(Sit.To(Level > 1 && Kn > 0.6f ? 1.f : 0.f, 4.5f, Dt), 0.f, 1.f);
 	if (Kn < 0.05f)
 	{
 		Pose.KneelSide = LegHurt[0] > LegHurt[1] ? 0 : LegHurt[1] > LegHurt[0] ? 1 : (Wound.X >= 0.f ? 0 : 1);
@@ -183,23 +244,66 @@ void FLFSuspectMind::Tick(float Dt, const FLFSuspectSenses& S)
 		-FMath::Abs(Sh) * 0.5f - 0.8f - 4.5f * Fl - 8.f * Sag - 11.f * Bk - 15.f * Dk + Steps.Z - 2.f * Tired * (1.f + FMath::Sin(Rock * 2.f)));
 
 	// The trunk: leans away from the light, folds over a wound.
-	const float Fold = !bHurt ? 0.f : bGut ? 0.74f : bChest ? 0.36f : bLeg ? (Wound.Z < 80.f ? 0.62f : 0.46f) : 0.20f;
+	// Upright again after the first shock when he has to walk; never straighter than the worst wound so far lets him.
+	const float Walking = bHobble ? 1.f : 0.f;
+	float Fold = !bHurt ? 0.f : bGut ? 0.74f : bChest ? 0.36f : bLeg ? FMath::Lerp(Wound.Z < 80.f ? 0.62f : 0.46f, 0.26f, Walking) : 0.20f;
+	if (bHurt && !bLeg)
+	{
+		FoldMost = FMath::Max(FoldMost, Fold);
+	}
+	Fold = FMath::Max(Fold + (bHurt ? LeanTo : 0.f), FMath::Min(FoldMost, 0.6f)) + 0.22f * Pose.Sit;
 	const float Late = !bHurt ? 0.f : 0.25f * Tired + 0.05f * Rocking;
 	Pose.Bend = Bend.To(bHurt ? Fold + Late : bShield ? -0.07f : bUp ? -0.03f : 0.f, bHurt ? 7.f : 4.f, Dt) + 0.16f * Fl + 0.012f * Noise(0.3f, 3.f)
 		+ JoltBend.To(0.f, 9.f, Dt) + 0.42f * Dk - 0.12f * Pose.Kneel;
 	Pose.SideBend = Side.To(bHurt ? FMath::Clamp(Wound.X * 0.012f, -0.2f, 0.2f) : 0.f, 5.f, Dt) + 0.01f * Noise(0.27f, 4.f) - 0.012f * Sh
-		+ JoltSide.To(0.f, 8.f, Dt) + 0.03f * Rocking * (bHurt ? 1.f : 0.f);
+		+ JoltSide.To(0.f, 8.f, Dt) + 0.03f * Rocking * (bHurt ? 1.f : 0.f)
+		+ FMath::Clamp(float(Steps.X) * 0.028f, -0.26f, 0.26f)      // he throws his trunk over the leg he stands on
+		+ 0.16f * Pose.Sit * (Pose.KneelSide == 0 ? 1.f : -1.f);
 
 	// Where he would go: away from the officer after a hit, for a few steps, as long as he can stand.
 	Wish = FVector::ZeroVector;
-	if (bHurt && WalkFor > 0.f && HurtFor > 0.45f && Pose.Kneel < 0.1f && S.bOfficer)
+	bHobble = false;
+	if (bHurt && Level == 0 && HurtFor > 0.45f && Pose.Kneel < 0.45f)
 	{
-		const float Pace = 42.f * (1.f - 0.6f * Weak) * (1.f - 0.45f * FMath::Max(LegHurt[0], LegHurt[1]));
-		Wish = -FVector(S.OfficerEyes.X, S.OfficerEyes.Y, 0.f).GetSafeNormal() * Pace;
+		const bool bLame = FMath::Max(LegHurt[0], LegHurt[1]) > 0.5f;
+		const FVector Off3 = S.bOfficer ? -FVector(S.OfficerEyes.X, S.OfficerEyes.Y, 0.f).GetSafeNormal() : FVector(0.f, -1.f, 0.f);
+		const FVector To = FVector(SupportAt.X, SupportAt.Y, 0.f);
+		const bool bThere = bSupport && To.Size() < 48.f;
+		if (bLame && WalkFor > 0.f && !bThere)
+		{
+			// To the nearest thing that will hold him up, or just away from the gun.
+			Wish = (bSupport ? To.GetSafeNormal() : FQuat(FVector::UpVector, Veer).RotateVector(Off3)) * 62.f * (1.f - 0.6f * Weak);
+			bHobble = true;
+		}
+		else if (!bLame && WalkFor > 0.f && S.bOfficer)
+		{
+			Wish = Off3 * 42.f * (1.f - 0.6f * Weak);
+		}
+		else if (bLame && WalkFor <= 0.f && !bThere && bGivesUp)
+		{
+			Level = 1;   // the leg has had enough, and there is nothing to hold on to
+		}
 	}
 	else if (!bHurt && Duck > 0.2f && S.bOfficer)
 	{
 		Wish = -FVector(S.OfficerEyes.X, S.OfficerEyes.Y, 0.f).GetSafeNormal() * 55.f * Dk;   // a step back from it
+	}
+	else if (!bHurt)
+	{
+		// Nobody stands on the same two spots: now and then a foot is put somewhere else.
+		FidgetAt -= Dt;
+		FidgetFor -= Dt;
+		if (FidgetAt <= 0.f)
+		{
+			FidgetAt = Rng.FRandRange(3.f, 8.f);
+			FidgetFor = Rng.FRandRange(0.35f, 0.6f);
+			const float Way = Rng.FRandRange(-1.f, 1.f);
+			FidgetDir = FVector(Way > 0.f ? 1.f : -1.f, Rng.FRandRange(-0.8f, 0.5f), 0.f);
+		}
+		if (FidgetFor > 0.f)
+		{
+			Wish = FidgetDir * 24.f;
+		}
 	}
 
 	// The look: at the officer's face; the eyes lead, the head follows, the chest comes round last.
@@ -243,16 +347,10 @@ void FLFSuspectMind::Tick(float Dt, const FLFSuspectSenses& S)
 	Lids = FMath::Clamp(FMath::Max(Blink, FMath::Min(Squint, 1.f) * 0.5f + Fl * 0.7f + 0.35f * Tired), 0.f, 1.f);
 
 	// The arms. Each posture has its own ease; the second hand comes up a moment after the first.
-	// Hurt, with the gun still on him, he shows the hand he can spare.
-	const bool bSpare = bHurt && HurtFor > 2.f && AimedFor > SurrenderAfter && Weak < 0.5f && (bArm || bLeg);
-	const float NearSide = FMath::Abs(Wound.X) < 4.f ? 1.f : FMath::Sign(Wound.X);
-	const bool bOneHand = bArm || bLeg;
-	const float HolderL = bArm ? (NearSide > 0.f ? 0.f : 1.f) : (NearSide > 0.f ? 1.f : (bOneHand ? 0.f : 0.75f));   // who holds the wound
-	const float HolderR = bArm ? (NearSide > 0.f ? 1.f : 0.f) : (NearSide > 0.f ? (bOneHand ? 0.f : 0.75f) : 1.f);
 	const float First = AimedFor - SurrenderAfter;
 	const bool bBoth = !bUp || !S.bGunOnHim || First > 0.16f;   // the gun leaving him must not drop the second hand early
-	const float WantR = bUp ? (ShieldHand > 0.f || bBoth ? 1.f : 0.f) : bSpare && HolderR < 0.1f ? 1.f : 0.f;
-	const float WantL = bUp ? (ShieldHand < 0.f || bBoth ? 1.f : 0.f) : bSpare && HolderL < 0.1f ? 1.f : 0.f;
+	const float WantR = bUp ? (ShieldHand > 0.f || bBoth ? 1.f : 0.f) : 0.f;
+	const float WantL = bUp ? (ShieldHand < 0.f || bBoth ? 1.f : 0.f) : 0.f;
 	UpR.To(WantR * (1.f - ArmLimp[1]), WantR > 0.f ? 6.2f : bHurt ? 9.f : 3.5f, Dt);
 	UpL.To(WantL * (1.f - ArmLimp[0]), WantL > 0.f ? 5.6f : bHurt ? 9.f : 3.2f, Dt);
 	LimpL.To(ArmLimp[0], 11.f, Dt);
@@ -265,6 +363,7 @@ void FLFSuspectMind::Tick(float Dt, const FLFSuspectSenses& S)
 	const FVector Body = Pose.Hips;
 	const FVector Over(0.f, Pose.Bend * 40.f, -Pose.Bend * 12.f);   // the shoulders carried forward by the bend
 	FArmSum L, R;
+	float Short = -20.f;   // what a hand lacks to get at a shot thigh: he stoops until it does
 	for (int32 i = 0; i < 2; ++i)
 	{
 		const float Sd = i == 0 ? 1.f : -1.f;   // his left is +X
@@ -273,7 +372,9 @@ void FLFSuspectMind::Tick(float Dt, const FLFSuspectSenses& S)
 		const FVector Shake = FVector(Noise(0.55f, Ch), Noise(0.5f, Ch + 1.f), Noise(0.6f, Ch + 2.f)) * 1.8f + FVector(Noise(4.5f, Ch + 3.f), 0.f, Noise(5.f, Ch + 4.f)) * 0.35f;
 		// Hands up: open palms beside the head, elbows low and out. One hand a little higher than the other.
 		const float Up = i == 0 ? UpL.X : UpR.X;
-		A.Add(Up, FVector(Sd * 33.f, 19.f, i == 0 ? 163.f : 167.f) + Shake + Body + Over, FVector(Sd * 0.22f, 0.10f, 1.f), FVector(-Sd * 0.12f, 1.f, 0.08f),
+		// Raised arms get heavy: each sinks on its own and is put up again.
+		const float Heavy = FMath::Clamp((UpFor - 2.f) / 6.f, 0.f, 1.f) * 17.f * FMath::Clamp(0.45f + 1.1f * Noise(0.13f, Ch + 6.f), 0.f, 1.f);
+		A.Add(Up, FVector(Sd * (33.f + Heavy * 0.2f), 19.f + Heavy * 0.35f, (i == 0 ? 163.f : 167.f) - Heavy) + Shake + Body + Over, FVector(Sd * 0.22f, 0.10f, 1.f), FVector(-Sd * 0.12f, 1.f, 0.08f),
 			FVector(Sd * 46.f, 2.f, 112.f) + Body, 0.85f);
 		// One hand up against the light, between it and the eyes; the other stays down.
 		if (ShieldHand * Sd < 0.f)
@@ -284,34 +385,138 @@ void FLFSuspectMind::Tick(float Dt, const FLFSuspectSenses& S)
 		const float Good = 1.f - (i == 0 ? LimpL.X : LimpR.X);
 		// Ducking: both hands come up round the head.
 		A.Add(Dk * (1.f - Up) * Good, FVector(Sd * 13.f, 24.f, 158.f) + Body + Over + Shake, FVector(-Sd * 0.35f, 0.1f, 1.f), FVector(-Sd * 0.5f, 0.75f, 0.f), FVector(Sd * 34.f, 24.f, 122.f) + Body, 0.5f);
-		// Over the wound: on the trunk both hands, the nearer one on it; an arm is held by the other hand; a leg by the hand above it.
-		const float Holds = i == 0 ? HolderL : HolderR;
-		const bool bNear = Holds > 0.9f;
-		FVector W;
-		if (bArm)
+		// Over the wound: the hand goes to where it is now, lies on it, follows it, and slides off as he weakens.
+		const FVector Shoulder = Now.bValid ? Now.Shoulder[i] : FVector(Sd * 17.f, 50.f * FMath::Sin(Pose.Bend), 144.f - 50.f * (1.f - FMath::Cos(Pose.Bend)) - Sd * 17.f * Pose.SideBend * (bHurt ? 1.f : 0.f)) + Body;
+		const FVector Waist = Now.bValid ? (Now.Hip[0] + Now.Hip[1]) * 0.5 : FVector(0.f, 0.f, 96.f) + Body;
+		FHand& Hd = Hands[i];
+		const float Limp = i == 0 ? LimpL.X : LimpR.X;
+		const bool bOwnForearm = ArmLimp[i] > 0.2f && ArmLimp[i] < 0.5f;
+		const float LetGo = 1.f - FMath::SmoothStep(0.52f, 0.86f, Weak);
+		FVector At = FVector::ZeroVector;
+		float Want = 0.f;
+		const int32 h = HoldWhich[i];
+		const bool bSecond = bHoldSecond[i];
+		if (bHurt && Held.IsValidIndex(h))
 		{
-			// The hurt arm hangs at his side: where its wound is now.
-			W = FVector(NearSide * 21.f, 12.f, FMath::Clamp(Wound.Z, 106.f, 140.f));
+			const FHurtAt& H = Held[h];
+			const bool bOnLeg = H.Place == ELFWoundPlace::Leg, bOnArm = H.Place == ELFWoundPlace::Arm || H.Place == ELFWoundPlace::Shoulder;
+			const bool bOtherFore = bOnArm && H.bForearm;
+			const FVector Spot = Now.bValid ? Now.Wound[h] : H.At + (bOnLeg ? Body * FMath::Clamp(H.At.Z / 94.f, 0.f, 1.f) : Body + Over * (bOnArm ? 0.1f : 0.5f));   // the foot stays where it is, the thigh goes half the way
+			// Which way the body faces there; shot from behind he can only get at the side of it.
+			FVector Face = Now.bValid ? Now.WoundOut[h] : FVector(0.f, 1.f, 0.f);
+			if (bOnArm)
+			{
+				Face = FVector(H.At.X >= 0.f ? 0.75f : -0.75f, 0.65f, 0.f);
+			}
+			Face.Y = FMath::Max(Face.Y, 0.15);
+			Face = Face.GetSafeNormal(UE_SMALL_NUMBER, FVector::RightVector);
+			FVector Run = bOnLeg || bOnArm ? Spot - Shoulder : FVector(-Sd, 0.2f, 0.15f);
+			Run = FVector::VectorPlaneProject(Run, Face).GetSafeNormal(UE_SMALL_NUMBER, FVector(-Sd, 0.f, 0.f));
+			// The wrist: a palm's length back from the wound, a cloth's and a hand's thickness off it.
+			At = Spot + Face * (bOnArm ? 4.f : 5.5f) - Run * 8.f;
+			if (bSecond)
+			{
+				At += FVector(Sd * 3.f, 2.5f, bOnLeg ? 7.f : -5.f);
+			}
+			Want = 1.f;
+			const float Arm = 53.f;
+			if (bOnLeg && !bSecond)
+			{
+				const FVector Aim = H.At.Z > 58.f ? At : At + FVector(0.f, 0.f, 66.f - H.At.Z);
+				Short = float(FVector::Dist(Aim, Shoulder)) - Arm + 3.f;
+			}
+			if (bOnLeg && FVector::Dist(At, Shoulder) > Arm)
+			{
+				// Out of reach below the knee: he props himself on that thigh instead.
+				const int32 Lg = H.At.X >= 0.f ? 0 : 1;
+				const FVector Hip = Now.bValid ? Now.Hip[Lg] : FVector(Lg == 0 ? 10.f : -10.f, 0.f, 94.f) + Body, Knee = Now.bValid ? Now.Knee[Lg] : FVector(Lg == 0 ? 11.f : -11.f, 4.f, 52.f) + Body;
+				const FVector Front = FVector::VectorPlaneProject(FVector::RightVector, (Knee - Hip).GetSafeNormal()).GetSafeNormal(UE_SMALL_NUMBER, FVector::RightVector);
+				Want = 0.f;
+				for (float T2 = 0.8f; T2 > 0.25f; T2 -= 0.06f)
+				{
+					const FVector P = FMath::Lerp(Hip, Knee, T2) + Front * 10.f;
+					if (FVector::Dist(P, Shoulder) < Arm)
+					{
+						At = P;
+						Face = Front;
+						Want = bSecond ? 0.f : 1.f;
+						break;
+					}
+				}
+			}
+			// Never through the chest, round the back or past the other side of him.
+			const float Past = float(-Sd * (At.X - Waist.X));
+			if (At.Y < Waist.Y - 6.f || Past > (bOnArm ? 34.f : 20.f) || FVector::Dist(At, Shoulder) > Arm + 5.f)
+			{
+				Want = 0.f;
+			}
+			if (bSecond && (HurtFor > 1.6f && bOnLeg))
+			{
+				Want = 0.f;   // after the first shock one hand does
+			}
+			if (bOtherFore)
+			{
+				Run = FVector(-Sd, 0.1f, 0.35f);
+			}
+			if (Want > 0.f)
+			{
+				const float Near = Hd.bSet ? FMath::Min(Dt * 10.f, 1.f) : 1.f;
+				Hd.Fingers = FMath::Lerp(Hd.Fingers, Run, Near).GetSafeNormal(UE_SMALL_NUMBER, Run);
+				Hd.Palm = FMath::Lerp(Hd.Palm, -Face, Near).GetSafeNormal(UE_SMALL_NUMBER, -Face);
+			}
 		}
-		else if (bLeg)
+		if (bHurt && bOwnForearm)
 		{
-			W = FVector(FMath::Clamp(Wound.X, -20.f, 20.f) + NearSide * 2.f, FMath::Clamp(Wound.Y, 2.f, 12.f) + 8.f + 22.f * Pose.Kneel, FMath::Clamp(Wound.Z, 62.f, 96.f));
+			// His own shot forearm, held in against the belly.
+			At = Waist + FVector(Sd * 3.f, 21.f, 20.f);
+			Want = 1.f;
+			Hd.Fingers = FVector(-Sd, 0.25f, 0.05f).GetSafeNormal();
+			Hd.Palm = FVector(0.f, -1.f, 0.1f).GetSafeNormal();
+		}
+		if (Want > 0.f)
+		{
+			if (!Hd.bSet)
+			{
+				Hd.X.X = At.X; Hd.Y.X = At.Y; Hd.Z.X = At.Z;
+				Hd.bSet = true;
+			}
+			At = FVector(Hd.X.To(At.X, 18.f, Dt), Hd.Y.To(At.Y, 18.f, Dt), Hd.Z.To(At.Z, 18.f, Dt));
 		}
 		else
 		{
-			W = FVector(FMath::Clamp(Wound.X, -20.f, 20.f), FMath::Clamp(Wound.Y, 8.f, 14.f) + 5.f, FMath::Clamp(Wound.Z, 98.f, 138.f));
+			At = FVector(Hd.X.X, Hd.Y.X, Hd.Z.X);
 		}
-		const FVector Carry = bLeg ? Over * 0.1f : bArm ? Over * 0.8f : Over * 0.5f;
-		const float KneelDrop = bLeg ? -20.f * Pose.Kneel : -44.f * Pose.Kneel;   // the trunk comes down with him
-		const FVector At = W + (bNear ? FVector::ZeroVector : FVector(Sd * 7.f, 3.f, -6.f)) + Body + Carry + Shake * 0.4f + FVector(0.f, 0.f, KneelDrop);
-		A.Add(Clutch.X * Holds * Good * (1.f - Up), At, bLeg ? FVector(-Sd * 0.45f, 0.35f, -0.8f) : FVector(-Sd * 1.f, 0.15f, 0.25f),
-			bArm ? FVector(NearSide, -0.35f, 0.f) : FVector(0.f, -1.f, 0.1f), FVector(Sd * 42.f, 4.f, 104.f + KneelDrop) + Body, 0.35f);
-		// Down on a knee: a free hand props him on the knee that is up.
-		if (Holds < 0.1f && Pose.Kneel > 0.01f)
+		const float Grip = FMath::Clamp(Hd.Grip.To(Want * LetGo * (bSecond ? 0.9f : 1.f), Want > 0.f ? 8.5f : 4.f, Dt), 0.f, 1.f);
+		const float Free = (1.f - Up) * (bOwnForearm ? 1.f : Good);
+		A.Add(Grip * Free, At + Shake * 0.3f, Hd.Fingers, Hd.Palm, Shoulder + FVector(Sd * 26.f, -10.f, -30.f), 0.35f);
+		const float Spare = (1.f - Grip) * Free * (Limp < 0.2f ? 1.f : 0.f);
+		// Hobbling, the free arm goes out for balance; at a wall it goes against it.
+		const float SideOfWall = float(SupportAt.X) * Sd;
+		const bool bAtWall = bHurt && bSupport && Level == 0 && SupportAt.Size2D() < 78.f && (SideOfWall > 4.f || (FMath::Abs(SupportAt.X) <= 4.f && i == 1));
+		const float Br = i == 0 ? Brace.To(bHurt && bSupport && Level == 0 && SupportAt.Size2D() < 78.f ? 1.f : 0.f, 5.f, Dt) : Brace.X;
+		const float Ba = i == 0 ? Balance.To(bHobble ? 1.f : 0.f, 5.f, Dt) : Balance.X;
+		if (bAtWall)
 		{
-			A.Add(Pose.Kneel * Good * (1.f - Up), FVector(Sd * 13.f, 40.f, 58.f), FVector(-Sd * 0.5f, 0.8f, -0.4f), FVector(0.f, -0.2f, -1.f), FVector(Sd * 46.f, 6.f, 72.f), 0.4f);
+			const FVector P = FVector(SupportAt.X, SupportAt.Y, Shoulder.Z - 12.f) + SupportOut * 3.f;
+			if (FVector::Dist(P, Shoulder) < 56.f)
+			{
+				A.Add(Br * Spare, P, FVector(0.f, 0.15f, 1.f), -SupportOut, Shoulder + FVector(Sd * 20.f, -8.f, -30.f), 0.8f);
+			}
+		}
+		else if (Level == 0)
+		{
+			A.Add(Ba * Spare * 0.8f, Shoulder + FVector(Sd * 24.f, 12.f + float(Steps.X) * Sd * 1.2f, -40.f + float(Steps.X) * Sd * 1.5f), FVector(Sd * 0.5f, 0.5f, -0.6f), FVector(0.f, -0.2f, -1.f),
+				Shoulder + FVector(Sd * 26.f, -14.f, -24.f), 0.6f);
+		}
+		// Down: a free hand props him, on the knee that is up or, sitting, on the floor beside him. It slides away as he fades.
+		if (Pose.Kneel > 0.01f)
+		{
+			const FVector OnKnee(Sd * 13.f, 36.f, 58.f), OnFloor(Shoulder.X + Sd * 12.f, FMath::Max(Shoulder.Y + 8.f, 24.f), 9.f);
+			A.Add(Pose.Kneel * Spare * LetGo, FMath::Lerp(OnKnee, OnFloor, Pose.Sit), FMath::Lerp(FVector(-Sd * 0.5f, 0.8f, -0.4f), FVector(Sd * 0.3f, 1.f, -0.1f), Pose.Sit), FVector(0.f, -0.1f, -1.f),
+				Shoulder + FVector(Sd * 26.f, -12.f, -26.f), 0.6f);
 		}
 	}
+	LeanTo = FMath::Clamp(LeanTo + FMath::Clamp(Short, -10.f, 10.f) * 0.09f * Dt, 0.f, 0.48f);
 	L.Out(Pose.ArmL);
 	R.Out(Pose.ArmR);
 	Pose.ArmL.Hang = FMath::Clamp(LimpL.X, 0.f, 1.f);

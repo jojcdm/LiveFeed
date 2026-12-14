@@ -106,12 +106,13 @@ def cloth_material(name, n_tex, m_tex, twill, color, tu, tv):
     uv = node(mat, EX.MaterialExpressionTextureCoordinate, -1200, 0)
     uvt = node(mat, EX.MaterialExpressionTextureCoordinate, -1200, 300, u_tiling=tu, v_tiling=tv)
     a, m, d = sample(mat, "Folds", n_tex, True, uv, -900, 0), sample(mat, "Mask", m_tex, False, uv, -900, 250), sample(mat, "Twill", twill, True, uvt, -900, 500)
-    n = custom(mat, HLSL_N, {"A": a, "D": d, "Fold": scalar(mat, "FoldStrength", 0.55, -900, 750), "Weave": scalar(mat, "WeaveStrength", 0.35, -900, 820)}, F3, -500, 400, "Normal")
+    n = custom(mat, HLSL_N, {"A": a, "D": d, "Fold": scalar(mat, "FoldStrength", 0.55, -900, 750), "Weave": scalar(mat, "WeaveStrength", 0.7, -900, 820)}, F3, -500, 400, "Normal")
     MEL.connect_material_property(n, "", P.MP_NORMAL)
-    col = custom(mat, "return C.rgb * lerp(0.7, 1.0, M.r) * (1.0 + 0.2 * M.g);", {"C": vector(mat, "Color", color, -900, -200), "M": m}, F3, -500, 0, "Colour")
+    col = custom(mat, "float w = saturate(0.5 + 0.9 * (T.x + T.y)); return C.rgb * lerp(0.6, 1.0, M.r) * (1.0 + 0.35 * M.g) * lerp(0.72, 1.28, w) + M.b * float3(0.05, 0.055, 0.068);",
+                 {"C": vector(mat, "Color", color, -900, -200), "M": m, "T": d}, F3, -500, 0, "Colour")
     MEL.connect_material_property(col, "", P.MP_BASE_COLOR)
-    MEL.connect_material_property(scalar(mat, "Roughness", 0.82, -500, 200), "", P.MP_ROUGHNESS)
-    MEL.connect_material_property(scalar(mat, "Specular", 0.3, -500, 260), "", P.MP_SPECULAR)
+    MEL.connect_material_property(scalar(mat, "Roughness", 0.93, -500, 200), "", P.MP_ROUGHNESS)
+    MEL.connect_material_property(scalar(mat, "Specular", 0.2, -500, 260), "", P.MP_SPECULAR)
     MEL.connect_material_property(custom(mat, "return M.r;", {"M": m}, F1, -500, 320, "Cavity"), "", P.MP_AMBIENT_OCCLUSION)
     return done(mat)
 

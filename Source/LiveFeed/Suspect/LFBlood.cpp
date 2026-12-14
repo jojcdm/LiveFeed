@@ -15,7 +15,7 @@ static TAutoConsoleVariable<float> CVarBlood(TEXT("lf.Blood"), 1.f, TEXT("How mu
 namespace LFBlood
 {
 	const TCHAR* Dir = TEXT("/Game/LiveFeed/Blood/");
-	constexpr int32 MaxSpots = 1600;
+	constexpr int32 MaxSpots = 2600;
 	constexpr int32 MaxSplashes = 14;
 	constexpr int32 MaxSmears = 40;
 	constexpr int32 MaxPools = 14;
@@ -38,25 +38,28 @@ void FLFBloodSim::Ropes(const FVector& Pos, const FVector& Dir, int32 Count, flo
 		const FVector V = Rng.VRandCone(D, FMath::DegreesToRadians(ConeDeg));
 		// Few fast ones, many slower: the fast ones carry furthest.
 		const float Speed = FMath::Lerp(SpeedMin, SpeedMax, FMath::Pow(Rng.FRand(), 1.6f));
-		const int32 N = Rng.RandRange(5, 11);
-		const float Tail = Rng.FRandRange(0.35f, 0.65f);   // the tail leaves at this share of the front's speed
+		const int32 N = Rng.RandRange(7, 15);
+		const float Tail = Rng.FRandRange(0.30f, 0.62f);   // the tail leaves at this share of the front's speed
+		// Its line is straight or bent one way, once: every point is on its own smooth arc, so nothing can curl.
 		const FVector Side = FVector::CrossProduct(V, Rng.VRand()).GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector);
-		const FVector Side2 = FVector::CrossProduct(V, Side);
-		const float Wave = Rng.FRandRange(0.f, UE_TWO_PI), Twist = Rng.FRandRange(0.6f, 1.6f), Sway = Speed * Rng.FRandRange(0.02f, 0.07f);
+		const float Bow = Speed * Rng.FRandRange(0.f, 0.16f);
+		const float Fat = Thick * FMath::Lerp(0.55f, 1.7f, FMath::Square(Rng.FRand())), Holds = Rng.FRandRange(0.06f, 0.17f);
 		for (int32 i = 0; i < N; ++i)
 		{
 			const float A = float(i) / float(N - 1);   // 0 = the front
 			FBead B;
-			B.Vel = V * (Speed * FMath::Lerp(1.f, Tail, A)) + Side * (FMath::Sin(Wave + i * Twist) * Sway) + Side2 * (FMath::Cos(Wave * 1.7f + i * Twist * 0.8f) * Sway * 0.7f);
-			B.Pos = Pos + V * (0.8f * (N - 1 - i));   // it comes out as a jet: the front is already on its way
+			B.Vel = V * (Speed * FMath::Lerp(1.f, Tail, FMath::Pow(A, 0.85f))) + Side * (Bow * A * A);
+			B.Pos = Pos + V * (0.45f * (N - 1 - i));   // it comes out as a jet: the front is already on its way
 			B.Last = B.Pos;
-			B.Radius = Thick * Rng.FRandRange(0.6f, 1.15f) * (i == 0 ? 1.5f : 1.f);
+			// A fat head, a thin tail, and lumps between: that is where it will part.
+			B.Radius = Fat * FMath::Lerp(1.5f, 0.22f, FMath::Sqrt(A)) * Rng.FRandRange(0.6f, 1.35f);
 			B.bLinked = i > 0;
 			if (i < N - 1)
 			{
-				const float T = Thick * Rng.FRandRange(0.55f, 0.95f);
-				B.Thread = UE_PI * T * T * 3.f;         // as thick as that when 3 cm long
-				B.Snap = Rng.FRandRange(5.f, 17.f);
+				const float T = B.Radius * Rng.FRandRange(0.6f, 0.9f);
+				B.Thread = UE_PI * T * T * 1.1f;         // as thick as that when 1.1 cm long
+				B.Snap = Rng.FRandRange(4.f, 13.f);
+				B.Until = Holds * Rng.FRandRange(0.6f, 1.15f);
 			}
 			Beads.Add(B);
 		}
@@ -65,6 +68,33 @@ void FLFBloodSim::Ropes(const FVector& Pos, const FVector& Dir, int32 Count, flo
 	{
 		Beads.RemoveAt(0, Beads.Num() - MaxBeads, EAllowShrinking::No);
 		Beads[0].bLinked = false;
+	}
+}
+
+void FLFBloodSim::Lobes(const FVector& Pos, const FVector& Dir, int32 HowMany, int32 Count, float SpeedMin, float SpeedMax, float LeanMin, float LeanMax, float Thick)
+{
+	const FVector D = Dir.GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+	const FVector Any = FVector::CrossProduct(D, FMath::Abs(D.Z) < 0.9 ? FVector::UpVector : FVector::ForwardVector).GetSafeNormal();
+	float Round = Rng.FRandRange(0.f, 360.f);
+	for (int32 i = 0; i < HowMany; ++i)
+	{
+		// Each goes off on another side, none opposite another: 70 to 150 degrees on.
+		Round += Rng.FRandRange(70.f, 150.f);
+		const FVector Off = Any.RotateAngleAxis(Round, D);
+		const FVector Way = D.RotateAngleAxis(Rng.FRandRange(LeanMin, LeanMax), FVector::CrossProduct(D, Off));
+		const int32 N = i + 1 < HowMany ? FMath::Max(FMath::RoundToInt(float(Count) / HowMany * Rng.FRandRange(0.5f, 1.5f)), 1) : FMath::Max(Count / HowMany, 1);
+		const float Pace = Rng.FRandRange(0.65f, 1.f);
+		Ropes(Pos, Way, N, SpeedMin * Pace, SpeedMax * Pace, Rng.FRandRange(6.f, 13.f), Thick);
+	}
+}
+
+void FLFBloodSim::Spray(const FVector& Pos, const FVector& Dir, int32 Count, float Speed, float ConeDeg)
+{
+	const int32 First = Beads.Num();
+	Drops(Pos, Dir, Count, Speed * 0.15f, Speed, ConeDeg, 0.018f, 0.06f);
+	for (int32 i = FMath::Max(First, Beads.Num() - Count); i < Beads.Num(); ++i)
+	{
+		Beads[i].Life = Rng.FRandRange(0.10f, 0.32f);
 	}
 }
 
@@ -91,12 +121,12 @@ void FLFBloodSim::Mist(const FVector& Pos, const FVector& Dir, int32 Count, floa
 	for (int32 i = 0; i < Count; ++i)
 	{
 		FPuff P;
-		P.Pos = Pos + Rng.VRand() * 1.5f;
-		P.Vel = Rng.VRandCone(Dir.GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector), 0.45f) * (Speed * Rng.FRandRange(0.25f, 1.f));
-		P.Life = Rng.FRandRange(0.22f, 0.55f);
-		P.Size = Size * Rng.FRandRange(0.5f, 1.1f);
-		P.Grow = Size * Rng.FRandRange(4.f, 8.f);
-		P.Dense = Dense * Rng.FRandRange(0.5f, 1.f);
+		P.Vel = Rng.VRandCone(Dir.GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector), 0.5f) * (Speed * Rng.FRandRange(0.1f, 1.f));
+		P.Pos = Pos + P.Vel * 0.006f + Rng.VRand() * 0.8f;
+		P.Life = Rng.FRandRange(0.10f, 0.34f);
+		P.Size = Size * Rng.FRandRange(0.45f, 1.1f);
+		P.Grow = Size * Rng.FRandRange(5.f, 10.f);
+		P.Dense = Dense * Rng.FRandRange(0.4f, 1.f);
 		P.Turn = Rng.FRandRange(0.f, UE_TWO_PI);
 		Puffs.Add(P);
 	}
@@ -132,7 +162,7 @@ void FLFBloodSim::Step(float Dt, FLFBloodTrace Trace, TArray<FMark>& OutMarks)
 	{
 		FPuff& P = Puffs[i];
 		P.Age += Dt;
-		P.Vel *= FMath::Exp(-7.f * Dt);   // fine droplets stop in the air almost at once
+		P.Vel *= FMath::Exp(-13.f * Dt);   // fine droplets stop in the air almost at once
 		P.Vel.Z -= 60.f * Dt;
 		P.Pos += P.Vel * Dt;
 	}
@@ -149,7 +179,7 @@ void FLFBloodSim::Step(float Dt, FLFBloodTrace Trace, TArray<FMark>& OutMarks)
 		}
 		const FVector D = B.Pos - A.Pos;
 		const float L = float(D.Size());
-		if (L > A.Snap || ThreadRadius(i) < 0.028f)
+		if (L > A.Snap || A.Age > A.Until || ThreadRadius(i) < 0.016f)
 		{
 			// Surface tension gathers what was in the thread: some on each bead, and a small drop left between them.
 			const float Third = A.Thread / 3.f;
@@ -160,12 +190,6 @@ void FLFBloodSim::Step(float Dt, FLFBloodTrace Trace, TArray<FMark>& OutMarks)
 			A.Thread = 0.f;
 			B.bLinked = false;
 			continue;
-		}
-		if (L > 0.2f)
-		{
-			const FVector Pull = D / L * (FMath::Min(L, 8.f) * 26.f * Dt);
-			A.Vel += Pull;
-			B.Vel -= Pull;
 		}
 	}
 	int32 W = 0;
@@ -180,7 +204,7 @@ void FLFBloodSim::Step(float Dt, FLFBloodTrace Trace, TArray<FMark>& OutMarks)
 		B.Age += Dt;
 		B.Last = B.Pos;
 		// Air drag: a 4 mm drop falls at about 8 m/s at most, a fine one far slower.
-		const float Terminal = FMath::Clamp(1900.f * FMath::Sqrt(FMath::Max(B.Radius, 0.01f)), 180.f, 900.f);
+		const float Terminal = FMath::Clamp(1900.f * FMath::Sqrt(FMath::Max(B.Radius, 0.01f)), 150.f, 900.f);
 		const float Speed = float(B.Vel.Size());
 		B.Vel.Z -= 980.f * Dt;
 		// Beads strung on a rope fly in each other's slipstream.
@@ -188,26 +212,26 @@ void FLFBloodSim::Step(float Dt, FLFBloodTrace Trace, TArray<FMark>& OutMarks)
 		B.Vel /= 1.f + 980.f * Speed / FMath::Square(Terminal) * (bStrung ? 0.4f : 1.f) * Dt;
 		B.Pos += B.Vel * Dt;
 		FLFBloodContact C;
-		bool bKeep = B.Age < 4.f;
-		if (bKeep && Trace(B.Last, B.Pos, C))
+		bool bKeep = B.Age < B.Life;
+		if (bKeep && B.Life > 1.f && Trace(B.Last, B.Pos, C))
 		{
 			bKeep = false;
 			// The spot: wider than the drop, longer the flatter it came in, the long way along its path.
 			const FVector N = C.Normal.GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector);
 			const float V = FMath::Max(float(B.Vel.Size()), 1.f);
-			const float Sin = FMath::Clamp(FMath::Abs(float(B.Vel | N)) / V, 0.16f, 1.f);
+			const float Sin = FMath::Clamp(FMath::Abs(float(B.Vel | N)) / V, 0.28f, 1.f);
 			FMark M;
 			M.Pos = C.Point;
 			M.Normal = N;
 			M.Along = (B.Vel - N * (B.Vel | N)).GetSafeNormal(UE_SMALL_NUMBER, FVector::CrossProduct(N, FMath::Abs(N.Z) < 0.9 ? FVector::UpVector : FVector::ForwardVector).GetSafeNormal());
 			M.Wide = FMath::Clamp(B.Radius * FMath::Lerp(1.7f, 2.9f, FMath::Clamp(V / 700.f, 0.f, 1.f)), 0.10f, 1.7f);
-			M.Long = FMath::Min(M.Wide / Sin, M.Wide * 5.f);
+			M.Long = FMath::Min(M.Wide / Sin, M.Wide * 3.6f);
 			// A rope still whole when it lands is laid down along itself: a streak, not a round spot.
 			if (B.Thread > 0.f && i + 1 < Beads.Num())
 			{
 				const FVector Lie = FVector::VectorPlaneProject(Beads[i + 1].Pos - B.Pos, N);
 				// Some links stay whole on the floor, the others draw back into drops; all alike would look stitched.
-				const float Streak = FMath::Min3(float(Lie.Size()) * 0.55f, M.Wide * (Rng.FRand() < 0.4f ? 9.f : 2.f), 6.f);
+				const float Streak = FMath::Min3(float(Lie.Size()) * 0.55f, M.Wide * (Rng.FRand() < 0.25f ? 6.f : 1.6f), 4.5f);
 				if (Streak > M.Long)
 				{
 					M.Long = Streak;
@@ -215,6 +239,22 @@ void FLFBloodSim::Step(float Dt, FLFBloodTrace Trace, TArray<FMark>& OutMarks)
 				}
 			}
 			OutMarks.Add(M);
+			// A fat drop breaks up as it lands: small ones round it, most of them further on along its path.
+			if (M.Wide > 0.42f && V > 200.f)
+			{
+				const FVector Across = FVector::CrossProduct(N, M.Along);
+				for (int32 k = Rng.RandRange(1, 5); k > 0; --k)
+				{
+					FMark F;
+					F.Normal = N;
+					const float Round = Rng.FRandRange(-1.9f, 1.9f), Out = M.Wide * Rng.FRandRange(1.5f, 4.2f);
+					F.Along = (M.Along * FMath::Cos(Round) + Across * FMath::Sin(Round)).GetSafeNormal();
+					F.Pos = M.Pos + F.Along * Out + M.Along * (M.Long - M.Wide);
+					F.Wide = FMath::Max(M.Wide * Rng.FRandRange(0.08f, 0.3f), 0.06f);   // finer than half a millimetre nobody can see
+					F.Long = F.Wide * Rng.FRandRange(1.f, 2.4f);
+					OutMarks.Add(F);
+				}
+			}
 		}
 		if (bKeep)
 		{
@@ -422,33 +462,50 @@ void ALFBloodActor::Draw()
 	D.Reserve(B.Num());
 	for (int32 i = 0; i < B.Num(); ++i)
 	{
-		// Never thinner on screen than about a pixel: a camera's sharpening shows a wet thread long before it is a pixel wide.
+		// Never thinner on screen than half a pixel or so: a camera's sharpening shows a wet thread before it is a pixel wide.
 		const float Px = Pixel * float(FVector::Dist(B[i].Pos, Cam));
-		const bool bRope = B[i].bLinked || B[i].Thread > 0.f;
-		const float R = FMath::Max(B[i].Radius, FMath::Min(Px * (bRope ? 0.75f : 0.6f), 0.55f));
+		const bool bNext = B[i].Thread > 0.f && i + 1 < B.Num(), bPrev = B[i].bLinked && i > 0;
+		const bool bFine = B[i].Life < 1.f;
+		const float Fade = bFine ? 1.f - 0.7f * B[i].Age / B[i].Life : 1.f;
+		const float R = FMath::Max(B[i].Radius * Fade, FMath::Min(Px * (bFine ? 0.32f * Fade : 0.42f), 0.4f));
 		const float Speed = float(B[i].Vel.Size());
-		const FVector V = Speed > 1.f ? B[i].Vel / Speed : -Up;
-		const float Long = R * (1.f + FMath::Min(Speed / 450.f, 1.6f));
+		// A lump on a strand is drawn out along it towards its neighbours, so the strand swells and thins; a free drop is round.
+		const FVector A0 = bPrev ? FVector(B[i - 1].Pos) : FVector(B[i].Pos), A1 = bNext ? FVector(B[i + 1].Pos) : FVector(B[i].Pos);
+		const FVector Line = A0 - A1;
+		const float Gap = float(Line.Size());
+		const bool bRope = (bNext || bPrev) && Gap > 0.1f;
+		const FVector V = bRope ? Line / Gap : Speed > 1.f ? B[i].Vel / Speed : -Up;
+		float Long = R * (1.f + FMath::Min(Speed / 900.f, 0.9f));
+		if (bRope)
+		{
+			const float Reach = Gap * (bNext && bPrev ? 0.42f : 0.62f);
+			const float Ease = 1.f - FMath::Clamp(B[i].Age / FMath::Max(bNext ? B[i].Until : B[i - 1].Until, 0.02f), 0.f, 1.f);
+			Long = FMath::Max(Long, FMath::Min(Reach * (0.55f + 0.6f * Ease), R * 9.f));
+		}
 		D.Add(FTransform(FRotationMatrix::MakeFromZ(V).ToQuat(), B[i].Pos, FVector(R, R, Long) / 50.f));
-		if (B[i].Thread > 0.f && i + 1 < B.Num())
+		if (bNext)
 		{
 			const FVector L = B[i + 1].Pos - B[i].Pos;
 			const float Len = float(L.Size());
 			if (Len > 0.1f)
 			{
-				const float W = FMath::Max(Sim.ThreadRadius(i), FMath::Min(Px * 0.8f, 0.42f));
-				// A wet strand bends, it has no corners: a curve through the beads before and after it.
-				const FVector P0 = i > 0 && B[i - 1].Thread > 0.f ? FVector(B[i - 1].Pos) : FVector(B[i].Pos) - L;
+				// The neck between two lumps: it thins in the middle and is gone when it pinches off.
+				const float Ease = FMath::Sqrt(FMath::Clamp(1.f - B[i].Age / FMath::Max(B[i].Until, 0.02f), 0.f, 1.f));
+				const float W = FMath::Max(Sim.ThreadRadius(i) * Ease, Px * 0.26f);
+				const FVector P0 = bPrev ? FVector(B[i - 1].Pos) : FVector(B[i].Pos) - L;
 				const FVector P3 = B[i + 1].Thread > 0.f && i + 2 < B.Num() ? FVector(B[i + 2].Pos) : FVector(B[i + 1].Pos) + L;
-				const FVector TanA = ((FVector(B[i + 1].Pos) - P0) * 0.5).GetClampedToMaxSize(Len * 1.2), TanB = ((P3 - FVector(B[i].Pos)) * 0.5).GetClampedToMaxSize(Len * 1.2);
-				const int32 Parts = Len > Px * 6.f ? 4 : 2;
+				const FVector TanA = ((FVector(B[i + 1].Pos) - P0) * 0.5).GetClampedToMaxSize(Len), TanB = ((P3 - FVector(B[i].Pos)) * 0.5).GetClampedToMaxSize(Len);
+				const int32 Parts = Len > Px * 5.f ? 4 : 2;
+				const float End0 = FMath::Min(R * 0.85f, W * 2.6f), End1 = FMath::Min(FMath::Max(B[i + 1].Radius, W) * 0.85f, W * 2.6f);
 				FVector Last = B[i].Pos;
 				for (int32 k = 1; k <= Parts; ++k)
 				{
 					const FVector Next = FMath::CubicInterp(FVector(B[i].Pos), TanA, FVector(B[i + 1].Pos), TanB, double(k) / Parts);
 					const FVector S = Next - Last;
 					const float SLen = FMath::Max(float(S.Size()), 0.01f);
-					T.Add(FTransform(FRotationMatrix::MakeFromZ(S / SLen).ToQuat(), (Last + Next) * 0.5, FVector(W / 50.f, W / 50.f, (SLen + W) / 100.f)));
+					const float U = (k - 0.5f) / Parts;
+					const float Wk = FMath::Max(W, U < 0.5f ? FMath::Lerp(End0, W, FMath::Sqrt(U * 2.f)) : FMath::Lerp(W, End1, FMath::Square(U * 2.f - 1.f)));
+					T.Add(FTransform(FRotationMatrix::MakeFromZ(S / SLen).ToQuat(), (Last + Next) * 0.5, FVector(Wk / 50.f, Wk / 50.f, (SLen + Wk * 0.6f) / 100.f)));
 					Last = Next;
 				}
 			}
@@ -459,7 +516,12 @@ void ALFBloodActor::Draw()
 		const float A = X.Age / X.Life;
 		const float S = X.Size + X.Grow * X.Age;
 		const FVector To = (Cam - X.Pos).GetSafeNormal(UE_SMALL_NUMBER, Up);
-		H.Add(FTransform(FRotationMatrix::MakeFromZ(To).ToQuat() * FQuat(Up, X.Turn), X.Pos, FVector(S / 100.f)));
+		// Drawn out along the way it flies: fine droplets leave streaks, not a ball of smoke.
+		const float Fast = float(X.Vel.Size());
+		FVector Way = Fast > 20.f ? FVector::VectorPlaneProject(X.Vel / Fast, To) : FVector::ZeroVector;
+		const float Seen = float(Way.Size());
+		const FQuat Face = Seen > 0.1f ? FRotationMatrix::MakeFromZX(To, Way).ToQuat() : FRotationMatrix::MakeFromZ(To).ToQuat() * FQuat(Up, X.Turn);
+		H.Add(FTransform(Face, X.Pos, FVector(S * (1.f + Seen * FMath::Min(Fast / 350.f, 1.6f)), S, S) / 100.f));
 		Data.Add(X.Dense * FMath::Square(1.f - A));
 		Data.Add(X.Turn);
 	}
@@ -559,20 +621,22 @@ void ULFBloodSubsystem::Burst(const FVector& Entry, const FVector& Exit, bool bE
 	const FVector D = Dir.GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
 	const float S = Strength * CVarBlood.GetValueOnGameThread();
 	auto N = [S](float Count) { return FMath::Max(FMath::RoundToInt(Count * S), 1); };
-	// Back towards the shooter: a small puff and a few short strings.
-	const FVector Back = -D + FVector(0.f, 0.f, 0.15f);
-	A->Sim.Mist(Entry - D * 3.f, Back, N(8), 190.f, 8.f, 0.9f);
-	A->Sim.Ropes(Entry - D, Back, N(12), 100.f, 380.f, 44.f, 0.19f);
-	A->Sim.Drops(Entry - D, Back, N(22), 80.f, 440.f, 48.f, 0.04f, 0.19f);
+	// Back towards the shooter: a short fine cone, a few drops and one or two short strands that fall away to a side.
+	const FVector Back = -D + FVector(0.f, 0.f, 0.12f);
+	A->Sim.Mist(Entry - D * 2.f, Back, N(13), 900.f, 5.f, 0.75f);
+	A->Sim.Spray(Entry - D, Back, N(60), 1100.f, 34.f);
+	A->Sim.Lobes(Entry - D, Back, 2, N(6), 110.f, 420.f, 28.f, 62.f, 0.17f);
+	A->Sim.Drops(Entry - D, Back, N(20), 70.f, 520.f, 50.f, 0.035f, 0.20f);
 	if (!bExit)
 	{
 		return;
 	}
 	// Out of the far side, with the bullet.
 	const FVector On = D + FVector(0.f, 0.f, 0.10f);
-	A->Sim.Mist(Exit + D * 3.f, On, N(16), 620.f, 11.f, 1.0f);
-	A->Sim.Ropes(Exit + D, On, N(22), 170.f, 820.f, 32.f, 0.22f);
-	A->Sim.Drops(Exit + D, On, N(55), 150.f, 980.f, 32.f, 0.05f, 0.26f);
+	A->Sim.Mist(Exit + D * 3.f, On, N(30), 1500.f, 8.f, 0.95f);
+	A->Sim.Spray(Exit + D, On, N(170), 1900.f, 32.f);
+	A->Sim.Lobes(Exit + D, On, 4, N(26), 190.f, 900.f, 12.f, 36.f, 0.25f);
+	A->Sim.Drops(Exit + D, On, N(90), 150.f, 1050.f, 34.f, 0.04f, 0.34f);
 	// And on the wall behind him, if there is one near enough.
 	FHitResult H;
 	FCollisionQueryParams Q(SCENE_QUERY_STAT(LFBloodWall), false, Body);

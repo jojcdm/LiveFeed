@@ -341,7 +341,8 @@ bool ULFBodycamRigComponent::GetChestMount(const ALFBodycamCharacter& Character,
 	const FVector LensInChest = NeutralChest.InverseTransformPosition(StandingMesh.InverseTransformPosition(LensOffset));
 	// Full-body locomotion: the body mesh has already turned the torso back to the aim (ULFBodyMeshComponent::FaceTorsoToAim).
 	const FTransform& Pose = Body->GetComponentSpaceTransforms()[ChestIndex];
-	Location = Body->GetRelativeTransform().TransformPosition(Pose.TransformPosition(LensInChest));
+	Location = Body->GetRelativeTransform().TransformPosition(Pose.TransformPosition(LensInChest)
+		- Body->GetComponentTransform().InverseTransformVector(Character.GetBodyShift()));
 	const FQuat MeshBasis = Body->GetRelativeRotation().Quaternion();
 	const FQuat Delta = MeshBasis * Pose.GetRotation() * NeutralChest.GetRotation().Inverse() * MeshBasis.Inverse();
 	Rotation = Delta.Rotator();
@@ -577,6 +578,12 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 	Loc.Z += JoltSpring.Offset.X;
 	Rot.Pitch += HeelSpring.Offset.X + BumpSpring.Offset.X;
 	Rot.Roll += HeelSpring.Offset.Y + JoltSpring.Offset.Y + BumpSpring.Offset.Y;
+	if (Char)
+	{
+		// Reaching for the holster or the belt turns and drops the shoulders, and the camera on the chest with them.
+		Rot += Char->GetHandlingTurn();
+		Loc.Z -= Char->GetHandlingDropCm();
+	}
 	// Recoil shoves the chest (and the camera on it) back a little.
 	Loc.X -= WeaponCameraBackCm;
 
@@ -592,8 +599,9 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 		const FRotator HeadW(Aim.Pitch + WeaponCameraKick.Pitch + (IdleSway.X + BreathPitch + WalkNoisePitch + StepRotSpring.Offset.X + HeelSpring.Offset.X * 0.5f) * HF,
 			Aim.Yaw + WeaponCameraKick.Yaw + (BreathYaw + WalkNoiseYaw + IdleYaw * 0.5f) * HF,
 			WeaponCameraKick.Roll + (IdleSway.Y + StepRotSpring.Offset.Y + JoltSpring.Offset.Y) * HF);
-		const FVector EyeW = Char->GetSightEye() - HeadW.Vector() * (WeaponCameraBackCm * S->SightViewHeadKickBack)
-			+ FVector(0.f, 0.f, (StepPosSpring.Offset.X + JoltSpring.Offset.X) * HF);
+		// Back along the sights' own line, and hardly any bob of its own: the post stays in the notch.
+		const FVector EyeW = Char->GetSightEyeForView() - Aim.Vector() * (WeaponCameraBackCm * S->SightViewHeadKickBack)
+			+ FVector(0.f, 0.f, (StepPosSpring.Offset.X + JoltSpring.Offset.X) * S->SightViewEyeBob);
 		const FVector EyeRel = ParentW.InverseTransformPosition(EyeW);
 		const FQuat EyeRot = ParentW.GetRotation().Inverse() * HeadW.Quaternion();
 		Loc = FMath::Lerp(Loc, EyeRel, SightA);
@@ -605,6 +613,7 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 	{
 		const FTransform ParentW = GetAttachParent()->GetComponentTransform();
 		const FVector Want = ParentW.TransformPosition(Loc);
+		FVector Push = FVector::ZeroVector;
 		FVector From = Char->GetActorLocation();
 		From.Z = Want.Z;
 		FHitResult Hit;
@@ -613,7 +622,9 @@ void ULFBodycamRigComponent::UpdateRig(float DeltaTime)
 			&& !Hit.bStartPenetrating)
 		{
 			Loc = ParentW.InverseTransformPosition(Hit.Location);
+			Push = Hit.Location - Want;
 		}
+		WallPush = Push.SizeSquared() > WallPush.SizeSquared() ? FMath::VInterpTo(WallPush, Push, DeltaTime, 25.f) : FMath::VInterpTo(WallPush, Push, DeltaTime, 8.f);
 	}
 	SetRelativeLocationAndRotation(Loc, Rot);
 

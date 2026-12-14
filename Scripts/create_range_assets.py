@@ -452,6 +452,22 @@ float2 cw = c + w * 0.2;
 float r2 = dot(cw, cw) * 4.0;                       // 0 at the centre, ~1 at the card's edge
 float body = exp(-r2 * 3.0) * saturate(1.0 - r2);   // gaussian, reaching 0 before the edge
 float dens = body * saturate(0.15 + 1.7 * (d - 0.32));
+if (Torn > 0.5)
+{
+    // Impact powder: torn, with holes and hard-edged clumps, not a soft ball.
+    float fine = sn.Fbm(q * 2.7 + float3(w * 3.0, 4.0));
+    dens = saturate(body * 1.5) * smoothstep(0.40, 0.62, d * 0.62 + fine * 0.42);
+}
+// The weapon light (hot spot and spill): the renderer keeps it off translucent cards, because smoke touching the light's head
+// burnt to a white ball; here it counts from 80 cm out at the closest.
+Lit = 0.0;
+if (BeamPos.w > 0.0)
+{
+    float3 bd = WP - BeamPos.xyz;
+    float b2 = max(dot(bd, bd), 6400.0), bc = dot(normalize(bd), normalize(BeamDir.xyz));
+    float hot = BeamPos.w * pow(smoothstep(BeamDir.w, 1.0, bc), 2.0) + BeamSpill.x * smoothstep(BeamSpill.y, 1.0, bc);
+    Lit = hot * 1e4 / b2 / 3.14159 * BeamGain * lerp(0.75, 1.25, d);
+}
 float alpha = saturate(length(Z) / 100.0);
 float nearFade = saturate((D - 12.0) / 25.0);
 if (Thread > 0.5)
@@ -485,7 +501,21 @@ def build_smoke():
     # Responsive AA (2026-12-08): the cards move and fade every frame but write no velocity, so TSR used to blend them
     # with stale history (smeared, crawling edges); this makes it trust the current frame where the smoke is.
     mat.set_editor_property("enable_responsive_aa", True)
-    c = custom(mat, SMOKE_HLSL, ["UV", "P", "Z", "T", "D", "Thread", "L", "WP"], unreal.CustomMaterialOutputType.CMOT_FLOAT1, desc="SmokeDensity")
+    c = custom(mat, SMOKE_HLSL, ["UV", "P", "Z", "T", "D", "Thread", "L", "WP", "Torn", "BeamGain", "BeamPos", "BeamDir", "BeamSpill"],
+               unreal.CustomMaterialOutputType.CMOT_FLOAT1, desc="SmokeDensity")
+    lit = unreal.CustomOutput()
+    lit.set_editor_property("output_name", "Lit")
+    lit.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+    c.set_editor_property("additional_outputs", [lit])
+    MEL.connect_material_expressions(scalar(mat, "Torn", 0.0, -1400, 0, "Smoke"), "", c, "Torn")
+    MEL.connect_material_expressions(scalar(mat, "BeamGain", 0.0, -1400, 80, "Smoke"), "", c, "BeamGain")
+    for k, n in enumerate(("BeamPos", "BeamDir", "BeamSpill")):
+        v = vector(mat, n, (0, 0, 0, 0), -1700, 160 + k * 140, "Smoke")
+        a = MEL.create_material_expression(mat, unreal.MaterialExpressionAppendVector, -1400, 160 + k * 140)
+        MEL.connect_material_expressions(v, "", a, "A")
+        MEL.connect_material_expressions(v, "A", a, "B")
+        if not MEL.connect_material_expressions(a, "", c, n):
+            raise RuntimeError("M_GunSmoke: no link for " + n)
     wp = MEL.create_material_expression(mat, unreal.MaterialExpressionWorldPosition, -1100, 560)
     MEL.connect_material_expressions(wp, "", c, "WP")
     MEL.connect_material_expressions(scalar(mat, "Thread", 0.0, -1100, 400, "Smoke"), "", c, "Thread")
@@ -517,6 +547,11 @@ def build_smoke():
     MEL.connect_material_property(fade, "", unreal.MaterialProperty.MP_OPACITY)
     col = vector(mat, "SmokeColor", (0.72, 0.72, 0.70), -150, -150, "Smoke")
     MEL.connect_material_property(col, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    glow = MEL.create_material_expression(mat, unreal.MaterialExpressionMultiply, 50, -340)
+    MEL.connect_material_expressions(col, "", glow, "A")
+    if not MEL.connect_material_expressions(c, "Lit", glow, "B"):
+        raise RuntimeError("M_GunSmoke: no Lit output")
+    MEL.connect_material_property(glow, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     sss = MEL.create_material_expression(mat, unreal.MaterialExpressionMultiply, 50, -220)
     MEL.connect_material_expressions(col, "", sss, "A")
     MEL.connect_material_expressions(scalar(mat, "BackLight", 0.9, -150, -260, "Smoke"), "", sss, "B")
@@ -817,8 +852,12 @@ float grain = lerp(lerp(lerp(g000, g100, rf.x), lerp(g010, g110, rf.x), rf.y), l
 // Holster wear only on the sharpest edges, in patches.
 float wear = smoothstep(0.55, 0.85, saturate(W * W * (0.3 + 0.9 * grain) * WearAmount));
 float stip = saturate(St);
-// Front sight dot: a tritium insert in the rear face of the front sight post.
-float sdot = part == 1 ? smoothstep(0.12, 0.07, length(P.xz - float2(0.0, 4.2))) * step(16.95, P.y) * step(P.y, 17.25) : 0.0;
+// Sights: matt black so the post stands out against light and dark, a tritium insert in a white ring on the front post,
+// two small white dots on the ears of the rear sight (pistol in hand, they face the eye).
+float ring = part == 1 ? step(16.95, P.y) * step(P.y, 17.25) * smoothstep(0.125, 0.105, length(P.xz - float2(0.0, 4.21))) : 0.0;
+float sdot = part == 1 ? step(16.95, P.y) * step(P.y, 17.25) * smoothstep(0.075, 0.055, length(P.xz - float2(0.0, 4.21))) : 0.0;
+float rdot = part == 1 ? step(P.y, 0.75) * smoothstep(0.085, 0.065, length(float2(abs(P.x) - 0.435, P.z - 4.17))) : 0.0;
+float sight = part == 1 ? step(3.94, P.z) * saturate(step(P.y, 1.7) + step(16.9, P.y)) : 0.0;
 bool polymerMag = part == 4 && P.z < -8.9;
 float metal = (part == 1 || part == 2 || (part == 4 && !polymerMag)) ? 1.0 : 0.0;
 """
@@ -833,17 +872,18 @@ else if (part == 4) { c = polymerMag ? FrameColor.rgb : float3(0.05, 0.05, 0.055
 c *= 1.0 + (smudge - 0.5) * 0.18;
 r += (smudge - 0.5) * 0.12 + (grain - 0.5) * 0.06;
 // Jack's list 2 (2026-12-09): slide roughness held in 0.34-0.48, polymer frame in 0.58-0.72 (stipple at the top end).
-if (part == 1) { r = clamp(r, 0.34, 0.48); }
+if (part == 1) { r = clamp(r, 0.46, 0.58); }   // 0.34 sparkled along the serrations as the gun turned (S3-15)
 else if (part == 0 || polymerMag) { r = clamp(r, 0.58, 0.70); }
-if (metal > 0.5) { c = lerp(c, float3(0.56, 0.57, 0.58), wear); r = lerp(r, 0.24, wear); }
+if (metal > 0.5) { c = lerp(c, float3(0.56, 0.57, 0.58), wear); r = lerp(r, 0.38, wear); }
 else { c = lerp(c, c * 2.2 + 0.012, wear * 0.6); r = lerp(r, 0.42, wear * 0.6); }
 r = lerp(r, 0.72, stip * 0.75);
-c = lerp(c, float3(0.75, 0.8, 0.75), sdot);
+c = lerp(c, float3(0.012, 0.012, 0.012), sight); r = lerp(r, 0.85, sight);
+c = lerp(c, float3(0.8, 0.82, 0.8), saturate(ring + rdot));
 return float4(c, saturate(r));
 """
 
 LF9_METAL_HLSL = LF9_COMMON + r"""
-return metal * (part == 1 ? 0.9 : 1.0) * (1.0 - sdot);
+return metal * (part == 1 ? 0.9 : 1.0) * (1.0 - sight);
 """
 
 LF9_NORMAL_HLSL = LF9_COMMON + r"""
@@ -853,12 +893,12 @@ float hx = frac(sin(dot(cell, float3(127.1, 311.7, 74.7))) * 43758.5453) - 0.5;
 float hy = frac(sin(dot(cell, float3(269.5, 183.3, 246.1))) * 43758.5453) - 0.5;
 float3 n = float3(0.0, 0.0, 1.0);
 n.xy += float2(hx, hy) * Stipple * stip;
-n.xy += (float2(smudge, grain) - 0.5) * 0.02;
+n.xy += part == 1 ? 0.0 : (float2(smudge, grain) - 0.5) * 0.02;
 return normalize(n);
 """
 
 LF9_EMISSIVE_HLSL = LF9_COMMON + r"""
-return DotColor.rgb * DotGlow * sdot;
+return DotColor.rgb * DotGlow * sdot + float3(0.5, 0.55, 0.5) * DotGlow * 0.25 * saturate(ring - sdot + 0.5 * rdot);
 """
 
 
@@ -870,8 +910,8 @@ def build_lf9_material():
     pre = MEL.create_material_expression(mat, unreal.MaterialExpressionPreSkinnedPosition, -1400, 550)
     vi = MEL.create_material_expression(mat, unreal.MaterialExpressionVertexInterpolator, -1200, 550)
     MEL.connect_material_expressions(pre, "", vi, "")
-    params = [("Part", 0.0), ("WearAmount", 0.8), ("Stipple", 0.35), ("FrameRough", 0.65), ("SlideRough", 0.41), ("DotGlow", 1.0)]
-    vparams = [("FrameColor", (0.022, 0.022, 0.024)), ("SlideColor", (0.075, 0.075, 0.08)),
+    params = [("Part", 0.0), ("WearAmount", 0.8), ("Stipple", 0.35), ("FrameRough", 0.65), ("SlideRough", 0.52), ("DotGlow", 1.0)]
+    vparams = [("FrameColor", (0.028, 0.028, 0.029)), ("SlideColor", (0.12, 0.12, 0.128)),
                ("BarrelColor", (0.30, 0.26, 0.19)), ("DotColor", (0.25, 1.0, 0.35))]
     names = ["W", "St", "P"] + [n for n, _ in params] + [n for n, _ in vparams]
     pnodes = {n: scalar(mat, n, v, -900, 800 + 60 * i, "LF9") for i, (n, v) in enumerate(params)}

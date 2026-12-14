@@ -27,8 +27,15 @@ FVector FLFSuspectGait::Tick(float Dt, const FTransform& Root, const FVector& Wa
 	}
 	const float Hurt[2] = { HurtL, HurtR };
 	// He catches a shove with his steps: gone in about half a second. His own walking starts and stops a little quicker.
-	const FVector Flat(Want.X, Want.Y, 0.f);
-	Vel = Flat + (Vel - Flat) * FMath::Exp(-2.9f * Dt);
+	FVector Flat(Want.X, Want.Y, 0.f);
+	// Lame, he goes in lurches: he hangs back while the hurt leg is brought along and falls forward off it onto the good one.
+	const float Lame = FMath::Max(HurtL, HurtR);
+	if (Lame > 0.3f && Swing >= 0)
+	{
+		const float A = FMath::Sin(FMath::Clamp(SwingT / SwingLong, 0.f, 1.f) * PI);
+		Flat *= 1.f + Lame * (Hurt[Swing] > 0.3f ? -0.45f : 0.75f) * A;
+	}
+	Vel = Flat + (Vel - Flat) * FMath::Exp((Lame > 0.3f && !Flat.IsNearlyZero() ? -7.f : -2.9f) * Dt);
 	if (Vel.SizeSquared() < 4.f && Flat.IsNearlyZero())
 	{
 		Vel = FVector::ZeroVector;
@@ -59,7 +66,7 @@ FVector FLFSuspectGait::Tick(float Dt, const FTransform& Root, const FVector& Wa
 			SwingT = 0.f;
 			From = Planted[s];
 			// A hurt leg is brought along slowly; the good leg hurries, because the hurt one can't carry him for long.
-			SwingLong = (Speed > 70.f ? 0.26f : 0.34f) * FMath::Lerp(1.f, 1.35f, Hurt[s]) * FMath::Lerp(1.f, 0.72f, Hurt[1 - s]);
+			SwingLong = (Speed > 70.f ? 0.26f : 0.34f) * FMath::Lerp(1.f, 1.6f, Hurt[s]) * FMath::Lerp(1.f, 0.72f, Hurt[1 - s]);
 			++Steps;
 		}
 	}
@@ -107,8 +114,8 @@ FVector FLFSuspectGait::Tick(float Dt, const FTransform& Root, const FVector& Wa
 		const int32 Stand = 1 - Swing;
 		const float Side = Stand == 0 ? 1.f : -1.f;
 		const float A = FMath::Sin(FMath::Clamp(SwingT / SwingLong, 0.f, 1.f) * PI);
-		H.X = Side * A * FMath::Lerp(3.2f, 1.2f, Hurt[Stand]);
-		H.Z = -A * (1.2f + 6.5f * Hurt[Stand]);
+		H.X = Side * A * FMath::Lerp(3.2f + 2.5f * Hurt[Swing], 6.5f, Hurt[Stand]);
+		H.Z = -A * (1.2f + 9.f * Hurt[Stand]) + A * 1.5f * Hurt[Swing];   // up on the good leg, down on the hurt one
 	}
 	H.Z -= FMath::Min(Speed / 110.f, 1.f) * 2.5f;
 	Hips += (H - Hips) * FMath::Min(Dt * 13.f, 1.f);

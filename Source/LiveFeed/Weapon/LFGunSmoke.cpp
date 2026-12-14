@@ -1,4 +1,31 @@
 #include "Weapon/LFGunSmoke.h"
+#include "HAL/IConsoleManager.h"
+#include "Engine/World.h"
+// LF13: soften dense overlapping foreground particles only in the motel.
+namespace LF13Mist
+{
+static TAutoConsoleVariable<float> Amount(TEXT("lf.Smoke13"), 1.f,
+    TEXT("Motel foreground diffusion. 0 uses the original opacity, 1 full."));
+static float Weight(UWorld* World)
+{
+    const float Factor = FMath::Clamp(Amount.GetValueOnGameThread(),0.f,1.f);
+    return Factor>0.f && World && World->GetMapName().Contains(TEXT("Motel")) ? Factor : 0.f;
+}
+static float Apply(float Base, const FLFSmokeSim::FPuff& Puff, float Mix, float Distance)
+{
+    if (Mix<=0.f || Base<=0.f || Puff.Kind==FLFSmokeSim::EKind::Dust) return Base;
+    const float Near = 1.f-FMath::SmoothStep(85.f,260.f,Distance);
+    const float Thin = FMath::SmoothStep(.065f,.42f,Puff.Age);
+    const float Load = FMath::SmoothStep(.008f,.065f,Base);
+    const float Reduction = Puff.Kind==FLFSmokeSim::EKind::Haze ? .22f :
+        (.46f+.22f*Thin+.21f*Load) * (.93f+.07f*FMath::Clamp(Puff.Seed,0.f,1.f));
+    return Base*(1.f-Mix*Near*Reduction);
+}
+}
+
+#include "Suspect/LF12Timing.h"
+
+#include "Components/SpotLightComponent.h"
 
 #include "Camera/PlayerCameraManager.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -60,6 +87,9 @@ void FLFSmokeSim::EmitShot(const FVector& Muzzle, const FVector& BoreDir, const 
 		P.Vel = Dir * Random.FRandRange(Set.JetSpeedMin, Set.JetSpeedMax);
 		P.DragSeconds = Set.JetDragSeconds;
 		P.Size0 = Set.JetStartSizeCm * Random.FRandRange(0.75f, 1.35f);
+	// LF12 separates wispy edges from the slower, denser core.
+        P.Vel *= .84f + .32f * P.Seed;
+        P.DragSeconds *= 1.18f - .36f * P.Seed;
 		P.Growth = Set.GrowthCmPerSqrtSecond * Vary();
 		P.MaxSize = Set.MaxPuffSizeCm * Vary();
 		P.Opacity = Set.PuffOpacity * Random.FRandRange(0.7f, 1.3f);
@@ -76,7 +106,7 @@ void FLFSmokeSim::EmitShot(const FVector& Muzzle, const FVector& BoreDir, const 
 		P.Size0 = Set.BloomStartSizeCm * Random.FRandRange(0.8f, 1.2f);
 		P.Growth = Set.BloomGrowthCmPerSqrtSecond * Vary();
 		P.MaxSize = Set.BloomMaxSizeCm * Vary();
-		P.Opacity = Set.BloomOpacity * Random.FRandRange(0.7f, 1.3f);
+		P.Opacity = Set.BloomOpacity * Random.FRandRange(0.7f, 1.3f) * (.68f + .38f * P.Seed);
 		P.Life = Set.LifeSecondsIndoor * LifeK * Vary();
 	}
 	// The lit puff: one denser, slower puff just past the muzzle.
@@ -127,7 +157,7 @@ void FLFSmokeSim::EmitShot(const FVector& Muzzle, const FVector& BoreDir, const 
 	}
 }
 
-void FLFSmokeSim::EmitImpact(const FVector& Pos, const FVector& Normal, float Strength, float SizeScale)
+void FLFSmokeSim::EmitImpact(const FVector& Pos, const FVector& Normal, float Strength, float SizeScale, float ConeScale, float SpeedScale)
 {
 	const ULFGunSmokeSettings& Set = S();
 	const FVector N = Normal.GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector);
@@ -136,7 +166,10 @@ void FLFSmokeSim::EmitImpact(const FVector& Pos, const FVector& Normal, float St
 	{
 		FPuff& P = Add(EKind::Dust);
 		P.Pos = Pos + N * 1.5f;
-		P.Vel = Random.VRandCone(N, FMath::DegreesToRadians(Set.ImpactConeDeg)) * Random.FRandRange(Set.ImpactSpeedMin, Set.ImpactSpeedMax);
+		// A jet: the fast powder goes straight out in a thin spike, the slow rest spreads round the hole (S3-06).
+		const float Fast = FMath::Square((i + Random.FRand()) / Count);
+		P.Vel = Random.VRandCone(N, FMath::DegreesToRadians(Set.ImpactConeDeg * ConeScale * FMath::Lerp(1.9f, 0.45f, Fast)))
+			* FMath::Lerp(Set.ImpactSpeedMin, Set.ImpactSpeedMax, Fast) * SpeedScale;
 		P.DragSeconds = Set.ImpactDragSeconds;
 		P.Size0 = Set.ImpactStartSizeCm * SizeScale * Random.FRandRange(0.7f, 1.3f);
 		P.Growth = Set.ImpactGrowthCmPerSqrtSecond * SizeScale * Random.FRandRange(0.8f, 1.2f);
@@ -281,7 +314,8 @@ float FLFSmokeSim::AlphaOf(const FPuff& P) const
 	// 4000 cd light a few cm away read as a soft white orb round the muzzle (Saved/Batch_Flash2).
 	const float Hidden = P.Kind == EKind::Plume ? S().PlumeHiddenSeconds : 0.f;
 	const float In = P.Kind == EKind::Haze ? FMath::SmoothStep(0.f, P.Life * 0.25f, P.Age)
-		: (P.Age < Hidden ? 0.f : FMath::Min((P.Age - Hidden) / FadeIn + 0.35f, 1.f));
+		: P.Kind == EKind::Plume ? LF12::Mist(P.Age, Hidden, FadeIn, P.Seed)
+        : (P.Age < Hidden ? 0.f : FMath::Min((P.Age - Hidden) / FadeIn + 0.35f, 1.f));
 	const float Out = 1.f - FMath::SmoothStep(P.Life * 0.45f, P.Life, P.Age);
 	// The same smoke spread over a bigger card is thinner.
 	const float Dilute = P.Kind == EKind::Haze ? 1.f : FMath::Sqrt(P.Size0 / FMath::Max(SizeOf(P), P.Size0));
@@ -428,11 +462,65 @@ void ALFGunSmokeActor::Tick(float DeltaSeconds)
 		FlashOffTime = -1.0;
 	}
 	Sim.Step(DeltaSeconds);
+	if (Sim.Num() > 0 || Sim.NumThreadNodes() > 0)
+	{
+		PushBeam();
+	}
 	UpdateCards();
+}
+
+void ALFGunSmokeActor::PushBeam()
+{
+	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	const APawn* Pawn = PC ? PC->GetPawn() : nullptr;
+	if (Pawn && (!Beams[0].IsValid() || Beams[0]->GetOwner() != Pawn))
+	{
+		TArray<USpotLightComponent*> Spots;
+		Pawn->GetComponents(Spots);
+		Spots.Sort([](const USpotLightComponent& A, const USpotLightComponent& B) { return A.Intensity > B.Intensity; });
+		for (int32 i = 0; i < 2; ++i)
+		{
+			Beams[i] = Spots.IsValidIndex(i) ? Spots[i] : nullptr;
+		}
+	}
+	FLinearColor At(0.f, 0.f, 0.f, 0.f), To(1.f, 0.f, 0.f, 1.f), Spill(0.f, 1.f, 0.f, 0.f);
+	const USpotLightComponent* Main = Beams[0].Get();
+	if (Pawn && Main && Main->IsVisible() && Main->IntensityUnits == ELightUnits::Candelas)
+	{
+		const FVector P = Main->GetComponentLocation(), D = Main->GetForwardVector();
+		At = FLinearColor(P.X, P.Y, P.Z, Main->Intensity);
+		To = FLinearColor(D.X, D.Y, D.Z, FMath::Cos(FMath::DegreesToRadians(Main->OuterConeAngle)));
+		if (const USpotLightComponent* Wide = Beams[1].Get(); Wide && Wide->IsVisible())
+		{
+			Spill = FLinearColor(Wide->Intensity, FMath::Cos(FMath::DegreesToRadians(Wide->OuterConeAngle)), 0.f, 0.f);
+		}
+	}
+	for (UMaterialInstanceDynamic* M : { MID.Get(), ThreadMID.Get() })
+	{
+		if (M)
+		{
+			M->SetVectorParameterValue(TEXT("BeamPos"), At);
+			M->SetVectorParameterValue(TEXT("BeamDir"), To);
+			M->SetVectorParameterValue(TEXT("BeamSpill"), Spill);
+			M->SetScalarParameterValue(TEXT("BeamGain"), bDust ? 0.11f : 0.07f);
+			M->SetScalarParameterValue(TEXT("Torn"), bDust ? 1.f : 0.f);
+		}
+	}
 }
 
 void ALFGunSmokeActor::UpdateCards()
 {
+    const float LF13Weight = LF13Mist::Weight(GetWorld());
+    if (LF13Weight>0.f && Sim.GetPuffs().Num()>0)
+    {
+        static bool bLF13Logged = false;
+        if (!bLF13Logged)
+        {
+            bLF13Logged = true;
+            UE_LOG(LogTemp,Log,TEXT("LIVE FEED: CAPTURE R13 motel diffusion %.2f"),LF13Weight);
+        }
+    }
+
 	const TArray<FLFSmokeSim::FPuff>& Puffs = Sim.GetPuffs();
 	FVector Cam = GetActorLocation() + FVector(0.f, 0.f, 1000.f);
 	bool bHaveCam = false;
@@ -475,7 +563,7 @@ void ALFGunSmokeActor::UpdateCards()
 		const FQuat Q = FQuat(ToCam, FMath::DegreesToRadians(Sim.SpinOf(P))) * Face;
 		const float Scale = Sim.SizeOf(P) / 100.f;
 		// The card's opacity rides in its (otherwise unused) Z scale: M_GunSmoke reads |Z axis| / 100.
-		const float AlphaScale = FMath::Max(Sim.AlphaOf(P) * 100.f, 0.01f);
+		const float AlphaScale = FMath::Max(LF13Mist::Apply(Sim.AlphaOf(P), P, LF13Weight, (LF13Weight>0.f && bHaveCam) ? float(FVector::Dist(Cam,P.Pos)) : 1000.f) * 100.f, 0.01f);
 		Xf.Add(FTransform(Q, P.Pos, FVector(Scale, Scale, AlphaScale)) * ToLocal);
 	}
 	Cards->AddInstances(Xf, false, false);
@@ -647,6 +735,10 @@ ALFGunSmokeActor* ULFGunSmokeSubsystem::GetDustActor()
 	if (!DustActor)
 	{
 		DustActor = SpawnSmokeActor(GetSettings().ImpactDustColor);
+		if (DustActor)
+		{
+			DustActor->SetDust(true);
+		}
 	}
 	return DustActor;
 }
@@ -656,6 +748,10 @@ ALFGunSmokeActor* ULFGunSmokeSubsystem::GetPowderActor()
 	if (!PowderActor)
 	{
 		PowderActor = SpawnSmokeActor(FLinearColor(0.86f, 0.85f, 0.82f));
+		if (PowderActor)
+		{
+			PowderActor->SetDust(true);
+		}
 	}
 	return PowderActor;
 }
@@ -676,7 +772,7 @@ void ULFGunSmokeSubsystem::EmitImpact(const FVector& Pos, const FVector& Normal,
 	// Readability at range distances (2026-12-09, Jack's notes: no dust or sparks were visible on his capture):
 	// ImpactVisibilityScale thickens and ImpactSizeScale widens every puff.
 	const float VisK = GetSettings().ImpactVisibilityScale, SizeK = GetSettings().ImpactSizeScale;
-	auto Emit = [&](float Strength, float Size) { A->GetSim().EmitImpact(Pos, Normal, Strength * VisK, Size * SizeK); };
+	auto Emit = [&](float Strength, float Size, float Cone = 1.f, float Speed = 1.f) { A->GetSim().EmitImpact(Pos, Normal, Strength * VisK, Size * SizeK, Cone, Speed); };
 	switch (Surface)
 	{
 	case ELFImpactSurface::Drywall:
@@ -693,14 +789,14 @@ void ULFGunSmokeSubsystem::EmitImpact(const FVector& Pos, const FVector& Normal,
 		Emit(1.1f, 1.f);
 		break;
 	case ELFImpactSurface::Flesh:
-		Emit(0.08f, 0.3f);
+		Emit(0.08f * (1.f - .95f * LF13Mist::Weight(GetWorld())), 0.3f);
 		break;
 	case ELFImpactSurface::Steel:
-		Emit(0.6f, 0.7f);
+		Emit(0.1f, 0.35f);   // a puff lit by the sparks read as a lamp (S3-07)
 		A->Flash(Pos + Normal.GetSafeNormal() * 5.f, GetSettings().SparkLumens * GetSettings().ImpactSparkScale, GetSettings().SparkSeconds);
 		break;
 	case ELFImpactSurface::Rubber:
-		Emit(0.45f, 0.6f);
+		Emit(0.2f, 0.45f);
 		break;
 	case ELFImpactSurface::Paper:
 		Emit(0.15f, 0.35f);
@@ -715,7 +811,7 @@ void ULFGunSmokeSubsystem::EmitImpact(const FVector& Pos, const FVector& Normal,
 		Emit(0.1f, 0.3f);
 		break;
 	case ELFImpactSurface::Water:
-		Emit(0.2f, 0.45f);
+		Emit(0.7f, 0.55f, 0.35f, 1.1f);   // a tall thin jet of mist (S3-12)
 		break;
 	case ELFImpactSurface::Wood:
 		Emit(0.5f, 0.6f);
@@ -724,6 +820,7 @@ void ULFGunSmokeSubsystem::EmitImpact(const FVector& Pos, const FVector& Normal,
 		Emit(1.f, 1.f);
 		break;
 	}
+	A->PushBeam();
 	A->UpdateCards();
 }
 

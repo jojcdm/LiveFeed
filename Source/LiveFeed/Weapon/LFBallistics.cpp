@@ -673,25 +673,25 @@ void ULFBallisticsSubsystem::SpawnImpactDecal(const FVector& Pos, const FVector&
 	switch (Mat)
 	{
 	case ELFBallisticMaterial::Concrete:
-		L = { 4.6f, 0.2f, 0.75f, FLinearColor(0.07f, 0.07f, 0.065f), FLinearColor(0.62f, 0.60f, 0.56f), 0.8f, 0.5f, 0.f, 0.f };
+		L = { 3.2f, 0.2f, 0.75f, FLinearColor(0.07f, 0.07f, 0.065f), FLinearColor(0.62f, 0.60f, 0.56f), 0.8f, 0.5f, 0.f, 0.f };
 		break;
 	case ELFBallisticMaterial::Drywall:
 		L = { bExit ? 4.5f : 2.2f, 0.38f, 0.8f, FLinearColor(0.02f, 0.02f, 0.02f), FLinearColor(0.90f, 0.90f, 0.88f), 0.9f, bExit ? 0.6f : 0.35f, 0.f, 0.f };
 		break;
 	case ELFBallisticMaterial::Wood:
-		L = { bExit ? 3.4f : 2.5f, 0.42f, 0.75f, FLinearColor(0.02f, 0.013f, 0.01f), FLinearColor(0.62f, 0.47f, 0.30f), 0.85f, bExit ? 0.7f : 0.4f, 0.f, 0.f };
+		L = { bExit ? 2.6f : 1.9f, 0.42f, 0.75f, FLinearColor(0.02f, 0.013f, 0.01f), FLinearColor(0.62f, 0.47f, 0.30f), 0.85f, bExit ? 0.7f : 0.4f, 0.f, 0.f };
 		break;
 	case ELFBallisticMaterial::Glass:
 		L = { bExit ? 12.f : 24.f, 0.022f, 0.06f, FLinearColor(0.02f, 0.02f, 0.02f), FLinearColor(0.90f, 0.92f, 0.95f), 0.85f, 0.3f, 1.f, 0.f };
 		break;
 	case ELFBallisticMaterial::SheetMetal:
-		L = { bExit ? 3.4f : 3.f, 0.42f, 0.66f, FLinearColor(0.02f, 0.02f, 0.02f), FLinearColor(0.75f, 0.75f, 0.76f), 0.9f, bExit ? 0.5f : 0.1f, 0.f, 0.f };   // not metallic: the mirror-like hole threw the weapon light back and read as paint
+		L = { bExit ? 2.8f : 2.3f, 0.42f, 0.66f, FLinearColor(0.02f, 0.02f, 0.02f), FLinearColor(0.75f, 0.75f, 0.76f), 0.9f, bExit ? 0.5f : 0.1f, 0.f, 0.f };   // not metallic: the mirror-like hole threw the weapon light back and read as paint
 		break;
 	case ELFBallisticMaterial::Steel:
 		L = { 2.4f, 0.f, 0.7f, FLinearColor(0.2f, 0.2f, 0.2f), FLinearColor(0.70f, 0.70f, 0.72f), 0.9f, 0.6f, 0.f, 1.f };
 		break;
 	case ELFBallisticMaterial::Rubber:
-		L = { 1.f, 0.45f, 0.6f, FLinearColor(0.01f, 0.01f, 0.01f), FLinearColor(0.05f, 0.05f, 0.05f), 0.5f, 0.3f, 0.f, 0.f };
+		L = { 0.5f, 0.4f, 0.6f, FLinearColor(0.01f, 0.01f, 0.01f), FLinearColor(0.05f, 0.05f, 0.05f), 0.5f, 0.3f, 0.f, 0.f };
 		break;
 	case ELFBallisticMaterial::Ceramic:
 		L = { 7.f, 0.16f, 0.42f, FLinearColor(0.03f, 0.03f, 0.03f), FLinearColor(0.80f, 0.78f, 0.74f), 0.95f, 0.8f, 0.6f, 0.f };
@@ -721,8 +721,8 @@ void ULFBallisticsSubsystem::SpawnImpactDecal(const FVector& Pos, const FVector&
 	const FVector N = Normal.GetSafeNormal();
 	const FVector Along = (Dir - (Dir | N) * N).GetSafeNormal();
 	const FRotator Rot = Along.IsNearlyZero() ? (-N).Rotation() : FRotationMatrix::MakeFromXY(-N, Along).Rotator();
-	const FVector Extent(2.f, L.SizeCm * 0.5f * Stretch, L.SizeCm * 0.5f);   // decal size is a half size; X = depth
-	UDecalComponent* Decal = UGameplayStatics::SpawnDecalAtLocation(World, DecalMaterial, Extent, Pos, Rot, 0.f);
+	const FVector Extent(0.7f, L.SizeCm * 0.5f * Stretch, L.SizeCm * 0.5f);   // decal size is a half size; X = depth
+	UDecalComponent* Decal = UGameplayStatics::SpawnDecalAtLocation(World, DecalMaterial, Extent, Pos + N * 0.3, Rot, 0.f);
 	if (!Decal)
 	{
 		return;

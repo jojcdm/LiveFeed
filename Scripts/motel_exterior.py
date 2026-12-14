@@ -529,7 +529,7 @@ def car_material(m, chain, n):
     dirty = {"Dust Amt PI": 0.35, "Dust Opacity PI": 1.0, "DirtSplatter Mask High PI": 0.55, "Dirt Roughness PI": 0.35, "Dust Roughness PI": 0.45}
     grime = {"Dirt Color PI": (0.085, 0.07, 0.055, 0.55), "Dust Color PI": (0.11, 0.095, 0.08, 1.0), "DirtSplatter Color PI": (0.07, 0.055, 0.04, 0.7)}
     if "M_Veh_CarPaint" in chain:
-        s = dict(dirty, **{"Min Roughness": 0.03, "Max Roughness": 0.16, "Orange Peel Size": 7.0, "Orange Peel Strength": 0.9})
+        s = dict(dirty, **{"Min Roughness": 0.03, "Max Roughness": 0.16, "Orange Peel Size": 7.0, "Orange Peel Strength": 0.22})
         v = dict(grime, BaseColor=CAR_LOOKS[n % 4]["rgb"] + (0.0,))
         peel = EAL.load_asset("/Game/CitySampleVehicles/Texture/Surface/T_OrangePeel_N")
         vt = bool(peel and peel.get_editor_property("virtual_texture_streaming"))

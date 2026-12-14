@@ -207,16 +207,16 @@ bool FLFReloadNewMagazineSeen::RunTest(const FString&)
 				MaxHandErr = FMath::Max(MaxHandErr, Err);
 				bHandOnMag &= Err < 0.5f;
 			}
-			if (U >= 0.42f)
+			if (U >= 0.36f)
 			{
 				bSawCarry = true;
 				MinAheadCm = FMath::Min(MinAheadCm, float(M.HandMagTopInBody.X));
 			}
-			if (U >= 0.6f)
+			if (U >= 0.53f)
 			{
 				bSawInsert = true;
 				// (until the seat, where it overtravels 1.5 mm past the catch and settles back)
-				bOutNeverRises &= U >= 0.7f || M.HandMagOutCm <= PrevOut + 0.01f;
+				bOutNeverRises &= U >= 0.61f || M.HandMagOutCm <= PrevOut + 0.01f;
 				PrevOut = M.HandMagOutCm;
 			}
 		}

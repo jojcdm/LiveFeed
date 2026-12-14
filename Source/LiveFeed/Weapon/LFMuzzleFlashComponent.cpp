@@ -1,4 +1,5 @@
 #include "Weapon/LFMuzzleFlashComponent.h"
+#include "Suspect/LF12Timing.h"
 
 #include "Weapon/LFWeaponDynamicsComponent.h"
 #include "Components/PointLightComponent.h"
@@ -100,6 +101,8 @@ void ULFMuzzleFlashComponent::OnRegister()
 
 void ULFMuzzleFlashComponent::Flash(const FLFShotInfo& Shot)
 {
+    const float LF12Energy = LF12::Variation(static_cast<unsigned>(ShotsFired));
+
 	if (!Light)
 	{
 		return;
@@ -123,7 +126,9 @@ void ULFMuzzleFlashComponent::Flash(const FLFShotInfo& Shot)
 	{
 		Light->SetIntensityUnits(ELightUnits::Candelas);
 		Light->SetUseTemperature(false);
-		Light->SetLightColor(LightColor);
+		Light->SetLightColor(FLinearColor(LightColor.R * LF12Energy,
+            LightColor.G * LF12Energy * (.92f + .08f * LF12Energy),
+            LightColor.B * LF12Energy * LF12Energy, LightColor.A));
 		Light->SetAttenuationRadius(LightRadiusCm);
 		Light->SetIntensity(LightCandela);
 		Light->SetVisibility(true);
@@ -132,18 +137,19 @@ void ULFMuzzleFlashComponent::Flash(const FLFShotInfo& Shot)
 	// against indoor lights or daylight most of it drowns (the shutter time tells which of the three this is).
 	const float Burn = FMath::Clamp(FMath::FRandRange(0.f, 1.f) + (Shot.bSecondaryFlash ? 0.35f : 0.f), 0.f, 1.f);
 	const float Dark = FMath::GetMappedRangeValueClamped(FVector2f(2.f, 33.f), FVector2f(0.f, 1.f), ShutterMs);
-	FlameShare = FMath::Lerp(FMath::Lerp(0.03f, 0.45f, Burn * Burn), FMath::Lerp(0.3f, 0.8f, Burn), Dark);
+	FlameShare = FMath::Lerp(FMath::Lerp(0.14f, 0.55f, Burn), FMath::Lerp(0.3f, 0.8f, Burn), Dark);
 	if (LightCandela > 0.f)
 	{
-		Light->SetIntensity(LightCandela * FMath::Lerp(0.6f, 1.2f, Burn));
+		// The light on the room is this same gas: a weak flame lights weakly (S3-17).
+		Light->SetIntensity(LightCandela * FMath::Lerp(0.3f, 1.2f, Burn));
 		HandLight->SetLightColor(LightColor);
-		HandLight->SetIntensity(HandLightCandela * FMath::Lerp(0.6f, 1.2f, Burn));
+		HandLight->SetIntensity(HandLightCandela * FMath::Lerp(0.3f, 1.2f, Burn));
 		HandLight->SetVisibility(HandLightCandela > 0.f);
 	}
 	if (bStar && Flame)
 	{
 		const float Size = FMath::Max(SizeCm, 4.f) * StarScale * FMath::Lerp(0.36f, 0.62f, Burn) * FMath::Lerp(0.8f, 1.7f, Dark);
-		FaceCamera(Size * FMath::FRandRange(1.25f, 1.7f), Size * FMath::FRandRange(0.85f, 1.15f), 1.f);
+		FaceCamera(Size * FMath::FRandRange(1.0f, 1.25f), Size * FMath::FRandRange(0.85f, 1.15f), 1.f);
 		if (FlameMID)
 		{
 			FlameMID->SetScalarParameterValue(TEXT("Seed"), FMath::FRandRange(0.f, 100.f));

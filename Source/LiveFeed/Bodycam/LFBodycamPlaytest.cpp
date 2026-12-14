@@ -48,6 +48,7 @@ namespace LFPlaytest
 		int32 Count = 0;         // shots
 		bool bClip = false;      // route files: film every frame
 		FString Text;            // Command
+		FVector LookAt = FVector::ZeroVector;   // see
 	};
 
 	FStep At(const TCHAR* N, const FVector& L, const FRotator& R) { FStep S{ N, EAct::Teleport, 0.6f }; S.Loc = L; S.Rot = R; return S; }
@@ -96,7 +97,8 @@ namespace LFPlaytest
 			else if (Do == TEXT("see") && W.Num() >= 8)   // x y z, looking at tx ty tz [seconds]
 			{
 				S.Act = EAct::Teleport; S.Loc = FVector(N(2), N(3), N(4)); S.Seconds = N(8, 1.f);
-				S.Rot = (FVector(N(5), N(6), N(7)) - (S.Loc + FVector(0.f, 0.f, 45.f))).Rotation();   // the camera sits on the chest
+				S.LookAt = FVector(N(5), N(6), N(7));
+				S.Rot = (S.LookAt - (S.Loc + FVector(0.f, 0.f, 45.f))).Rotation();   // the camera sits on the chest
 			}
 			else if (Do == TEXT("wait")) { S.Seconds = N(2, 1.f); }
 			else if (Do == TEXT("walk") || Do == TEXT("sprint")) { S.Act = EAct::Move; S.Seconds = N(2, 1.f); S.Move = FVector2D(N(4), N(3, 1.f)); S.bFlag = Do == TEXT("sprint"); }   // seconds [forward right]
@@ -324,6 +326,11 @@ void ALFBodycamCharacter::TickPlaytest(float DeltaSeconds)
 			SetActorLocation(S.Loc, false, nullptr, ETeleportType::TeleportPhysics);
 			PC->SetControlRotation(S.Rot);
 		}
+		// Down the sights the line starts at the eye, not at the chest: aimed from there every shot went 15 cm over its mark.
+		if (!S.LookAt.IsZero() && SightAlpha > 0.9f)
+		{
+			PC->SetControlRotation((S.LookAt - GetSightEye()).Rotation());
+		}
 		break;
 	case EAct::Move:
 		LastMoveInput = S.Move;
@@ -445,7 +452,11 @@ void ALFBodycamCharacter::TickPlaytest(float DeltaSeconds)
 		UE_LOG(LogTemp, Display, TEXT("CAPTURE shot %d = %s (t=%.2f loc=%s rot=%s)"), PlaytestShot, *Name, PlaytestTime,
 			*GetActorLocation().ToCompactString(), *PC->GetControlRotation().ToCompactString());
 		++PlaytestShot;
-		PC->ConsoleCommand(TEXT("HighResShot ") + CVarLFPlaytestShotSize.GetValueOnGameThread());
+		// The game's own frame (realism_round.ps1 opens the window at the shot size). HighResShot draws the halted moment
+		// several times more: everything that moves by itself then keeps its last motion while it stands still, and the
+		// temporal anti-aliasing tears its edges into a saw-tooth that the player never sees (S3-13).
+		static TAutoConsoleVariable<int32> CVarOld(TEXT("lf.PlaytestHighRes"), 0, TEXT("1 = take the pictures with HighResShot, as before 2026-12-13."));
+		PC->ConsoleCommand(CVarOld.GetValueOnGameThread() > 0 ? TEXT("HighResShot ") + CVarLFPlaytestShotSize.GetValueOnGameThread() : FString(TEXT("Shot")));
 	}
 
 	if (PlaytestStepTime >= S.Seconds && S.Act != EAct::Quit)

@@ -38,6 +38,8 @@ struct LIVEFEED_API FLFBloodSim
 		/** The thread to the next bead: its volume (cm3) and how long it can get (cm). 0 = none. */
 		float Thread = 0.f;
 		float Snap = 0.f;
+		float Until = 0.f;          // the age at which the thread pinches off
+		float Life = 4.f;           // fine spray is gone in the air before it lands
 		bool bLinked = false;       // the bead before this one holds on to it
 	};
 	struct FPuff
@@ -51,16 +53,20 @@ struct LIVEFEED_API FLFBloodSim
 		float Long = 0.5f, Wide = 0.5f;   // half sizes, cm
 	};
 
-	int32 MaxBeads = 900;
+	int32 MaxBeads = 1800;
 
 	FLFBloodSim() : Rng(0x51A2B) {}
 	void Seed(int32 S) { Rng.Initialize(S); }
 
 	/** Ropes: Count chains thrown from Pos along Dir (a cone), the front of each faster than its tail. */
 	void Ropes(const FVector& Pos, const FVector& Dir, int32 Count, float SpeedMin, float SpeedMax, float ConeDeg, float Thick);
+	/** Ropes in a few directions off the axis (Lean degrees away from it): a burst is lopsided, not a star. */
+	void Lobes(const FVector& Pos, const FVector& Dir, int32 HowMany, int32 Count, float SpeedMin, float SpeedMax, float LeanMin, float LeanMax, float Thick);
 	/** Loose drops. */
 	void Drops(const FVector& Pos, const FVector& Dir, int32 Count, float SpeedMin, float SpeedMax, float ConeDeg, float RadiusMin, float RadiusMax);
 	void Mist(const FVector& Pos, const FVector& Dir, int32 Count, float Speed, float Size, float Dense);
+	/** Fine spray: droplets that shoot out, stop and fade within a third of a second. */
+	void Spray(const FVector& Pos, const FVector& Dir, int32 Count, float Speed, float ConeDeg);
 	void Step(float Dt, FLFBloodTrace Trace, TArray<FMark>& Landed);
 	void Clear() { Beads.Reset(); Puffs.Reset(); }
 

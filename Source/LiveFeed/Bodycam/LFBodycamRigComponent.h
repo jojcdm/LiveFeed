@@ -115,7 +115,15 @@ protected:
 	FQuat LastCamQuat = FQuat::Identity;
 	bool bHaveCamQuat = false;
 
+public:
+	/** How far a wall holds the lens back from its place on the chest (world, cm, smoothed). The arms and the gun go back with
+	 *  it: the lens alone was pushed in among the sleeves (S3-02). */
+	FVector GetWallPush() const { return WallPush; }
+	/** The lean as it is now, eased: -1 left to 1 right. */
+	float GetCurrentLean() const { return CurrentLean; }
+
 private:
+	FVector WallPush = FVector::ZeroVector;
 	bool GetChestMount(const ALFBodycamCharacter& Character, FVector& Location, FRotator& Rotation);
 	TWeakObjectPtr<USkeletalMesh> CachedMesh;
 	FSoftObjectPath CachedCalibrationPath;

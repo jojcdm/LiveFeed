@@ -8,6 +8,13 @@ class ULFBodyMeshComponent : public USkeletalMeshComponent
 {
 	GENERATED_BODY()
 
+public:
+	/** How far the shoulders were moved in the wearer's own view (world), see ApplyHandgunIK. */
+	/** How far a wall at the lens has moved the whole drawn body back (world): whoever reads the chest or the head to place
+	 *  the camera takes it off again. */
+	FVector GetBodyShift() const { return GetComponentTransform().TransformVector(BodyShift); }
+	FVector GetArmShift() const { return GetComponentTransform().TransformVector(ArmShift); }
+
 protected:
 	virtual void FinalizeBoneTransform() override;
 
@@ -44,7 +51,11 @@ private:
 		TArray<int32> UpperOnly, LowerOnly, HandChildren, LowerTwist;
 	};
 	void BuildArm(FArm& Arm, const TCHAR* Side);
-	void SolveArm(TArray<FTransform>& Pose, const FArm& Arm, const FTransform& HandTarget, const FVector& Outward, const class ULFBodycamSettings& S) const;
+	void SolveArm(TArray<FTransform>& Pose, const FArm& Arm, const FTransform& HandTarget, const FVector& Outward, const class ULFBodycamSettings& S,
+		const FVector* Lens = nullptr, float* ElbowTurn = nullptr) const;
+	FVector ArmShift = FVector::ZeroVector;   // component space
+	FVector BodyShift = FVector::ZeroVector;   // component space
+	float ElbowTurnL = 0.f, ElbowTurnR = 0.f;   // how far each elbow is swung aside to clear the lens, rad
 	void ApplyHandgunIK(TArray<FTransform>& Pose, const class ALFBodycamCharacter& Character);
 	/** A three-joint finger (01, 02, 03) and the bones each joint carries along. */
 	struct FFinger

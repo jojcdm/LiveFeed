@@ -143,25 +143,26 @@ void FLFSuspectAnimProxy::Layer(const FLFSuspectPose& P, TArray<FTransform>& Loc
 		if (K > 0.f)
 		{
 			FTransform Low = C.CS[Pelvis];
-			const float Drop = FMath::Max(float(Low.GetLocation().Z) - 51.f, 0.f);
-			Low.AddToTranslation(FVector(0.f, 0.f, -Drop * K));
+			const float Drop = FMath::Max(float(Low.GetLocation().Z) - FMath::Lerp(51.f, 31.f, P.Sit), 0.f);
+			Low.AddToTranslation(FVector((P.KneelSide == 0 ? 7.f : -7.f) * P.Sit, -14.f * P.Sit, -Drop * K));
 			C.Set(Pelvis, Low);
 		}
 		for (int32 s = 0; s < 2; ++s)
 		{
 			const bool bDown = s == P.KneelSide;
+			const float Dn = bDown ? 1.f : FMath::Clamp(P.Sit, 0.f, 1.f);   // sitting back, the other knee comes down too
 			const float Slack = s == P.SlackSide ? P.LegSlack * (1.f - K) : 0.f;
 			FVector Off = P.Feet[s].Offset * (1.f - 0.6f * K) + FVector(0.f, 0.f, P.RootLift);
-			Off += bDown ? FVector(0.f, -36.f, -1.f) * K : FVector(s == 0 ? 3.f : -3.f, 25.f, 0.f) * K;
+			Off += FMath::Lerp(FVector(s == 0 ? 3.f : -3.f, 25.f, 0.f), FVector(0.f, -36.f, -1.f), Dn) * K;
 			Off += FVector(0.f, 5.f, 4.5f) * Slack;
 			Feet[s].AddToTranslation(Off);
-			const float Heel = P.Feet[s].Pitch * (1.f - K) + (bDown ? 1.15f * K : 0.f) + 0.42f * Slack;
+			const float Heel = P.Feet[s].Pitch * (1.f - K) + 1.15f * K * Dn + 0.42f * Slack;
 			Feet[s].SetRotation(FQuat(Left, -Heel) * Feet[s].GetRotation());
 			if (Heel > 0.f)
 			{
 				Feet[s].AddToTranslation(FVector(0.f, 0.f, 11.f * FMath::Sin(Heel)));   // it turns about the ball of the foot, not the ankle
 			}
-			const FVector Pole = FMath::Lerp(Knees[s] + Ahead * 60.f + P.Hips, FVector(Knees[s].X, bDown ? 40.f : 90.f, bDown ? -10.f : 70.f), K);
+			const FVector Pole = FMath::Lerp(Knees[s] + Ahead * 60.f + P.Hips, FVector(Knees[s].X + (s == 0 ? 12.f : -12.f) * P.Sit, FMath::Lerp(90.f, 40.f, Dn), FMath::Lerp(70.f, -10.f, Dn)), K);
 			Limb(C, Thigh[s], Calf[s], Foot[s], Pole, Feet[s]);
 		}
 	}

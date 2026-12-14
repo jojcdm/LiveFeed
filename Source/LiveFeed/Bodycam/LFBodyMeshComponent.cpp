@@ -6,6 +6,7 @@
 #include "Components/CapsuleComponent.h"
 #include "Engine/SkeletalMeshSocket.h"
 #include "TwoBoneIK.h"
+#include "Camera/CameraComponent.h"
 #include "Animation/AnimSequence.h"
 
 void ULFBodyMeshComponent::FinalizeBoneTransform()
@@ -356,7 +357,8 @@ namespace LFArm
 	}
 }
 
-void ULFBodyMeshComponent::SolveArm(TArray<FTransform>& Pose, const FArm& Arm, const FTransform& HandTarget, const FVector& Outward, const ULFBodycamSettings& S) const
+void ULFBodyMeshComponent::SolveArm(TArray<FTransform>& Pose, const FArm& Arm, const FTransform& HandTarget, const FVector& Outward, const ULFBodycamSettings& S,
+	const FVector* Lens, float* ElbowTurn) const
 {
 	// Outward: the elbow pole's pull off the shoulder-hand midpoint, cm (sideways and down).
 	if (Arm.Upper == INDEX_NONE)
@@ -371,7 +373,34 @@ void ULFBodyMeshComponent::SolveArm(TArray<FTransform>& Pose, const FArm& Arm, c
 	H.SetLocation(L.GetLocation() + (H0.GetLocation() - L0.GetLocation()) * K);
 	const FTransform L1 = L, H1 = H;
 	// Elbows sit down and a little out, as in a two-handed isosceles hold with a soft bend.
-	const FVector Pole = 0.5f * (U0.GetLocation() + HandTarget.GetLocation()) + Outward;
+	FVector Pole = 0.5f * (U0.GetLocation() + HandTarget.GetLocation()) + Outward;
+	if (Lens && ElbowTurn)
+	{
+		// The elbow may lie anywhere on a circle round the shoulder-hand line. Take the place nearest to the usual one
+		// where neither half of the arm passes close to the lens: a sleeve within a hand's width of it fills the picture
+		// and is cut open by the near plane.
+		const FVector Sh = U0.GetLocation(), Ha = HandTarget.GetLocation();
+		const double A = FVector::Dist(Sh, L.GetLocation()), B = FVector::Dist(L.GetLocation(), H.GetLocation());
+		const FVector Axis = (Ha - Sh).GetSafeNormal();
+		const double D = FMath::Clamp(FVector::Dist(Sh, Ha), FMath::Abs(A - B) + 0.1, A + B - 0.01);
+		const double Along = (A * A - B * B + D * D) / (2.0 * D), Radius = FMath::Sqrt(FMath::Max(0.0, A * A - Along * Along));
+		const FVector Usual = FVector::VectorPlaneProject(Outward, Axis).GetSafeNormal();
+		float Best = 0.f;
+		double BestCost = TNumericLimits<double>::Max();
+		for (int32 k = -24; k <= 24; ++k)
+		{
+			const double Turn = FMath::DegreesToRadians(6.0 * k);
+			const FVector Elbow = Sh + Axis * Along + FQuat(Axis, Turn).RotateVector(Usual) * Radius;
+			const double Near = FMath::Min(FMath::PointDistToSegment(*Lens, Sh, Elbow), FMath::PointDistToSegment(*Lens, Elbow, Ha));
+			const double Cost = Turn * Turn + 0.5 * FMath::Square(FMath::Max(0.0, S.ArmLensClearanceCm - Near));
+			if (Cost < BestCost) { BestCost = Cost; Best = float(Turn); }
+		}
+		*ElbowTurn = FMath::FInterpTo(*ElbowTurn, Best, GetWorld() ? GetWorld()->GetDeltaSeconds() : 1.f, 16.f);
+		if (!Usual.IsNearlyZero() && FMath::Abs(*ElbowTurn) > 0.001f)
+		{
+			Pole = Sh + Axis * Along + FQuat(Axis, *ElbowTurn).RotateVector(Usual) * 60.f;
+		}
+	}
 	AnimationCore::SolveTwoBoneIK(U, L, H, Pole, HandTarget.GetLocation(), false, 1.0, 1.0);
 	H.SetRotation(HandTarget.GetRotation());
 	// Rigid deltas of each segment (the stretch is added afterwards, along the bone).
@@ -776,6 +805,39 @@ void ULFBodyMeshComponent::ApplyHandgunIK(TArray<FTransform>& Pose, const ALFBod
 		Roll(ClavicleR, ArmR.Upper, ClavicleRBones);
 	}
 	const FVector Across = (Pose[ArmR.Upper].GetLocation() - Pose[ArmL.Upper].GetLocation()).GetSafeNormal2D();
+	// The wearer's own view: looking up, the lens turns up but the shoulders would stay where they are, beside and above
+	// it, and the arms ran across the picture. They turn about the lens with the look instead.
+	ArmShift = FVector::ZeroVector;
+	BodyShift = FVector::ZeroVector;
+	FVector Lens = FVector::ZeroVector;
+	const UCameraComponent* Camera = Character.IsLocallyControlled() ? Character.GetBodycamCamera() : nullptr;
+	if (Camera)
+	{
+		Lens = ToWorld.InverseTransformPosition(Camera->GetComponentLocation());
+		const float Up = FMath::Clamp(float(FRotator::NormalizeAxis(Character.GetAimRotation().Pitch)), 0.f, 89.f) * Character.GetBodycamSettings()->ArmPitchFollow;
+		const FVector Wall = ToWorld.InverseTransformVector(Character.GetWallShift() + Character.GetSightLeanShift());
+		if (Up > 0.1f || Wall.SizeSquared() > 0.01)
+		{
+			const FVector Mid = 0.5f * (Pose[ArmR.Upper].GetLocation() + Pose[ArmL.Upper].GetLocation());
+			// Turning about the axis to the right by -Up lifts what is ahead and lowers what is behind.
+			ArmShift = Lens + FQuat(Across, FMath::DegreesToRadians(-Up)).RotateVector(Mid - Lens) - Mid;
+			ArmShift = (Up > 0.1f ? ArmShift : FVector::ZeroVector) + Wall;
+			// The body stays behind its lens: pushed in alone, the lens saw the collar's edges from inside as black shards.
+			BodyShift = ToWorld.InverseTransformVector(Character.GetWallPush());
+			for (FTransform& Bone : Pose) Bone.AddToTranslation(BodyShift);
+			const FVector ArmsOwn = ArmShift - BodyShift;
+			for (const FArm* Arm : { &ArmL, &ArmR })
+			{
+				Pose[Arm->Upper].AddToTranslation(ArmsOwn);
+				Pose[Arm->Lower].AddToTranslation(ArmsOwn);
+				Pose[Arm->Hand].AddToTranslation(ArmsOwn);
+				for (const TArray<int32>* Bones : { &Arm->UpperOnly, &Arm->LowerOnly, &Arm->HandChildren })
+				{
+					for (int32 i : *Bones) Pose[i].AddToTranslation(ArmsOwn);
+				}
+			}
+		}
+	}
 	const ULFBodycamSettings& S = *Character.GetBodycamSettings();
 	// Chest-camera aim and the reload have their own elbow pull (down and in: the forearms rise from the bottom
 	// corners of the frame, and the elbows stay off the torso); low ready and sight view keep the general one.
@@ -784,8 +846,8 @@ void ULFBodyMeshComponent::ApplyHandgunIK(TArray<FTransform>& Pose, const ALFBod
 	// forearm flat along the bottom of the frame (R0-30), so it hangs straight down instead.
 	const float Tucked = FMath::SmoothStep(0.f, 0.5f, FMath::Max(Character.GetWallTuckAlpha(), Character.GetObstructionAlpha()));
 	const FVector Down(0.f, 0.f, -FMath::Lerp(S.ElbowPoleDownCm, S.ChestAimElbowPoleDownCm, ChestAim) - 30.f * Tucked);
-	SolveArm(Pose, ArmR, HandR, Down + Across * FMath::Lerp(S.ElbowPoleOutCm, S.ChestAimElbowPoleOutCm, ChestAim) * (1.f - Tucked), S);
+	SolveArm(Pose, ArmR, HandR, Down + Across * FMath::Lerp(S.ElbowPoleOutCm, S.ChestAimElbowPoleOutCm, ChestAim) * (1.f - Tucked), S, Camera ? &Lens : nullptr, &ElbowTurnR);
 	// The support elbow has its own outward pull: tucked in, it hangs lower in the chest camera.
-	SolveArm(Pose, ArmL, HandL, Down - Across * FMath::Lerp(S.SupportElbowPoleOutCm, S.ChestAimSupportElbowPoleOutCm, ChestAim), S);
+	SolveArm(Pose, ArmL, HandL, Down - Across * FMath::Lerp(S.SupportElbowPoleOutCm, S.ChestAimSupportElbowPoleOutCm, ChestAim), S, Camera ? &Lens : nullptr, &ElbowTurnL);
 	ApplyFingers(Pose, Character);
 }

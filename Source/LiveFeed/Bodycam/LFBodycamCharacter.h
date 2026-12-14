@@ -84,6 +84,10 @@ public:
 	void SetSightView(bool bOn);
 	/** The aiming eye (world), where the sight-view camera sits. */
 	FVector GetSightEye() const;
+	/** The eye the gun was lined up with this frame (carried along if the body has moved since): where the camera goes in
+	 *  sight view, so the sights stay in line whatever the head does. */
+	FVector GetSightEyeForView() const;
+	const UCameraComponent* GetBodycamCamera() const { return BodycamCamera; }
 	ELFGunState GetGunState() const { return GunState; }
 	/** Handgun IK targets for this frame (world): the HandGrip_R socket transform the gun should be at, the support
 	 *  hand's target when off the gun, and how much the support hand is on the gun (1 = two-handed grip). */
@@ -171,6 +175,16 @@ public:
 
 	/** How far the gun is tucked into compressed ready by a wall ahead of the camera (0-1). */
 	float GetWallTuckAlpha() const { return WallTuckAlpha; }
+	/** How the chest moves with the hands' work (draw, holster, reload): degrees for the body camera and cm of drop. */
+	const FRotator& GetHandlingTurn() const { return HandlingTurn; }
+	/** A wall at the lens: how far arms and gun go back with it, and down out of its way (world, cm). */
+	FVector GetWallShift() const;
+	FVector GetWallPush() const;
+	/** What of that is in the body's bones now (world). */
+	FVector GetBodyShift() const;
+	/** Leaning while looking down the sights: eye, arms and gun go over together, the head stays level (world, cm). */
+	FVector GetSightLeanShift() const;
+	float GetHandlingDropCm() const { return HandlingDropCm; }
 	/** Where the muzzle would be this frame with nothing in the way (world). */
 	FVector GetUnobstructedMuzzle() const { return UnobstructedMuzzle; }
 	/** Where the posed gun's muzzle is this frame, after obstruction (world). */
@@ -237,6 +251,10 @@ protected:
 	 *  in the dark motel room they were a pure black silhouette). Small, shadowless, scaled by the hit distance. */
 	UPROPERTY(VisibleAnywhere, Category="Weapon")
 	TObjectPtr<class UPointLightComponent> FlashlightBounce;
+
+	/** Stands on the patch the beam lights, facing away from that surface (FlashlightRoomBounce). */
+	UPROPERTY()
+	TObjectPtr<class USpotLightComponent> FlashlightRoomBounce;
 
 	/** Optional laser module (K): the dot where the beam lands, and its faint glow on the surface. They live on a small
 	 *  local actor of their own (made in BeginPlay): a dot component on the character itself was never drawn. */
@@ -371,6 +389,7 @@ public:
 	float GetFlashlightHitDistanceCm() const { return FlashlightHitCm; }
 private:
 	float FlashlightHitCm = 1.0e5f;
+	FVector FlashlightHitAt = FVector::ZeroVector, FlashlightHitNormal = FVector::UpVector;
 	/** Rough diffuse reflectance of what the weapon light is on (by ballistic material): the bounce onto the hands. */
 	float FlashlightHitAlbedo = 0.5f;
 	void BuildInput();
@@ -449,6 +468,10 @@ private:
 	int32 ShotCount = 0;
 	double LastShotTime = -1.0;
 	double LastBumpTime = -10.0;   // last time he ran into something hard
+	double ReelUntil = -10.0;      // ... hard enough to stop him for a moment
+	double JumpAt = -1.0;          // the knees have bent, the feet leave the ground then
+	/** The part of a walking wish (world, flat) that a wall close in front leaves: nobody walks with his chest lens on the blocks. */
+	FVector ShortOfWall(const FVector& Wish) const;
 	double PendingShotUntil = -10.0;   // a trigger pull waiting for the barrel to come onto the view
 	float PressOutAlpha = 0.f;     // 1 = trigger held against a wall: the muzzle comes down to where the bullet can go
 	float LastSplit = 0.f;
@@ -520,6 +543,11 @@ private:
 	FRotator AppliedSway = FRotator::ZeroRotator;   // the hold sway actually put on the gun this frame
 	float ObstructionAlpha = 0.f;         // 0..1 smoothed: how far a wall in front has pushed the gun back and up
 	float StrafeLagVel = 0.f;             // the sideways speed the gun's strafe lag trails behind (cm/s)
+	FRotator HandlingTurn = FRotator::ZeroRotator;
+	float HandlingDropCm = 0.f;
+	FVector SightEyeUsed = FVector::ZeroVector;   // world, at PoseActorLocation
+	FVector PoseActorLocation = FVector::ZeroVector;   // where the actor was when the gun was posed (its movement runs later)
+	FVector LF9FrontInMesh = FVector::ZeroVector;   // FrontSightTop marker, LF-9 mesh space
 	float WallTuckAlpha = 0.f;            // 0..1 smoothed: the camera-sweep wall tuck into compressed ready
 	float ObstructionTarget = 0.f;
 	FVector UnobstructedMuzzle = FVector::ZeroVector;

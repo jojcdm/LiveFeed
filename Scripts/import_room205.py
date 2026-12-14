@@ -303,7 +303,7 @@ def instance(name, parent, params):
 def materials():
     surf, clear, sh = master("M_R205_Surface"), master("M_R205_Clear", True), shade()
     glow, crt = EAL.load_asset("/Game/LiveFeed/Motel/M_MotelGlow"), EAL.load_asset("/Game/LiveFeed/Motel/M_MotelCRT")
-    special = {"Tube": (glow, dict(Emissive=25.0, Color=(0.70, 1.0, 0.58))), "CrtScreen": (crt, {}), "LampShade": (sh, dict(Emissive=5.0)), "LampShadeIn": (sh, dict(Emissive=9.0)),
+    special = {"Tube": (glow, dict(Emissive=25.0, Color=(0.70, 1.0, 0.58))), "CrtScreen": (crt, {}), "LampShade": (sh, dict(Emissive=170.0)), "LampShadeIn": (sh, dict(Emissive=420.0)),
                "ClearPlastic": (clear, flat((0.5, 0.52, 0.52), 0.08, Opacity=0.22))}
     for slot, (name, params) in MATS.items():
         if params is None:

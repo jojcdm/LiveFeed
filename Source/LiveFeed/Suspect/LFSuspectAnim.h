@@ -40,6 +40,7 @@ struct FLFSuspectPose
 	FLFSuspectFoot Feet[2];   // left, right: steps (LFSuspectGait)
 	float Kneel = 0.f;        // 0..1, down on one knee
 	int32 KneelSide = 0;      // the knee on the floor: 0 = left
+	float Sit = 0.f;          // 0..1, with Kneel: both knees down and the hips back on the heels
 	float LegSlack = 0.f;     // 0..1: the heel of SlackSide comes up, the knee falls forward: no weight on that leg
 	int32 SlackSide = 0;
 };

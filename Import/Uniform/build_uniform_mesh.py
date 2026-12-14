@@ -14,13 +14,16 @@ from uniform_lib import (B, TAU, Limb, Noise, add, bake, cord, disc, folds, gaus
                          ray_profile, ring_tris, rings, smooth01, tiles, tube_mesh, write)
 
 
+CUFF = 5.4      # cm, the cuff's length
+
+
 # ---- sleeves ---------------------------------------------------------------------------------------------------
 def sleeve_height(th, s, J, cuff0):
     """Fold height (cm, >= 0) of the shirt sleeve. J = elbow, cuff0 = where the cuff starts."""
     fore = smooth01(J - 2, J + 8, s) * (1 - smooth01(cuff0 - 0.6, cuff0, s))
     upper = 1 - smooth01(J - 6, J + 3, s)
     body = 1 - smooth01(cuff0 - 0.5, cuff0, s)
-    h = fore * (0.30 * folds(3, th, s, 0.045, 1.25, 13.0) + 0.20 * folds(17, th, s, -0.07, 1.7, 9.0))   # halved (S2-09): deep soft rolls read as inflated rubber
+    h = fore * (0.20 * folds(3, th, s, 0.045, 1.25, 13.0) + 0.12 * folds(17, th, s, -0.07, 1.7, 9.0))   # halved (S2-09): deep soft rolls read as inflated rubber
     h += upper * (0.62 * folds(29, th, s, -0.04, 1.2, 14.0) + 0.30 * folds(31, th, s, 0.08, 1.8, 8.0))
     # The elbow: folds fan out from the inside of the bend.
     h += 0.75 * gauss(s, J + 0.5, 5.2) * (0.30 + 0.70 * (0.5 + 0.5 * np.cos(th)) ** 1.2) * rings(41, th, s, 2.6, 2.4, 0.0)
@@ -49,9 +52,9 @@ def build_sleeve(side, C, body, outfit, maps):
     front = (H - E) - ((H - E) @ up) * up                     # the side the elbow bends to
     limb = Limb([S, E, H], front / np.linalg.norm(front), 2.6)
     J, L = limb.joint, limb.len + 0.7
-    cuff0 = L - 6.6
+    cuff0 = L - CUFF
     s = np.r_[np.linspace(4, J - 9, 26)[:-1], np.linspace(J - 9, J + 9, 62)[:-1], np.linspace(J + 9, cuff0 - 8, 22)[:-1],
-              np.linspace(cuff0 - 8, cuff0 + 0.05, 34), np.array([0.12, 0.3, 0.8, 2.0, 3.4, 4.8, 5.9, 6.3, 6.6]) + cuff0]
+              np.linspace(cuff0 - 8, cuff0 + 0.05, 34), np.array([0.12, 0.3, 0.8, 1.7, 2.8, 3.9, 4.8, 5.1, CUFF]) + cuff0]
     nth = 96
     a = np.linspace(0, TAU, nth, endpoint=False)              # mirrored on the right arm, so one set of maps fits both
     P, D = limb.dirs(s, a * sg)
@@ -60,19 +63,19 @@ def build_sleeve(side, C, body, outfit, maps):
     R = R + np.interp(s, [0, 10, 24, J, J + 8, cuff0 - 6, cuff0], [1.0, 1.5, 1.4, 0.8, 0.45, 0.3, 0.35])[:, None]
     R = np.maximum(R, (ro + 0.35) * (1 - smooth01(8, 12, s))[:, None])
     # The cuff: a stiff, slightly oval band over the glove's wrist.
-    rc = 3.5 * (1 + 0.09 * np.cos(2 * (a - 1.2)))             # 4.45 -> 3.5 (S2-09): a buttoned cuff, not a tube
-    k = smooth01(cuff0 - 4.0, cuff0 - 0.2, s)[:, None]
+    rc = 2.95 * (1 + 0.10 * np.cos(2 * (a - 1.2)))            # 4.45 -> 3.5 (S2-09) -> 2.95 (S3-14): closed round the wrist
+    k = smooth01(cuff0 - 5.0, cuff0 - 0.1, s)[:, None] ** 1.6   # the sleeve is gathered into it
     R = R * (1 - k) + (rc + 0.30)[None] * k
     TH, SS = np.meshgrid(a, s)
     R = R + sleeve_height(TH, SS, J, cuff0)
     on = s >= cuff0 + 0.06
-    R[on] = rc + np.interp(s[on], [cuff0, cuff0 + 0.3, L - 0.3, L], [0.20, 0.42, 0.42, 0.30])[:, None]
+    R[on] = rc + np.interp(s[on], [cuff0, cuff0 + 0.3, L - 0.3, L], [0.16, 0.30, 0.30, 0.16])[:, None] + 0.05 * (folds(71, TH, SS, 0.0, 2.2, 3.5)[on] - 0.4)
     R[on] += (0.2 * smooth01(2.05, 2.12, TH) * (1 - smooth01(2.6, 3.1, TH)))[on]     # the buttoned overlap
     R = np.maximum(R, r * (s < L - 1)[:, None] + 0.3)
     print(f'sleeve {side}: skin {r[s > J + 8].mean():.2f}, forearm {R[(s > J + 8) & (s < cuff0 - 4)].mean():.2f}, wrist skin {r[on].mean():.2f} max {r[on].max():.2f}, cuff {R[on].mean():.2f} cm')
     x, n, uv, tri, sv = tube_mesh(limb, s, R, (4.5, 0.28), sg < 0)
     add(x, n, uv, tri, 0, arm_weights(C, side, J, sv))
-    for bs in (cuff0 + 2.0, cuff0 + 4.6):
+    for bs in (cuff0 + 1.5, cuff0 + 3.7):
         q = np.array([bs])
         Pb, Db = limb.dirs(q, np.array([2.35 * sg]))
         rr = np.interp(2.35, a, R[np.searchsorted(s, bs)])
@@ -88,13 +91,18 @@ def build_sleeve(side, C, body, outfit, maps):
     Hh += -0.07 * np.exp(-(seam / 0.10) ** 2) + 0.025 * np.exp(-((seam - 0.55) / 0.22) ** 2)
     Hh -= 0.030 * np.exp(-((seam - 0.55) / 0.05) ** 2) * (np.mod(S2 / 0.32, 1) < 0.62)
     inc = S2 > cuff0
-    for off in (0.55, 6.05):                                                                       # cuff stitching
+    Hh += (1 - inc) * (0.07 * folds(81, TT, S2, 0.10, 3.6, 4.5, sharp=0.5) + 0.035 * folds(83, TT, S2, -0.16, 6.5, 2.4, sharp=0.5))   # fine sharp creases
+    thread = np.zeros_like(Hh)
+    for off in (0.45, CUFF - 0.55):                                                                       # cuff stitching
         Hh += inc * (0.03 * np.exp(-((S2 - cuff0 - off) / 0.25) ** 2)
                      - 0.035 * np.exp(-((S2 - cuff0 - off) / 0.05) ** 2) * (np.mod(TT * 5.0 / 0.32, 1) < 0.62))
+        thread += inc * np.exp(-((S2 - cuff0 - off) / 0.045) ** 2) * (np.mod(TT * 5.0 / 0.32, 1) < 0.62)
+    thread += np.exp(-((seam - 0.55) / 0.045) ** 2) * (np.mod(S2 / 0.32, 1) < 0.62)
+    worn = np.clip(np.exp(-((S2 - L + 0.12) / 0.14) ** 2) + 0.7 * np.exp(-((S2 - cuff0 - 0.12) / 0.10) ** 2), 0, 1)     # rubbed edges
     Hh += inc * 0.05 * (folds(71, TT, S2, 0.0, 2.2, 3.5) - 0.4) - 0.06 * np.exp(-((S2 - cuff0) / 0.08) ** 2)
     cav = bake('DutySleeve', Hh, du, dv) * (1 - 0.45 * np.exp(-((S2 - cuff0 + 0.25) / 0.35) ** 2))
     d = full - gaussian_filter(full, (1.6 / dv, 1.6 / du), mode=('nearest', 'wrap'))
-    png('DutySleeve_M', np.stack([cav * np.clip(1 + d * 1.3, 0.45, 1), np.clip(d * 2.5, 0, 1), 0 * cav], -1))
+    png('DutySleeve_M', np.stack([cav * np.clip(1 + d * 1.3, 0.45, 1), np.clip(d * 2.5, 0, 1), np.clip(0.8 * thread + 0.6 * worn, 0, 1)], -1))
 
 
 # ---- trousers --------------------------------------------------------------------------------------------------

@@ -29,7 +29,7 @@ foreach ($lv in $levels) {
   # 1. Stills and clips, fixed 30 fps, no sound.
   $start = Get-Date
   $log = Join-Path $root "Saved\Logs\rr_$lv.log"
-  Invoke-Game $map "rr_$lv.log" "-NoSound -UseFixedTimeStep -FPS=30" "t.MaxFPS 30$extra, lf.Playtest $mode"
+  Invoke-Game $map "rr_$lv.log" "-NoSound -UseFixedTimeStep -FPS=30" "t.MaxFPS 30, r.SetRes ${Size}w$extra, lf.Playtest $mode"
   $lines = Select-String -Path $log -Pattern "CAPTURE |Error:|Ensure|Fatal" | ForEach-Object { $_.Line }
   $lines | Set-Content (Join-Path $dest "log.txt")
   $names = @($lines | ForEach-Object { if ($_ -match 'CAPTURE shot \d+ = (\S+)') { $Matches[1] } })

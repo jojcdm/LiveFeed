@@ -448,12 +448,38 @@ W w;
 float3 N3 = normalize(float3(VN.xy, 0.0));
 float3 R = cross(float3(0, 0, 1), N3);
 float3 V = normalize(WP - Cam);
+// A shot pane (ALFBrokenPane) is drawn by its pieces: they keep the curtain of the pane they came from.
+Obj = lerp(Obj, PaneAt, PaneOn);
 float3 rel = WP - Obj;
 float seed = w.h(floor(Obj.xy * 0.05) + floor(Obj.z * 0.01) * 7.0);
 float into = max(-dot(V, N3), 0.08);
 float2 p = float2(dot(rel, R), rel.z);
 float2 dir = float2(dot(V, R), V.z) / into;
 float2 c = p + dir * 9.0;                                   // the curtain hangs 9 cm behind the pane
+float4 HH[4] = { Hole0, Hole1, Hole2, Hole3 };
+float hole = 0.0, crushed = 0.0, torn = 0.0, fray = 0.0;
+for (int i = 0; i < 4; i++)
+{
+    if (PaneOn > 0.5 && HH[i].w > 0.5)
+    {
+        // The bullet's hole: round, a ring of crushed white glass, dense short cracks; the long ones are the pieces' edges.
+        float2 h = float2(dot(HH[i].xyz - Obj, R), HH[i].z - Obj.z), e = p - h;
+        float d = length(e), s = HH[i].w * 3.7;
+        float2 u = e / max(d, 1e-3);
+        float j = w.n(u * 2.3 + s + 9.0), j2 = w.n(u * 6.0 + s + 31.0);
+        hole = max(hole, 1.0 - smoothstep(0.50, 0.58, d * lerp(0.85, 1.2, j)));
+        crushed = max(crushed, (1.0 - smoothstep(0.7, 1.9 * lerp(0.6, 1.5, j2), d)) * lerp(0.75, 1.0, w.h(floor(e * 14.0))));
+        float a = (atan2(e.y, e.x) / 6.2831853 + 0.5) * 38.0, k = floor(a), q0 = w.h(float2(k, s));
+        float off = abs(frac(a) - lerp(0.3, 0.7, w.h(float2(k, s + 4.0))) - 0.10 * sin(d * 1.3 + q0 * 20.0)) * 6.2831853 / 38.0 * d;
+        float len = lerp(1.6, 11.0, q0 * q0 * q0), wd = lerp(0.045, 0.012, saturate(d / len));
+        crushed = max(crushed, step(d, len) * (1.0 - smoothstep(wd, wd * 1.8, off)) * 0.8);
+        // The cloth behind: a small torn hole, a few light threads round it, and a twitch that dies away.
+        c.x += Shake * exp(-length(c - h) / 22.0);
+        float t2 = length(c - h) * lerp(0.75, 1.3, j2);
+        torn = max(torn, 1.0 - smoothstep(0.42, 0.6, t2));
+        fray = max(fray, smoothstep(0.5, 0.7, t2) * (1.0 - smoothstep(0.75, 1.1, t2)));
+    }
+}
 float gapAt = lerp(-45.0, 45.0, w.h(float2(seed, 3.0)));
 float gapW = lerp(1.5, 15.0, pow(w.h(float2(seed, 5.0)), 2.0)) * lerp(0.6, 1.5, saturate(0.5 - c.y / 120.0));
 bool blind = seed > 0.62;
@@ -486,16 +512,32 @@ float through = lerp(0.35, 1.15, shade) * (0.55 + 0.6 * exp(-dot(c - float2(60, 
 float dirt = w.n(p * 0.05 + seed * 30.0) * 0.5 + w.n(float2(p.x * 0.3, p.y * 0.02)) * 0.5;
 Glow3 = lerp(glowRoom, CurtainColor * through * (blind ? 0.55 : 0.8), cover) * CurtainGlow;
 Rough = lerp(0.04, 0.22, smoothstep(0.45, 0.8, dirt));
-return lerp(room, cloth * shade, cover) * lerp(0.55, 0.7, dirt) + 0.012 * dirt;
+float bare = max(hole, Open);                               // no glass in front here
+crushed *= 1.0 - bare;
+Rough = lerp(lerp(Rough, 0.7, crushed), 1.0, bare);
+Spec = lerp(SpecIn, 0.0, bare);
+Glow3 *= 1.0 - torn * 0.9;
+float3 seen = lerp(room, cloth * shade, cover);
+seen = lerp(seen * (1.0 + 0.5 * fray * cover), room * 0.15, torn * cover);
+return lerp(seen * lerp(lerp(0.55, 0.7, dirt), 0.75, bare) + 0.012 * dirt * (1.0 - bare), float3(0.62, 0.66, 0.65), crushed);
 """
+
+
+def rgba(mat, v, x=-1000, y=440):
+    """A vector parameter's four channels as one float4 (its plain output has three)."""
+    a = MEL.create_material_expression(mat, unreal.MaterialExpressionAppendVector, x, y)
+    if not (MEL.connect_material_expressions(v, "", a, "A") and MEL.connect_material_expressions(v, "A", a, "B")):
+        raise RuntimeError("MOTEL: rgba")
+    return a
 
 
 def build_glass():
     path = f"{MOTEL}/M_MotelGlass"
     mat = new_material(MOTEL, "M_MotelGlass")
-    c = custom(mat, GLASS_HLSL, ["WP", "VN", "Cam", "Obj", "CurtainColor", "CurtainGlow"], -500, 0, "WindowBehindGlass")
+    c = custom(mat, GLASS_HLSL, ["WP", "VN", "Cam", "Obj", "CurtainColor", "CurtainGlow", "PaneAt", "PaneOn", "Open", "Shake", "SpecIn"]
+               + [f"Hole{i}" for i in range(4)], -500, 0, "WindowBehindGlass")
     outs = []
-    for n, t in (("Glow3", unreal.CustomMaterialOutputType.CMOT_FLOAT3), ("Rough", unreal.CustomMaterialOutputType.CMOT_FLOAT1)):
+    for n, t in (("Glow3", unreal.CustomMaterialOutputType.CMOT_FLOAT3), ("Rough", unreal.CustomMaterialOutputType.CMOT_FLOAT1), ("Spec", unreal.CustomMaterialOutputType.CMOT_FLOAT1)):
         o = unreal.CustomOutput()
         o.set_editor_property("output_name", n)
         o.set_editor_property("output_type", t)
@@ -506,59 +548,114 @@ def build_glass():
                  ("Cam", MEL.create_material_expression(mat, unreal.MaterialExpressionCameraPositionWS, -900, -180)),
                  ("Obj", MEL.create_material_expression(mat, unreal.MaterialExpressionObjectPositionWS, -900, -120)),
                  ("CurtainColor", vector(mat, "CurtainColor", (1.0, 0.62, 0.32, 1), -900, 0)),
-                 ("CurtainGlow", scalar(mat, "CurtainGlow", 0.0, -900, 80))):
+                 ("CurtainGlow", scalar(mat, "CurtainGlow", 0.0, -900, 80)),
+                 # A shot pane (LFBreakables): where the whole pane stood, its holes, the gaps without glass, the cloth's twitch.
+                 ("PaneAt", vector(mat, "PaneAt", (0, 0, 0, 0), -900, 140)), ("PaneOn", scalar(mat, "PaneOn", 0.0, -900, 200)),
+                 ("Open", scalar(mat, "Open", 0.0, -900, 260)), ("Shake", scalar(mat, "Shake", 0.0, -900, 320)),
+                 ("SpecIn", scalar(mat, "Specular", 0.6, -900, 380)),
+                 *[(f"Hole{i}", rgba(mat, vector(mat, f"Hole{i}", (0, 0, 0, 0), -1200, 440 + 120 * i))) for i in range(4)]):
         if not MEL.connect_material_expressions(e, "", c, n):
             raise RuntimeError("MOTEL: M_MotelGlass: no link for " + n)
     if not (MEL.connect_material_property(c, "return", unreal.MaterialProperty.MP_BASE_COLOR) or MEL.connect_material_property(c, "", unreal.MaterialProperty.MP_BASE_COLOR)):
         raise RuntimeError("MOTEL: M_MotelGlass: no colour output")
-    for n, p in (("Glow3", unreal.MaterialProperty.MP_EMISSIVE_COLOR), ("Rough", unreal.MaterialProperty.MP_ROUGHNESS)):
+    for n, p in (("Glow3", unreal.MaterialProperty.MP_EMISSIVE_COLOR), ("Rough", unreal.MaterialProperty.MP_ROUGHNESS), ("Spec", unreal.MaterialProperty.MP_SPECULAR)):
         if not MEL.connect_material_property(c, n, p):
             raise RuntimeError("MOTEL: M_MotelGlass: no output " + n)
-    MEL.connect_material_property(scalar(mat, "Specular", 0.6, -500, 260), "", unreal.MaterialProperty.MP_SPECULAR)
     finish(mat, path)
     return mat
 
 
 CAR_WINDOW_HLSL = r"""
-// Tempered side and rear panes crumble out whole when shot (Realism #75). Up to four shattered panes per car part:
-// a pixel within Radius of a hole's centre whose surface faces the same way as the hit pane is cut away; the
-// normal test keeps the neighbouring panes (side vs rear) of the same mesh section intact.
-float3 C[4] = { C0.xyz, C1.xyz, C2.xyz, C3.xyz };
-float3 H[4] = { N0.xyz, N1.xyz, N2.xyz, N3.xyz };
-float cut = 0.0;
+// Tempered side and rear panes (Realism #75, S3-09; ULFBreakablesSubsystem::ShatterCarPane). Up to four shot panes per car part:
+// HoleC = the hit and the time since, HoleN = the pane's normal and a seed, Edge = how far the glass reaches from the hit in 16
+// directions. First the whole pane goes white with cracks round ~1 cm cubes; then it lets go from the hole outwards, in clumps,
+// and a toothed rim stays in the frame.
+struct G
+{
+    float h(float2 p) { p = frac(p * float2(0.1031, 0.1130)); p += dot(p, p.yx + 33.33); return frac((p.x + p.y) * p.x); }
+    float n(float2 p) { float2 i = floor(p), f = frac(p); f = f * f * (3.0 - 2.0 * f);
+        return lerp(lerp(h(i), h(i + float2(1, 0)), f.x), lerp(h(i + float2(0, 1)), h(i + float2(1, 1)), f.x), f.y); }
+    // Distance to the nearest crack between cells, and the cell's own number.
+    float2 cells(float2 p)
+    {
+        float2 i = floor(p), f = frac(p), best = 9.0; float id = 0.0;
+        for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++)
+        {
+            float2 o = float2(x, y), c = o + float2(h(i + o), h(i + o + 57.0)) * 0.8 + 0.1 - f;
+            float d = dot(c, c);
+            if (d < best.x) { best.y = best.x; best.x = d; id = h(i + o + 91.0); } else if (d < best.y) best.y = d;
+        }
+        return float2(sqrt(best.y) - sqrt(best.x), id);
+    }
+};
+G g;
+float4 C[4] = { C0, C1, C2, C3 };
+float4 H[4] = { N0, N1, N2, N3 };
+float4 E[16] = { E00, E01, E02, E03, E10, E11, E12, E13, E20, E21, E22, E23, E30, E31, E32, E33 };
+float cut = 0.0, white = 0.0, crack = 0.0;
 for (int i = 0; i < 4; i++)
 {
-    if (dot(H[i], H[i]) > 0.5 && distance(WP, C[i]) < Radius && abs(dot(normalize(N), H[i])) > 0.8)
-    {
-        cut = 1.0;
-    }
+    if (dot(H[i].xyz, H[i].xyz) < 0.5) continue;
+    float3 d = WP - C[i].xyz;
+    if (abs(dot(d, H[i].xyz)) > 14.0 || abs(dot(normalize(N), H[i].xyz)) < 0.6) continue;
+    float3 U = normalize(cross(H[i].xyz, float3(0, 0, 1))), V = cross(U, H[i].xyz);
+    float2 p = float2(dot(d, U), dot(d, V));
+    float r = length(p), a = atan2(p.y, p.x) / 6.2831853 * 16.0;
+    a = a < 0.0 ? a + 16.0 : a;
+    int k = (int)floor(a) % 16, k2 = (k + 1) % 16;
+    float edge = lerp(E[i * 4 + k / 4][k % 4], E[i * 4 + k2 / 4][k2 % 4], frac(a));
+    if (r > edge + 5.0) continue;
+    float s = H[i].w;
+    float2 c1 = g.cells(p * 1.15 + s), c2 = g.cells(p * 0.33 + s * 2.0 + g.n(p * 0.7) * 0.6);
+    crack = max(1.0 - smoothstep(0.03, 0.13, c1.x), (1.0 - smoothstep(0.02, 0.07, c2.x)) * 0.8);
+    white = 0.30 + 0.30 * c1.y + 0.35 * exp(-r / 9.0);
+    float t = C[i].w - 0.30;
+    float clump = g.cells(p * 0.20 + s * 3.0).y;
+    float tooth = 0.4 + 3.2 * pow(g.n(p * 0.16 + s), 3.0) + 1.4 * c1.y;        // what the frame keeps hold of
+    if (r < 0.7 + 0.5 * c1.y || (t > 0.0 && t > 0.22 * r / edge + 0.22 * clump && edge - r > tooth)) cut = 1.0;
 }
 clip(0.5 - cut);
-return Op;
+float broken = saturate(white * 3.0);
+Base2 = lerp(BaseIn, float3(0.66, 0.72, 0.71), saturate(white + crack) * broken);
+Rough2 = lerp(RoughIn, 0.45, broken);
+return lerp(Op, saturate(0.45 + white * 0.5 + 0.5 * crack), broken);
 """
 
 
 def build_car_window():
-    # Replaces City Sample's M_veh_window on the parked cars: dark tinted, glossy, see-through, with shot-out holes.
+    # Replaces City Sample's M_veh_window on the parked cars: dark tinted, glossy, see-through, with panes that craze and fall.
     path = f"{MOTEL}/M_CarWindow"
     mat = new_material(MOTEL, "M_CarWindow")
     mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
     tlm = unreal.TranslucencyLightingMode
     mat.set_editor_property("translucency_lighting_mode", next(getattr(tlm, n) for n in ("TLM_SURFACE_FORWARD_SHADING", "TLM_SURFACE_PER_PIXEL_LIGHTING", "TLM_SURFACE") if hasattr(tlm, n)))
     mat.set_editor_property("two_sided", True)
-    MEL.connect_material_property(vector(mat, "Base", (0.01, 0.012, 0.012, 1), -500, -200), "", unreal.MaterialProperty.MP_BASE_COLOR)
-    MEL.connect_material_property(scalar(mat, "Roughness", 0.04, -500, -100), "", unreal.MaterialProperty.MP_ROUGHNESS)
     MEL.connect_material_property(scalar(mat, "Specular", 0.5, -500, -40), "", unreal.MaterialProperty.MP_SPECULAR)
-    names = ["WP", "N", "C0", "C1", "C2", "C3", "N0", "N1", "N2", "N3", "Radius", "Op"]
-    c = custom(mat, CAR_WINDOW_HLSL, names, -300, 200, "CarWindowHoles", unreal.CustomMaterialOutputType.CMOT_FLOAT1)
-    MEL.connect_material_expressions(MEL.create_material_expression(mat, unreal.MaterialExpressionWorldPosition, -900, 0), "", c, "WP")
-    MEL.connect_material_expressions(MEL.create_material_expression(mat, unreal.MaterialExpressionVertexNormalWS, -900, 60), "", c, "N")
-    for i in range(4):
-        MEL.connect_material_expressions(vector(mat, f"HoleC{i}", (0, 0, 0, 0), -900, 120 + i * 60, "Holes"), "", c, f"C{i}")
-        MEL.connect_material_expressions(vector(mat, f"HoleN{i}", (0, 0, 0, 0), -700, 120 + i * 60, "Holes"), "", c, f"N{i}")
-    MEL.connect_material_expressions(scalar(mat, "HoleRadius", 60.0, -900, 400, "Holes"), "", c, "Radius")
-    MEL.connect_material_expressions(scalar(mat, "Opacity", 0.7, -900, 460), "", c, "Op")
-    MEL.connect_material_property(c, "", unreal.MaterialProperty.MP_OPACITY)
+    vecs = [f"C{i}" for i in range(4)] + [f"N{i}" for i in range(4)] + [f"E{i}{k}" for i in range(4) for k in range(4)]
+    c = custom(mat, CAR_WINDOW_HLSL, ["WP", "N", "Op", "BaseIn", "RoughIn"] + vecs, -300, 200, "CarWindowHoles", unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+    outs = []
+    for n, t in (("Base2", unreal.CustomMaterialOutputType.CMOT_FLOAT3), ("Rough2", unreal.CustomMaterialOutputType.CMOT_FLOAT1)):
+        o = unreal.CustomOutput()
+        o.set_editor_property("output_name", n)
+        o.set_editor_property("output_type", t)
+        outs.append(o)
+    c.set_editor_property("additional_outputs", outs)
+    links = [("WP", MEL.create_material_expression(mat, unreal.MaterialExpressionWorldPosition, -900, 0)),
+             ("N", MEL.create_material_expression(mat, unreal.MaterialExpressionVertexNormalWS, -900, 60)),
+             ("Op", scalar(mat, "Opacity", 0.7, -900, 460)),
+             ("BaseIn", vector(mat, "Base", (0.01, 0.012, 0.012, 1), -900, -200)),
+             ("RoughIn", scalar(mat, "Roughness", 0.04, -900, -100))]
+    for k, n in enumerate(vecs):
+        param = {"C": f"HoleC{n[1:]}", "N": f"HoleN{n[1:]}", "E": f"Edge{n[1:]}"}[n[0]]
+        links.append((n, rgba(mat, vector(mat, param, (0, 0, 0, 0), -1500, 120 + k * 120, "Holes"))))
+    for n, e in links:
+        if not MEL.connect_material_expressions(e, "", c, n):
+            raise RuntimeError("MOTEL: M_CarWindow: no link for " + n)
+    if not (MEL.connect_material_property(c, "return", unreal.MaterialProperty.MP_OPACITY) or MEL.connect_material_property(c, "", unreal.MaterialProperty.MP_OPACITY)):
+        raise RuntimeError("MOTEL: M_CarWindow: no opacity")
+    for n, p in (("Base2", unreal.MaterialProperty.MP_BASE_COLOR), ("Rough2", unreal.MaterialProperty.MP_ROUGHNESS)):
+        if not MEL.connect_material_property(c, n, p):
+            raise RuntimeError("MOTEL: M_CarWindow: no output " + n)
     finish(mat, path)
     return mat
 
@@ -589,8 +686,10 @@ P = Cam + (frac((P - Cam) / Box + 0.5) - 0.5) * Box;
 float3 F = normalize(V);
 float3 R = normalize(cross(F, P - Cam) + float3(1e-4, 0, 0));
 float d = length(P - Cam);
-float w = max(Width, d * 0.00165);
-return P + R * (UV.x - 0.5) * w * 2.0 + F * (UV.y - 0.5) * Len * lerp(0.7, 1.25, frac(Rnd * 7.7)) - WP;
+// Drops of many sizes; close to the fixed-focus lens they go wide and soft (E3-15).
+float nr = saturate(1.0 - d / 170.0);
+float w = max(Width * lerp(0.45, 1.7, pow(frac(Rnd * 3.9), 2.5)), d * 0.00165) + 1.3 * nr * nr;
+return P + R * (UV.x - 0.5) * w * 2.0 + F * (UV.y - 0.5) * (Len * lerp(0.35, 1.45, frac(Rnd * 7.7)) + 5.0 * nr) - WP;
 """
 
 # Light on a drop: what reaches it, times a strong forward lobe (a drop between you and a lamp flares, one lit from your
@@ -635,12 +734,14 @@ RAIN_COLOR = r"""
 float x = abs(UV.x * 2.0 - 1.0);
 float a = exp(-x * x * 5.0) * smoothstep(0.0, 0.25, UV.y) * smoothstep(1.0, 0.6, UV.y);
 float d = length(WP - Cam);
-a *= Width / max(Width, d * 0.00165);                                   // wider than the drop: fainter
+float nr = saturate(1.0 - d / 170.0);
+float w0 = Width * lerp(0.45, 1.7, pow(frac(Rnd * 3.9), 2.5));
+a *= w0 / (max(w0, d * 0.00165) + 0.75 * nr * nr);                      // wider than the drop: fainter
 // Crossfade around 70–100% of the inner radius. The old far layer
 // reached full weight at 534 cm, after the near layer vanished at 450.
 a *= smoothstep(NearFade, NearFade + max(45.0, NearFade * (3.0 / 7.0)), d)
    * (1.0 - smoothstep(FarFade * 0.70, FarFade, d));
-a *= lerp(0.35, 1.0, frac(Rnd * 5.3));
+a *= lerp(0.06, 1.25, pow(frac(Rnd * 5.3), 2.4));                          // most are faint mist, a few flash
 """ + SHELTER + r"""
 if (a < 0.002) return 0.0;
 """ + RAIN_LIGHT + r"""

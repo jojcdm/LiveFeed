@@ -1,4 +1,5 @@
 ﻿"""Build /Game/LiveFeed/Maps/Lvl_Motel_Slice: the Bluebird Motor Inn at 2 AM in the rain, a vertical slice.
+# After a rebuild of this map run Scripts/place_round3.py: it swaps in the round 3 props, shops, stair, lamps, trap and cloth.
 
 From Jack's art pack (ArtRef/, Bluebird_Motor_Inn_Handoff_Pack.md): a run-down L-shaped two-storey roadside motor
 inn. Layout (cm; +X along the long wing, -Y towards the lot; ground Z = 0, upper floor Z = 300, roof Z = 600):
