@@ -18,6 +18,8 @@ namespace LF12
 {
 static TAutoConsoleVariable<int32> Detail(TEXT("lf.Impact12"), 2,
     TEXT("Extra adult NPC response. 0 legacy, 1 lighter, 2 full."));
+static TAutoConsoleVariable<int32> Blood(TEXT("lf.Impact12Blood"), 0,
+    TEXT("1 = this layer's own drops, marks and pool as well. Off: filmed side by side they read as red petals next to LFBlood's strands."));
 static TAutoConsoleVariable<float> SoundGain(TEXT("lf.Impact12Sound"), 1.f,
     TEXT("Extra character foley level, 0 muted to 1 normal."));
 static constexpr int32 Limit = 96;
@@ -122,6 +124,7 @@ void FLF12Impact::Burst(USkeletalMeshComponent& Body, FName Joint, FVector Point
         Strength = FMath::Min(1.f,R.FRandRange(.69f,.89f)+.22f*LF12::Brace(Age));
         Age = 0.f;
     }
+    if (LF12::Blood.GetValueOnGameThread()<=0) return;
     const int32 Count = Mode>=2 ? (Down?26:46) : 14;
     // Retain drops approaching contact when repeated bursts saturate the batch.
     for (int32 I=Flying.Num()-1; I>=0 && Flying.Num()+Count>LF12::Limit; --I)
@@ -256,7 +259,7 @@ void FLF12Impact::Update(USkeletalMeshComponent& Body, float Seconds, bool Down)
         if (D.Life<=0.f) Flying.RemoveAtSwap(I);
     }
     if (Changed) Render();
-    if (!Down || !Reservoir.IsValid() || !Fluid.IsValid()) return;
+    if (!Down || !Reservoir.IsValid() || !Fluid.IsValid() || LF12::Blood.GetValueOnGameThread()<=0) return;
     DownAge += Seconds;
     Retry -= Seconds;
     if (Reservoir->IsVisible())

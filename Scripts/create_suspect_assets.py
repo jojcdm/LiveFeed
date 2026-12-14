@@ -78,7 +78,7 @@ return float4(stain, hole, torn, thick);
 COLOR_HLSL = r"""
 float l = max(C.r, max(C.g, C.b));   // the sample's trunk is orange, its sleeves white: as brightness one cloth, as grey two (P3-14)
 float3 c = lerp(T * clamp(l / LumaRef, 0.45, 2.2), C * T, K);
-float3 b = lerp(float3(0.082, 0.0056, 0.0042), float3(0.030, 0.0017, 0.0013), S.w) * clamp(l / LumaRef, 0.7, 1.3);
+float3 b = lerp(float3(0.062, 0.0032, 0.0024), float3(0.024, 0.0012, 0.0009), S.w) * clamp(l / LumaRef, 0.7, 1.3);
 b = lerp(b, float3(0.021, 0.0050, 0.0034), Dry * 0.8);
 c = lerp(c, c * 1.5 + 0.01, S.z * (1 - S.y) * 0.5);      // frayed threads round the hole
 c = lerp(c, b, S.x * 0.94);
@@ -208,7 +208,7 @@ float3 t = b + float3(0, 0, 1), u = d * float3(-1, -1, 1);
 return normalize(t * (dot(t, u) / max(t.z, 0.001)) - u);
 """, {"N": (nrm, "RGB"), "A": (ns, ""), "Fine": (fine, "")}, F3, -500, 250, "Weave")
     rough = param(m, S, "Rough", 0.88, -900, 480)
-    r = custom(m, "return lerp(saturate(Rough + Fine.z), lerp(lerp(0.72, 0.36, saturate(S.w * 1.6 - 0.75)), 0.8, Dry), saturate(S.x) * 0.9);", {"Rough": (rough, ""), "S": (stain, ""), "Dry": (dry, ""), "Fine": (fine, "")}, F1, -500, 480, "Roughness")
+    r = custom(m, "return lerp(saturate(Rough + Fine.z), lerp(lerp(0.78, 0.50, saturate(S.w * 1.6 - 0.75)), 0.8, Dry), saturate(S.x) * 0.9);", {"Rough": (rough, ""), "S": (stain, ""), "Dry": (dry, ""), "Fine": (fine, "")}, F1, -500, 480, "Roughness")
     spec = param(m, S, "Spec", 0.3, -500, 600)
     col = custom(m, "return C * Fine.w;", {"C": (col, ""), "Fine": (fine, "")}, F3, -250, -200, "Tone")
     MEL.connect_material_property(col, "", MP.MP_BASE_COLOR)

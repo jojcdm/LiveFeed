@@ -291,6 +291,7 @@ def place(label, sm, mat, loc=(0, 0, 0), yaw=0.0, scale=1.0, pitch=0.0, roll=0.0
     c.set_cast_shadow(shadow)
     if not solid:
         c.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
+        c.set_collision_profile_name("NoCollision")                                    # the engine cube's own collision came back on load otherwise
     if far:
         c.set_editor_property("ld_max_draw_distance", far)
     if light:                                                                       # a lamp's own face: the light actor does the lighting
@@ -532,7 +533,8 @@ def drips():
     cube = EAL.load_asset("/Engine/BasicShapes/Cube.Cube")
     for k, (top, x, y, sx, sy, h) in enumerate(((566, 713, -190, 14.2, .002, 566), (566, 1418, -495, .002, 6.1, 566), (284, 713, -187, 14.2, .002, 284))):
         d = mi(f"MI_R3_Drip{k}", "M_R3_Drip", TopZ=top, Bright=1.2 if k < 2 else .6)
-        place(f"Drip_{k}", cube, d, (x, y, top - h / 2), scale=(sx, sy, h / 100), shadow=False, light=True)
+        drop = place(f"Drip_{k}", cube, d, (x, y, top - h / 2), scale=(sx, sy, h / 100), shadow=False, light=True)
+        drop.set_actor_enable_collision(False)                                             # the gun tucked away and bullets stopped at them
 
 
 def cloth():

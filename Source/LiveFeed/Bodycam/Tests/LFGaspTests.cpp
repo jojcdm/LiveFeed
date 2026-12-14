@@ -4,6 +4,7 @@
 
 #include "Misc/AutomationTest.h"
 #include "Bodycam/LFBodycamCharacter.h"
+#include "Bodycam/LFBodycamRigComponent.h"
 #include "Bodycam/LFBodycamSettings.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimSequence.h"
@@ -214,6 +215,25 @@ bool FLFGaspAimedJogTest::RunTest(const FString&)
 		StandPelvisZ = Body->GetBoneTransform(Body->GetBoneIndex(TEXT("pelvis")), FTransform::Identity).GetLocation().Z;
 	}
 	Body->PlayAnimation(RunLoop, true);
+	// Nor does a bare world tick the bodycam: its lens stayed at the actor's middle, and the gun, which is placed from the
+	// lens, was held at the waist with both arms at their limit. On the chest, as in the game, then posed from there.
+	UActorComponent* Rig = Char->FindComponentByClass<ULFBodycamRigComponent>();
+	if (!TestNotNull(TEXT("bodycam rig"), Rig))
+	{
+		return false;
+	}
+	// One frame in the game's order: the gun is posed, then the body with its arms, then the lens.
+	auto GameFrame = [&]()
+	{
+		W.Tick(1.f / 60.f, Char);
+		Body->TickAnimation(0.f, false);
+		Body->RefreshBoneTransforms(nullptr);
+		Rig->TickComponent(1.f / 60.f, LEVELTICK_All, &Rig->PrimaryComponentTick);
+	};
+	for (int32 i = 0; i < 60; ++i)
+	{
+		GameFrame();
+	}
 	struct FFrame { FTransform Pelvis, Chest, FootL, FootR, HandL, HandR; };
 	auto Sample = [&]()
 	{
@@ -225,11 +245,7 @@ bool FLFGaspAimedJogTest::RunTest(const FString&)
 			// The hip lift eases in (~0.1 s): settle it on this frame.
 			for (int32 i = 0; i < 40; ++i)
 			{
-				// The gun is posed from the shoulders every frame, as in the game: held still it was out of the arm's reach
-				// at the ends of the stride.
-				W.Tick(1.f / 60.f, Char);
-				Body->TickAnimation(0.f, false);
-				Body->RefreshBoneTransforms(nullptr);
+				GameFrame();
 			}
 			auto CS = [Body](const TCHAR* Bone) { return Body->GetBoneTransform(Body->GetBoneIndex(Bone), FTransform::Identity); };
 			Frames.Add({ CS(TEXT("pelvis")), CS(TEXT("spine_05")), CS(TEXT("foot_l")), CS(TEXT("foot_r")), CS(TEXT("hand_l")), CS(TEXT("hand_r")) });
@@ -283,6 +299,19 @@ bool FLFGaspAimedJogTest::RunTest(const FString&)
 	TestTrue(TEXT("the hips (and the chest camera) are raised"), Drop > 0.5f && Rise > 0.5f * S->ExternalHipLift * Drop && Rise <= S->ExternalHipLift * Drop + 0.5f);
 	TestTrue(TEXT("the feet stay where the clip puts them"), FeetMoved < 0.5f);
 	TestTrue(TEXT("the support hand holds one grip on the gun"), SupportSlip < 0.5f && SupportTurn < 2.f);
+	// The same at the clip's own speed, one game frame after another: nothing gets time to settle.
+	float LiveSlip = 0.f, LiveTurn = 0.f;
+	for (int32 k = 0; k < 120; ++k)
+	{
+		Body->SetPosition(FMath::Fmod(k / 60.f, RunLoop->GetPlayLength()), false);
+		GameFrame();
+		const FTransform Grip = Body->GetBoneTransform(Body->GetBoneIndex(TEXT("hand_l")), FTransform::Identity)
+			.GetRelativeTransform(Body->GetBoneTransform(Body->GetBoneIndex(TEXT("hand_r")), FTransform::Identity));
+		LiveSlip = FMath::Max(LiveSlip, float(FVector::Dist(Grip.GetLocation(), Grip0.GetLocation())));
+		LiveTurn = FMath::Max(LiveTurn, FMath::RadiansToDegrees(float(Grip.GetRotation().AngularDistance(Grip0.GetRotation()))));
+	}
+	AddInfo(FString::Printf(TEXT("run loop: at full speed, support hand slip %.2f cm / %.2f deg"), LiveSlip, LiveTurn));
+	TestTrue(TEXT("the support hand holds its grip at full speed"), LiveSlip < 0.5f && LiveTurn < 2.f);
 	return true;
 }
 

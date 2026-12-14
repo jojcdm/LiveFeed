@@ -10,7 +10,7 @@ car_door_holes see 80 -690 100 170 -700 85 1
 car_glass_at see 40 -670 100 190 -690 135 0.6
 *car_glass fire 3 2
 *car_glass_after wait 1.5
-tyre_at see 40 -850 100 170 -840 35 0.6
+tyre_at see 60 -878 70 168 -878 34 0.6
 *tyre fire 2 2
 tyre_after wait 1
 reload1 reload 3
@@ -19,16 +19,16 @@ puddle_at see 400 -1250 100 520 -1130 0 0.6
 asphalt_at see 200 -1500 100 270 -1430 0 0.6
 *asphalt fire 2 2
 asphalt_mark wait 1
-wall_at see 440 -200 100 440 3 120 0.6
+wall_at see 395 -200 100 395 3 120 0.6
 *wall_shot fire 3 2
-wall_holes see 440 -80 115 440 3 125 1
+wall_holes see 395 -80 115 395 3 125 1
 win_at see 280 -200 100 280 0 160 0.6
 *win_shot fire 2 2
 win_after see 280 -110 115 280 0 160 1
 soda_at see 1300 -215 115 1440 -215 120 0.6
 *soda_shot fire 3 2
 soda_after see 1370 -215 115 1440 -215 120 1
-post_at see 420 -60 115 420 -190 130 0.6
+post_at see 500 -60 115 500 -190 130 0.6
 *post_shot fire 2 2
 reload2 reload 3
 *night_flash_at at 900 -2300 100 -90 0 0.6

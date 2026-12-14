@@ -99,21 +99,34 @@ save("Wallpaper", wp)
 normal("Wallpaper", 0.25 * sp + 0.5 * noise(S, S, 7, 6, 2) + 1.6 * np.exp(-seam / 2.5), 1.1)
 
 # Marks round the bedroom walls (22.8 m x 2.8 m, unrolled): R peeled plaster, G damp, B grease and smoke.
-H, W = 512, 4096
+# Redone for E3-33 (dark contour lines like a map): damp is now a soft wash that fades upwards out of sight, with a few broken,
+# finger-wide tide edges of uneven strength and runs below them; paper lets go in upright strips at the 53 cm seams.
+H, W = 1024, 8192
 y, x = np.mgrid[0:H, 0:W].astype(np.float32)
-m = np.arange(W) / W * 22.8
 v = y / H * 2.8
 damp, peel = np.zeros((H, W), np.float32), np.zeros((H, W), np.float32)
-n1, n2 = noise(H, W, 130, 7, 5), noise(H, W, 60, 8, 5)
+n1, n2, n3 = noise(H, W, 520, 7, 6), noise(H, W, 150, 8, 5), noise(H, W, 300, 10, 3)
+runs = np.repeat(noise(H, W, 40, 11, 3)[:1], H, 0)
+fine = noise(H, W, 14, 12, 3)
 xm = x / W * 22.8
 # (metres along the wall, depth it reaches down, half width, peel strength)
 for cx, depth, hw, pl in ((0.35, 0.9, 0.5, 0.2), (1.35, 1.15, 0.45, 1.0), (4.35, 0.8, 0.35, 0.8), (7.15, 1.5, 0.75, 1.0), (8.6, 0.6, 0.8, 0.3), (10.9, 1.2, 0.5, 0.5),
                           (12.3, 1.1, 0.45, 1.0), (13.85, 0.7, 0.3, 0.7), (16.8, 1.0, 0.4, 0.8), (18.6, 1.3, 0.35, 0.4), (21.6, 0.5, 0.6, 0.2)):
-    e = np.hypot((xm - cx) / hw, np.maximum(v, 0) / depth)
-    f = e + (n1 - 0.5) * 1.1 + (n2 - 0.5) * 0.4
-    damp = np.maximum(damp, 0.55 * step(1.0, 0.55, f) + 0.7 * np.exp(-((f - 0.97) / 0.05) ** 2) + 0.3 * np.exp(-((f - 0.75) / 0.04) ** 2))
-    peel = np.maximum(peel, pl * step(0.72, 0.5, e + (n2 - 0.5) * 1.5))
-grease = 0.5 * step(0.5, 0.75, noise(H, W, 200, 9, 4)) + 0.35 * np.exp(-((v - 1.55) / 0.22) ** 2) * n2 * 1.6 + 0.4 * step(0.45, 0.0, v) * n1
+    e = np.hypot((xm - cx) / hw, v / depth)
+    f = e + (n1 - 0.5) * 1.5 + (n2 - 0.5) * 0.22 - (runs - 0.5) * 0.55 * step(0.1, 0.8, v)
+    wash = step(1.12, 0.25, f) * (0.30 + 0.45 * n1)
+    tide = 0.34 * np.exp(-(np.maximum(f - 0.93, 0) / 0.035 + np.maximum(0.93 - f, 0) / 0.16) ** 1.4) * step(0.42, 0.62, n3)
+    old = 0.14 * np.exp(-(np.abs(f - 0.62) / 0.07) ** 1.5) * step(0.5, 0.65, 1 - n3)
+    damp = np.maximum(damp, wash + tide + old)
+    # strips: one or two seams near the spot, opened from the top or the middle, the tear ragged on one side only
+    k = np.round(cx / 0.53)
+    for s_, w0, up in ((k, 0.055, 0.55), (k + 1, 0.030, 0.30)):
+        d_ = (xm - s_ * 0.53) / w0
+        side = np.where(d_ > 0, d_ - (n2 - 0.5) * 2.6 - (fine - 0.5) * 0.8, -d_ * 7)
+        ends = np.abs((v - depth * up) / (depth * 0.36)) + (n2 - 0.5) * 0.9
+        peel = np.maximum(peel, pl * step(1.0, 0.82, np.maximum(side, ends)))
+damp = cv2.GaussianBlur(damp, (0, 0), 1.6) * (0.9 + 0.2 * fine)
+grease = 0.40 * step(0.5, 0.85, noise(H, W, 400, 9, 5)) + 0.30 * np.exp(-((v - 1.55) / 0.30) ** 2) * n2 * 1.4 + 0.30 * step(0.45, 0.0, v) * n1
 save("WallMarks", np.stack([peel, np.clip(damp, 0, 1), np.clip(grease, 0, 1)], -1), "M")
 
 # Panelling: Jack's art-pack boards, with a height map from their grooves.
@@ -129,24 +142,36 @@ g = w.mean(-1, keepdims=True)
 save("Wood", np.clip((g / g.mean()) * lin([0.30, 0.185, 0.115]) * 1.0 * (0.75 + 0.5 * noise(S, S, 300, 12, 3)[..., None]), 0, 1))
 normal("Wood", g[..., 0], 2.0)
 
-# Bathroom wall tile: 4 1/4 in (10.8 cm), 8 x 8 to the tile; slightly uneven setting, grubby grout, crazing.
+# Bathroom wall tile: 4 1/4 in (10.8 cm), 16 x 16 to the sheet (172.8 cm, so TileU 0.5787). Redone for E3-36: a narrow pale grout
+# line, its dirt and the odd missing bit uneven; every tile has its own tone and lean; three are cracked, a few have been replaced.
+T16 = 4096
 R = np.random.RandomState(21)
-y, x = np.mgrid[0:S, 0:S].astype(np.float32) / S * 8
-ix, iy = x.astype(int) % 8, y.astype(int) % 8
+y, x = np.mgrid[0:T16, 0:T16].astype(np.float32) / T16 * 16
+ix, iy = x.astype(int) % 16, y.astype(int) % 16
 fx, fy = x % 1, y % 1
-e = np.minimum(np.minimum(fx, 1 - fx), np.minimum(fy, 1 - fy)) * 10.8
-grout = step(0.28, 0.16, e)
-tone = R.uniform(0.93, 1.02, (8, 8))[iy, ix]
-t = lin([0.72, 0.725, 0.67]) * tone[..., None]
-craze = np.minimum(np.abs(noise(S, S, 60, 22, 3) - 0.5), np.abs(noise(S, S, 47, 23, 3) - 0.5))
-craze = step(0.006, 0.0, craze) * (R.rand(8, 8) < 0.2)[iy, ix]
-t = mix(t, lin([0.45, 0.42, 0.34]), craze * 0.5)
-gn = noise(S, S, 90, 24, 4)
-t = mix(t, lin([0.40, 0.38, 0.32]) * (0.55 + 0.9 * gn)[..., None], grout)
-t = mix(t, t * lin([0.80, 0.74, 0.58]), np.exp(-e / 0.7) * 0.55 * step(0.4, 0.65, gn))
+wv = (noise(T16, T16, 240, 26, 3) - 0.5) * 0.04                                         # hand-set: the lines are not quite straight
+e = np.minimum(np.minimum(fx, 1 - fx), np.minimum(fy, 1 - fy)) * 10.8 + wv
+grout = step(0.125, 0.085, e)
+tone = R.normal(0.985, 0.016, (16, 16))
+tone[R.rand(16, 16) < 0.035] = 1.05
+hue = np.stack([1 + R.normal(0, 0.004, (16, 16)), np.ones((16, 16)), 1 + R.normal(-0.01, 0.009, (16, 16))], -1)
+glaze = noise(T16, T16, 700, 28, 5)
+t = lin([0.72, 0.725, 0.67]) * (tone[..., None] * hue)[iy, ix] * (0.95 + 0.10 * glaze)[..., None]
+crz = np.abs(noise(T16, T16, 100, 22, 3) - 0.5)
+craze = step(0.005, 0.0, crz) * (R.rand(16, 16) < 0.10)[iy, ix]
+t = mix(t, lin([0.50, 0.46, 0.37]), craze * 0.45)
+crack = np.zeros((T16, T16), np.float32)
+for (i, j), (a0, b0, a1, b1) in (((3, 5), (0.0, 0.31, 1.0, 0.74)), ((3, 5), (0.46, 0.5, 0.7, 1.0)), ((11, 2), (0.22, 0.0, 0.58, 1.0)), ((7, 12), (0.0, 0.8, 0.72, 0.0))):
+    q_ = np.array([[a0 + (a1 - a0) * u + (R.normal(0, 0.018) if 0 < k < 9 else 0), b0 + (b1 - b0) * u + (R.normal(0, 0.018) if 0 < k < 9 else 0)] for k, u in enumerate(np.linspace(0, 1, 10))])
+    cv2.polylines(crack, [np.int32((q_ + [i, j]) * 256 * 16)], False, 1.0, 2, cv2.LINE_AA, 4)
+t = mix(t, lin([0.20, 0.17, 0.13]), crack * 0.85)
+gn = noise(T16, T16, 260, 24, 5)
+t = mix(t, lin([0.74, 0.72, 0.65]) * (0.66 + 0.55 * gn)[..., None], grout)                # pale cement, greyed unevenly
+t = mix(t, t * lin([0.62, 0.55, 0.40]), grout * step(0.60, 0.80, gn) * 0.8)
+t = mix(t, t * lin([0.86, 0.82, 0.70]), np.exp(-e / 0.5) * 0.45 * step(0.45, 0.75, gn))
 save("BathTile", t)
-tilt = (R.uniform(-1, 1, (8, 8))[iy, ix] * (fx - 0.5) + R.uniform(-1, 1, (8, 8))[iy, ix] * (fy - 0.5)) * 1.2 * (1 - grout)
-normal("BathTile", 5.0 * step(0.15, 0.75, e) + tilt + 0.25 * noise(S, S, 50, 25, 2), 1.2)
+tilt = (R.uniform(-1, 1, (16, 16))[iy, ix] * (fx - 0.5) + R.uniform(-1, 1, (16, 16))[iy, ix] * (fy - 0.5)) * 2.6 * (1 - grout)
+normal("BathTile", 4.0 * step(0.08, 0.42, e) + tilt - 2.0 * crack + 0.5 * noise(T16, T16, 200, 25, 2), 1.2)
 
 # Bathroom floor: worn sheet vinyl, 15 cm squares in two tired greys with a little key square.
 y, x = np.mgrid[0:S, 0:S].astype(np.float32) / S * 6
@@ -233,12 +258,15 @@ wob = 0.012 * (noise(Q, Q, 300, 55, 2) - 0.5)
 a_, b_ = ((x + y + wob) * 6) % 1, ((x - y + wob) * 6) % 1
 line = np.minimum(np.minimum(a_, 1 - a_), np.minimum(b_, 1 - b_)) / 6 * Q / math.sqrt(2)  # px from the nearest stitch line
 run = ((x - y) * 6 * 34 % 1 < 0.62) | (np.minimum(a_, 1 - a_) > np.minimum(b_, 1 - b_))
-bs *= (1 - 0.22 * np.exp(-(line / 5.0) ** 2) - 0.10 * np.exp(-(line / 22.0) ** 2))[..., None]
+# (E3-31: the lines read as an even grid, so most of the stitching is sunk in the pile, and the cloth puckers across it)
+show = 0.35 + 0.65 * step(0.35, 0.65, noise(Q, Q, 300, 58, 3))
+bs *= (1 - 0.09 * show * np.exp(-(line / 4.0) ** 2) - 0.05 * np.exp(-(line / 30.0) ** 2))[..., None]
 thread = np.sin(gx * math.pi / 2) * np.sin(gy * math.pi / 2)
 pill = step(0.70, 0.82, noise(Q, Q, 13, 56, 2))
 bs *= (0.95 + 0.04 * thread + 0.10 * (noise(Q, Q, 6, 57, 2) - 0.5) + 0.10 * pill)[..., None] * (0.86 + 0.28 * noise(Q, Q, 180, 44, 4))[..., None]
 save("Bedspread", np.clip(bs * 1.12, 0, 1))
-normal("Bedspread", -3.2 * np.exp(-(line / 16.0) ** 2) - 0.8 * np.exp(-(line / 3.0) ** 2) * run + 0.18 * thread + 0.9 * pill + 2.0 * noise(Q, Q, 60, 46, 2), 0.8)
+puck = (noise(Q, Q, 26, 59, 2) - 0.5) * np.exp(-(line / 34.0) ** 2)
+normal("Bedspread", -2.4 * show * np.exp(-(line / 22.0) ** 2) + 3.0 * puck - 0.5 * np.exp(-(line / 3.0) ** 2) * run + 0.18 * thread + 0.9 * pill + 2.0 * noise(Q, Q, 60, 46, 2), 0.8)
 
 # Plain weave for sheets, curtains, towels and clothes (normal only), and a creased version of it.
 y, x = np.mgrid[0:512, 0:512].astype(np.float32)
@@ -319,9 +347,6 @@ for q_ in (128, 384):
     txt(5, (q_, 200), "BURGER", 50, (168, 60, 30)); txt(5, (q_, 250), "DEPOT", 50, (168, 60, 30))
 rect(6, (0, 0, 511, 511), (186, 168, 136)); oval(6, (56, 56, 455, 455), None, outline=(150, 34, 26), width=10); txt(6, (256, 190), "MARIO'S", 84, (150, 34, 26)); txt(6, (256, 290), "PIZZA & SUB", 44, (150, 34, 26))
 rng = np.random.RandomState(6)
-for _ in range(9):
-    a_, b_, r_ = rng.uniform(60, 440), rng.uniform(60, 440), rng.uniform(8, 34)
-    oval(6, (a_ - r_, b_ - r_, a_ + r_, b_ + r_), (160, 138, 100))
 rect(7, (0, 0, 511, 511), (150, 118, 80)); txt(7, (256, 200), "BURGER", 90, (120, 46, 26)); txt(7, (256, 300), "DEPOT", 90, (120, 46, 26))
 rect(8, (0, 0, 511, 511), (186, 182, 168)); txt(8, (256, 42), "THE COUNTY LEDGER", 42, (30, 30, 30)); rect(8, (20, 70, 490, 73), (40, 40, 40)); txt(8, (256, 104), "STORM CLOSES ROUTE 9", 36, (30, 30, 30))   # newspaper
 rect(8, (176, 140, 336, 250), (110, 108, 102))
@@ -347,6 +372,26 @@ rect(13, (0, 0, 511, 511), (168, 156, 126)); txt(13, (256, 256), "POLAR-TEMP", 8
 rect(14, (0, 0, 511, 511), (16, 15, 14)); txt(14, (256, 256), "VISTRON", 110, (150, 150, 146))
 lb = np.asarray(im, np.float32) / 255
 lb *= (0.86 + 0.24 * noise(4 * C, 4 * C, 160, 91, 5))[..., None]
+# Pizza box (E3-34): fat that has come through the card from inside - dark, warm, see-through, no two alike, joined up where the
+# slices lay - plus a thumb-smeared corner, a sauce drip and the white cracks of a lid that has been leaned on.
+yy_, xx_ = np.mgrid[0:C, 0:C].astype(np.float32)
+g1, g2 = noise(C, C, 120, 93, 5), noise(C, C, 34, 94, 4)
+disc = np.hypot(xx_ - 262, yy_ - 270) / 190 + (g1 - 0.5) * 1.5 + (g2 - 0.5) * 0.35
+fat = step(0.86, 0.70, disc) * (0.55 + 0.45 * g2) + 0.35 * np.exp(-(np.abs(disc - 0.84) / 0.05) ** 2)
+for a_, b_, r_ in ((440, 92, 30), (76, 398, 17), (402, 430, 12), (120, 74, 9), (452, 300, 14)):
+    fat = np.maximum(fat, step(1.0, 0.72, np.hypot(xx_ - a_, (yy_ - b_) * rng.uniform(0.7, 1.3)) / r_ + (g2 - 0.5) * 0.9) * rng.uniform(0.5, 0.9))
+cr_ = np.zeros((C, C), np.float32)
+for q_ in ([(0, 130), (90, 150), (210, 118), (300, 160)], [(330, 511), (352, 400), (420, 330), (511, 300)], [(60, 300), (140, 330), (190, 420)]):
+    cv2.polylines(cr_, [np.int32(np.array(q_) + rng.uniform(-8, 8, (len(q_), 2)))], False, 1.0, 2, cv2.LINE_AA)
+pz = lb[C:2 * C, 2 * C:3 * C] * (1 - 0.045 * (np.sin(yy_ * 2 * math.pi / 8) > 0.5))[..., None]                                  # the flutes show through
+pz = mix(pz, pz * np.array([0.50, 0.40, 0.27], np.float32), np.clip(fat, 0, 1) * 0.9)
+pz = mix(pz, np.array([0.80, 0.75, 0.64], np.float32), cv2.GaussianBlur(cr_, (0, 0), 0.9) * 0.6)
+sauce = step(1.0, 0.8, np.hypot((xx_ - 356) / 22, (yy_ - 92) / 9) + (g2 - 0.5) * 1.2)
+lb[C:2 * C, 2 * C:3 * C] = mix(pz, np.array([0.30, 0.07, 0.03], np.float32), sauce * 0.85)
+# cup, bag, cigarette pack, newspaper: handled, not fresh from the printer
+for k_, am in ((5, 0.5), (7, 0.7), (11, 0.4), (8, 0.35)):
+    q_ = lb[(k_ // 4) * C:(k_ // 4 + 1) * C, (k_ % 4) * C:(k_ % 4 + 1) * C]
+    q_ *= 1 - am * (step(0.50, 0.80, noise(C, C, 90, 95 + k_, 5)) * 0.55 + step(0.62, 0.8, noise(C, C, 20, 115 + k_, 3)) * 0.3)[..., None] * np.array([0.7, 0.9, 1.2], np.float32)
 save("Labels", cv2.resize(lb, (2048, 2048), interpolation=cv2.INTER_AREA))
 
 im = Image.new("L", (512, 160), 0)                                                                                       # flashing 12:00

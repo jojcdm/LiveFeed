@@ -248,36 +248,20 @@ void ALFTestSuspect::SetupMetaHuman()
 		Look->SetActorEnableCollision(false);
 		// Hair as cards: the strands broke up into speckles on a moving head at this range (R0-29).
 		TArray<UGroomComponent*> Hairs;
-		int32 CardsFrom = 0;
 		Look->GetComponents(Hairs);
 		for (UGroomComponent* H : Hairs)
 		{
 			H->SetUseCards(true);
 			H->SetReceivesDecals(false);   // a decal blackens the whole head of hair
-			if (const UGroomAsset* G = H->GroomAsset)
-			{
-				for (const FHairGroupsLOD& Group : G->GetHairGroupsLOD())
-				{
-					for (int32 i = 0; i < Group.LODs.Num(); ++i)
-					{
-						if (Group.LODs[i].GeometryType == EGroomGeometryType::Cards)
-						{
-							CardsFrom = FMath::Max(CardsFrom, i);
-							break;
-						}
-					}
-				}
-			}
 		}
-		UE_LOG(LogTemp, Log, TEXT("LIVE FEED: suspect hair at level %d"), CardsFrom);
 		// Past five metres his grey hair turned into the far model's brown helmet: he keeps the near one, he is never far off.
 		if (ULODSyncComponent* Sync = Look->FindComponentByClass<ULODSyncComponent>())
 		{
-			Sync->ForcedLOD = CardsFrom;
+			Sync->ForcedLOD = 0;
 		}
 		for (UGroomComponent* H : Hairs)
 		{
-			H->SetForcedLOD(CardsFrom);
+			H->SetForcedLOD(0);
 		}
 		TArray<USkeletalMeshComponent*> Meshes;
 		Look->GetComponents(Meshes);

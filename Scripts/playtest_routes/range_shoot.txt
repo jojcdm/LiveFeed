@@ -19,15 +19,15 @@ gun_level look 0 1
 brass_floor look -70 1
 holes see 210 -75 100 300 -75 130 1
 holes_close see 250 -75 100 300 -75 130 1
-block see 560 340 100 600 450 130 0.6
+block see 430 320 100 430 450 130 0.6
 *block_shoot fire 3 2
-block_holes see 590 390 100 600 450 125 1
+block_holes see 430 385 100 430 450 130 1
 floor_aim see 560 0 100 700 0 0 0.6
 *floor_shoot fire 3 2
 floor_marks see 630 0 100 700 0 0 1
-wood_aim see 200 -75 100 300 -75 20 0.6
+wood_aim see 600 -118 100 700 -118 60 0.6
 *wood_shoot fire 3 2
-wood_holes see 250 -75 100 300 -75 15 1
+wood_holes see 640 -118 80 700 -118 60 1
 divider_aim see -60 70 100 -60 3 120 0.6
 *divider_shoot fire 2 2
 divider_holes wait 1

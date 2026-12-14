@@ -141,7 +141,9 @@ int32 ALFRangeManager::DressRange()
 	}
 	static const TCHAR* MS = TEXT("/Game/Fab/Megascans/3D/");
 	UStaticMesh* MatMesh = LoadIfPresent<UStaticMesh>(TEXT("/Game/FloorMat/Meshes/SM_FloorMat.SM_FloorMat"));
-	UStaticMesh* Runner = LoadIfPresent<UStaticMesh>(*FString::Printf(TEXT("%sIndustrial_Abandoned_Factory_Doormat_Rubber_M_xeskajr/High/SM_xeskajr_tier_1/StaticMeshes/SM_xeskajr_tier_1.SM_xeskajr_tier_1"), MS));
+	// E3-30: ribbed carpet in a rubber lip (Scripts/lf_props_round4_range.py); the flat scanned doormat is the fallback.
+	UStaticMesh* RibbedRunner = LoadIfPresent<UStaticMesh>(TEXT("/Game/LiveFeed/Round4/Mesh/SM_R4_Mat.SM_R4_Mat"));
+	UStaticMesh* Runner = RibbedRunner ? RibbedRunner : LoadIfPresent<UStaticMesh>(*FString::Printf(TEXT("%sIndustrial_Abandoned_Factory_Doormat_Rubber_M_xeskajr/High/SM_xeskajr_tier_1/StaticMeshes/SM_xeskajr_tier_1.SM_xeskajr_tier_1"), MS));
 	UStaticMesh* Plywood = LoadIfPresent<UStaticMesh>(*FString::Printf(TEXT("%sIndustrial_New_Wood_Sheet_Plywood_S_xmijbhd/High/SM_xmijbhd_tier_1/StaticMeshes/SM_xmijbhd_tier_1.SM_xmijbhd_tier_1"), MS));
 	UStaticMesh* Corrugated = LoadIfPresent<UStaticMesh>(*FString::Printf(TEXT("%sCorrugated_Metal_Sheet_vb1kfhv/High/vb1kfhv_tier_1/StaticMeshes/vb1kfhv_tier_1.vb1kfhv_tier_1"), MS));
 	UStaticMesh* Chip = LoadIfPresent<UStaticMesh>(*FString::Printf(TEXT("%sConcrete_Debris_vlsscck/High/vlsscck_tier_1/StaticMeshes/vlsscck_tier_1.vlsscck_tier_1"), MS));
@@ -261,6 +263,13 @@ int32 ALFRangeManager::DressRange()
 		const int32 N = FMath::Max(1, FMath::FloorToInt((MaxY - MinY + 150.f + Gap) / (Len + Gap)));
 		const float Start = 0.5f * (MinY + MaxY) - 0.5f * (N * Len + (N - 1) * Gap) + 0.5f * Len;
 		UInstancedStaticMeshComponent* I = MakeISM(Runner, TEXT("LF_Mat_Rubber"), true);
+		if (RibbedRunner)
+		{
+			// Real ribs and curled corners: worth Nanite and a shadow of their own.
+			I->bDisallowNanite = false;
+			I->SetCastShadow(true);
+			I->MarkRenderStateDirty();
+		}
 		for (int32 k = 0; k < N; ++k)
 		{
 			const float Y = Start + k * (Len + Gap);

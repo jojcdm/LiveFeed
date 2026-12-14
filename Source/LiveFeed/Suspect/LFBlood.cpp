@@ -189,6 +189,13 @@ void FLFBloodSim::Step(float Dt, FLFBloodTrace Trace, TArray<FMark>& OutMarks)
 			}
 			A.Thread = 0.f;
 			B.bLinked = false;
+			// The tear throws them apart, and many a small one is swallowed by the drop before it: what lands is scattered, not a dotted line.
+			A.Vel += Rng.VRand() * Rng.FRandRange(10.f, 75.f);
+			if (B.Radius < A.Radius && Rng.FRand() < 0.55f)
+			{
+				A.Radius = FMath::Pow(FMath::Cube(A.Radius) + FMath::Cube(B.Radius), 1.f / 3.f);
+				B.Life = 0.f;
+			}
 			continue;
 		}
 	}
@@ -623,19 +630,19 @@ void ULFBloodSubsystem::Burst(const FVector& Entry, const FVector& Exit, bool bE
 	auto N = [S](float Count) { return FMath::Max(FMath::RoundToInt(Count * S), 1); };
 	// Back towards the shooter: a short fine cone, a few drops and one or two short strands that fall away to a side.
 	const FVector Back = -D + FVector(0.f, 0.f, 0.12f);
-	A->Sim.Mist(Entry - D * 2.f, Back, N(13), 900.f, 5.f, 0.75f);
-	A->Sim.Spray(Entry - D, Back, N(60), 1100.f, 34.f);
-	A->Sim.Lobes(Entry - D, Back, 2, N(6), 110.f, 420.f, 28.f, 62.f, 0.17f);
-	A->Sim.Drops(Entry - D, Back, N(20), 70.f, 520.f, 50.f, 0.035f, 0.20f);
+	A->Sim.Mist(Entry - D * 2.f, Back, N(22), 900.f, 8.f, 0.95f);
+	A->Sim.Spray(Entry - D, Back, N(120), 1100.f, 38.f);
+	A->Sim.Lobes(Entry - D, Back, 3, N(13), 120.f, 520.f, 20.f, 60.f, 0.30f);
+	A->Sim.Drops(Entry - D, Back, N(36), 70.f, 560.f, 50.f, 0.035f, 0.27f);
 	if (!bExit)
 	{
 		return;
 	}
 	// Out of the far side, with the bullet.
 	const FVector On = D + FVector(0.f, 0.f, 0.10f);
-	A->Sim.Mist(Exit + D * 3.f, On, N(30), 1500.f, 8.f, 0.95f);
+	A->Sim.Mist(Exit + D * 3.f, On, N(34), 1500.f, 11.f, 1.f);
 	A->Sim.Spray(Exit + D, On, N(170), 1900.f, 32.f);
-	A->Sim.Lobes(Exit + D, On, 4, N(26), 190.f, 900.f, 12.f, 36.f, 0.25f);
+	A->Sim.Lobes(Exit + D, On, 4, N(30), 190.f, 900.f, 12.f, 36.f, 0.36f);
 	A->Sim.Drops(Exit + D, On, N(90), 150.f, 1050.f, 34.f, 0.04f, 0.34f);
 	// And on the wall behind him, if there is one near enough.
 	FHitResult H;

@@ -108,7 +108,7 @@ for (int i = 0; i < 3; ++i)
 }
 return saturate(D * (soft * soft * 0.30 + sum * soft * 0.75));
 """, {"UV": (uv, ""), "D": (data[0], ""), "T": (data[1], "")}, 1, -600, 0, "Mist")
-    MEL.connect_material_property(const(m, (0.085, 0.0042, 0.0032), -200), "", MP.MP_BASE_COLOR)
+    MEL.connect_material_property(const(m, (0.10, 0.0042, 0.0032), -200), "", MP.MP_BASE_COLOR)
     MEL.connect_material_property(const(m, 0.6, -100), "", MP.MP_ROUGHNESS)
     MEL.connect_material_property(o, "", MP.MP_OPACITY)
     done(m)
@@ -223,8 +223,8 @@ RETURN(best * smoothstep(1.0, 0.92, max(abs(p.x), abs(p.y))), lerp(thick, 1, hol
 
 if not EAL.does_directory_exist(DIR):
     EAL.make_directory(DIR)
-wet("M_Blood", (0.0115, 0.00045, 0.00035), 0.13)   # nearly black but for its highlights: under the weapon light anything lighter reads as red yarn
-wet("M_BloodSpot", (0.034, 0.0019, 0.0015), 0.24)
+wet("M_Blood", (0.026, 0.0010, 0.0008), 0.13)   # dark wine: at .0115 the strands read as black hairs on film, above .06 as red yarn
+wet("M_BloodSpot", (0.085, 0.0045, 0.0034), 0.24)
 mist()
 decal("M_BloodPool", POOL, {"Grow": 10.0, "Box": 40.0, "Seed": 0.0}, 0.13)   # a sharper mirror sparkled like snow where body and light meet (P3-17)
 decal("M_BloodSplash", SPLASH, {"Grow": 0.5, "Thin": 0.0, "Seed": 0.0})

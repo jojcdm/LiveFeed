@@ -69,7 +69,7 @@ void FLFSuspectWounds::Add(const USkeletalMeshComponent& Body, const FLFWoundHit
 		W.bArtery = Hit.bArtery && bExit == Hit.bExit;   // it comes out of the bigger hole
 		W.bSkin = bHead || Bone.ToString().StartsWith(TEXT("hand"));
 		W.Hole = bExit ? Rng.FRandRange(0.85f, 1.35f) : Rng.FRandRange(0.42f, 0.52f);
-		W.Most = (bTrunk ? 8.f : 5.f) * (bExit ? 1.55f : 1.f) * (W.bArtery ? 1.45f : 1.f) * Rng.FRandRange(0.85f, 1.2f);
+		W.Most = (bTrunk ? 11.f : 5.f) * (bExit ? 1.55f : 1.f) * (W.bArtery ? 1.45f : 1.f) * Rng.FRandRange(0.85f, 1.2f);
 		W.RunMost = (bTrunk ? 27.f : 30.f) * (bExit ? 1.5f : 1.f) * (W.bArtery ? 1.5f : 1.f) * Rng.FRandRange(0.8f, 1.3f);
 		W.Flow = (bTrunk ? 1.f : bHead ? 1.5f : 0.6f) * (bExit ? 1.5f : 0.7f) * (W.bArtery ? 2.2f : 1.f);
 		W.NextDrip = Rng.FRandRange(0.5f, 1.3f) / W.Flow;

@@ -1,15 +1,15 @@
 #include "Weapon/LFGunSmoke.h"
 #include "HAL/IConsoleManager.h"
 #include "Engine/World.h"
-// LF13: soften dense overlapping foreground particles only in the motel.
+// LF13: soften dense overlapping foreground particles.
 namespace LF13Mist
 {
 static TAutoConsoleVariable<float> Amount(TEXT("lf.Smoke13"), 1.f,
-    TEXT("Motel foreground diffusion. 0 uses the original opacity, 1 full."));
+    TEXT("Foreground diffusion. 0 uses the original opacity, 1 full."));
 static float Weight(UWorld* World)
 {
     const float Factor = FMath::Clamp(Amount.GetValueOnGameThread(),0.f,1.f);
-    return Factor>0.f && World && World->GetMapName().Contains(TEXT("Motel")) ? Factor : 0.f;
+    return World ? Factor : 0.f;   // everywhere: a rule by the map's name breaks with the next map
 }
 static float Apply(float Base, const FLFSmokeSim::FPuff& Puff, float Mix, float Distance)
 {
@@ -517,7 +517,7 @@ void ALFGunSmokeActor::UpdateCards()
         if (!bLF13Logged)
         {
             bLF13Logged = true;
-            UE_LOG(LogTemp,Log,TEXT("LIVE FEED: CAPTURE R13 motel diffusion %.2f"),LF13Weight);
+            UE_LOG(LogTemp,Log,TEXT("LIVE FEED: CAPTURE R13 diffusion %.2f"),LF13Weight);
         }
     }
 

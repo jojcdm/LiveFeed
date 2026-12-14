@@ -2515,7 +2515,7 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 	const bool bCanAim = GunState == ELFGunState::Ready;
 	// The reload's last stretch already pushes back out to the aim if it is held, instead of dipping to low ready first.
 	const float ReloadDuration = bReloadTactical ? WeaponDynamics->GetProfile().TacticalReloadSeconds : WeaponDynamics->GetProfile().EmptyReloadSeconds;
-	const bool bReaim = GunState == ELFGunState::Reloading && GunStateTime >= 0.8f * ReloadDuration;
+	const bool bReaim = GunState == ELFGunState::Reloading && GunStateTime >= 0.9f * ReloadDuration;   // the eye goes up to the sights once the gun is nearly there, or the view lifts off it
 	// With the aim held the reload starts from the aim and goes back to it: by way of low ready the gun sank out of the picture.
 	AimRaw = FMath::FInterpConstantTo(AimRaw, bAimHeld && (bCanAim || GunState == ELFGunState::Reloading) ? 1.f : 0.f, DeltaSeconds, 1.f / FMath::Max(S->AimRaiseSeconds, 0.05f));
 	AimAlpha = FMath::SmoothStep(0.f, 1.f, AimRaw);
@@ -2753,7 +2753,7 @@ void ALFBodycamCharacter::UpdateHandgunPose(float DeltaSeconds)
 		// Gun in close to the lens; the support hand strips/drops the magazine, goes to the pouch and seats a new one.
 		const float D = bReloadTactical ? P.TacticalReloadSeconds : P.EmptyReloadSeconds;
 		const float U = GunStateTime / FMath::Max(D, 0.1f);
-		const float InPose = Phase(U, 0.f, 0.13f) * (1.f - Phase(U, 0.84f, 1.f));
+		const float InPose = Phase(U, 0.f, 0.13f) * (1.f - Phase(U, 0.80f, 0.94f));
 		Out = Blend(Ready, ReloadPose, InPose);
 		ElbowTuckAlpha = FMath::Max(ElbowTuckAlpha, InPose * S->ReloadElbowTuck);
 		Support = S->MagPouch;
