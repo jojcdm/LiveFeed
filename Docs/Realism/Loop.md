@@ -12,6 +12,8 @@ Each round a fresh tester, harsher than the last, scores the game as a photoreal
 
 **Accepted exception (owner, 2026-12-13):** aiming down sights, with its move to the eye line and zoom, stays and has priority. It is the only thing that may differ from a real body camera. Testers judge how well it works (clear sights, shots land where they point), not that it exists.
 
+**The bar is frozen at round 4 (owner, 2026-12-15).** Every later scoring round uses round 4's rubric exactly: the same three categories (environment, shooting, bodies and physics), the same sub-areas, the same severity scale and the same strictness as `Round_4_Environment.md`, `Round_4_Shooting.md` and `Round_4_Physics.md`. Each round still gets fresh testers. Give each one its round 4 file as the rubric, and tell it to be exactly as strict as round 4, never harsher, so that scores can be compared and rise as fixes land. The pass mark above is unchanged.
+
 The loop stops early only if two rounds together gain under 2 points, with a list of what blocks it. Every fix is checked on film in the game, not only compiled.
 Testers score what the frames show, never what was promised. Scores are reported as given.
 
