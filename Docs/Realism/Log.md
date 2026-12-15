@@ -127,3 +127,8 @@ Open
 3. The navy car's badge and boot handle were once drawn as crude triangles; cause not found.
 4. Car seats plain; far tubes not checked for flicker; E3-18, 40, 41, 42 skipped.
 5. After a map rebuild run `place_round3.py`, then `place_round4.py`.
+
+## Round 4 test (2026-12-15, stricter testers)
+
+Scores: environment 51, shooting 38, bodies and physics 32, **overall 40** (round 3: 42). Severity 5: 3 findings, severity 4: 28. Findings in `Round_4_*.md`.
+Round 4 fixes take only the severity 4 and 5 findings, because the weekly usage is nearly spent.
